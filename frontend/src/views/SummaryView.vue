@@ -9,6 +9,7 @@ import {
   type YearlySummary,
   type YearRow,
 } from '../api'
+import EditableAmountCell from '../components/EditableAmountCell.vue'
 import IbkrCard from '../components/IbkrCard.vue'
 import {
   compareClass,
@@ -29,8 +30,6 @@ const props = defineProps<{ market: Market }>()
 const summary = ref<SummaryResponse | null>(null)
 const yearly = ref<YearlySummary | null>(null)
 const ibkr = ref<IbkrBlock | null>(null)
-const editingPrice = ref<number | null>(null)
-const priceDraft = ref('')
 const expandedNotes = ref(new Set<number>())
 const editingNote = ref<number | null>(null)
 const noteDraft = ref('')
@@ -75,23 +74,6 @@ const hiddenCount = computed(() => (summary.value?.stocks.length ?? 0) - visible
 function priceClass(stock: SummaryStock): string {
   if (stock.current_price === null || stock.weighted_avg_buy_price <= 0) return ''
   return signClass(stock.current_price - stock.weighted_avg_buy_price)
-}
-
-function startEdit(id: number, current: number | null) {
-  editingPrice.value = id
-  priceDraft.value = current === null ? '' : String(current)
-}
-
-function savePrice(id: number) {
-  run(async () => {
-    const text = String(priceDraft.value).trim()
-    const parsed = Number(text)
-    if (text === '' || !Number.isFinite(parsed)) {
-      throw new Error('現價必須是數字')
-    }
-    await api.updateStock(id, { manual_price: parsed })
-    editingPrice.value = null
-  })
 }
 
 const allNotesExpanded = computed(
@@ -191,8 +173,6 @@ function onDragEnd() {
 }
 
 type YearField = 'invested' | 'cost' | 'market_value' | 'sold_pl'
-const editingYearCell = ref<string | null>(null)
-const yearDraft = ref('')
 
 /** A cell counts as frozen when the snapshot carries a value for it. */
 function frozen(row: YearRow, field: YearField): boolean {
@@ -203,23 +183,9 @@ function frozenTitle(row: YearRow): string {
   return row.snapshot ? `已凍結 ${fmtDateTime(row.snapshot.updated_at)}` : ''
 }
 
-function startYearEdit(row: YearRow, field: YearField) {
-  editingYearCell.value = `${row.year}:${field}`
-  const current = row.snapshot?.[field] ?? row[field]
-  yearDraft.value = current === null ? '' : String(current)
-}
-
-function saveYearEdit(row: YearRow, field: YearField) {
-  run(async () => {
-    const text = String(yearDraft.value).trim()
-    const parsed = text === '' ? null : Number(text)
-    // 賣出損益 may be negative; the other figures cannot.
-    if (parsed !== null && (!Number.isFinite(parsed) || (parsed < 0 && field !== 'sold_pl'))) {
-      throw new Error(field === 'sold_pl' ? '數值必須是數字' : '數值必須是非負數字')
-    }
-    await api.updateYearly(props.market, row.year, { [field]: parsed })
-    editingYearCell.value = null
-  })
+/** The cell's write closure — the year and field are bound at the call site. */
+function saveYearly(year: number, field: YearField) {
+  return (amount: number | null) => api.updateYearly(props.market, year, { [field]: amount })
 }
 
 function freezeYear(row: YearRow) {
@@ -389,25 +355,24 @@ watch(() => props.market, resetAndLoad)
             </td>
             <td class="num">{{ fmtMoney(stock.total_buy_cost) }}</td>
             <td class="num price-cell">
-              <template v-if="editingPrice === stock.id">
-                <input
-                  v-model="priceDraft"
-                  type="number"
-                  step="any"
-                  @keyup.enter="savePrice(stock.id)"
-                />
-                <button type="button" class="link" @click="savePrice(stock.id)">儲存</button>
-                <button type="button" class="link" @click="editingPrice = null">取消</button>
-              </template>
-              <button
-                v-else
-                type="button"
-                class="link"
-                :class="priceClass(stock)"
-                @click="startEdit(stock.id, stock.current_price)"
+              <EditableAmountCell
+                :value="stock.current_price"
+                label="現價"
+                allow-negative
+                :run="run"
+                :on-save="(amount) => api.updateStock(stock.id, { manual_price: amount })"
               >
-                {{ stock.current_price === null ? '設定現價' : fmtPrice(stock.current_price) }}
-              </button>
+                <template #display="{ startEdit }">
+                  <button
+                    type="button"
+                    class="link"
+                    :class="priceClass(stock)"
+                    @click="startEdit"
+                  >
+                    {{ stock.current_price === null ? '設定現價' : fmtPrice(stock.current_price) }}
+                  </button>
+                </template>
+              </EditableAmountCell>
             </td>
             <td class="num">{{ fmtMoney(stock.market_value) }}</td>
             <td class="num" :class="signClass(stock.unrealized_amount)">
@@ -515,39 +480,40 @@ watch(() => props.market, resetAndLoad)
               :class="{ frozen: frozen(row, 'invested') }"
               :title="frozen(row, 'invested') ? frozenTitle(row) : ''"
             >
-              <template v-if="editingYearCell === `${row.year}:invested`">
-                <input
-                  v-model="yearDraft"
-                  type="number"
-                  step="any"
-                  @keyup.enter="saveYearEdit(row, 'invested')"
-                />
-                <button type="button" class="link" @click="saveYearEdit(row, 'invested')">
-                  儲存
-                </button>
-                <button type="button" class="link" @click="editingYearCell = null">取消</button>
-              </template>
-              <button v-else type="button" class="link" @click="startYearEdit(row, 'invested')">
-                {{ fmtMoney(row.invested) || '輸入' }}{{ frozen(row, 'invested') ? '*' : '' }}
-              </button>
+              <EditableAmountCell
+                :value="row.snapshot?.invested ?? row.invested"
+                label="數值"
+                nullable
+                number-message="數值必須是非負數字"
+                :run="run"
+                :on-save="saveYearly(row.year, 'invested')"
+              >
+                <template #display="{ startEdit }">
+                  <button type="button" class="link" @click="startEdit">
+                    {{ fmtMoney(row.invested) || '輸入'
+                    }}{{ frozen(row, 'invested') ? '*' : '' }}
+                  </button>
+                </template>
+              </EditableAmountCell>
             </td>
             <td
               class="num year-cell"
               :class="[{ frozen: frozen(row, 'sold_pl') }, signClass(row.sold_pl)]"
             >
-              <template v-if="editingYearCell === `${row.year}:sold_pl`">
-                <input
-                  v-model="yearDraft"
-                  type="number"
-                  step="any"
-                  @keyup.enter="saveYearEdit(row, 'sold_pl')"
-                />
-                <button type="button" class="link" @click="saveYearEdit(row, 'sold_pl')">儲存</button>
-                <button type="button" class="link" @click="editingYearCell = null">取消</button>
-              </template>
-              <button v-else type="button" class="link" @click="startYearEdit(row, 'sold_pl')">
-                {{ fmtMoney(row.sold_pl) || '輸入' }}{{ frozen(row, 'sold_pl') ? '*' : '' }}
-              </button>
+              <EditableAmountCell
+                :value="row.snapshot?.sold_pl ?? row.sold_pl"
+                label="數值"
+                nullable
+                allow-negative
+                :run="run"
+                :on-save="saveYearly(row.year, 'sold_pl')"
+              >
+                <template #display="{ startEdit }">
+                  <button type="button" class="link" @click="startEdit">
+                    {{ fmtMoney(row.sold_pl) || '輸入' }}{{ frozen(row, 'sold_pl') ? '*' : '' }}
+                  </button>
+                </template>
+              </EditableAmountCell>
             </td>
             <td
               v-for="field in ['cost', 'market_value'] as const"
@@ -556,19 +522,20 @@ watch(() => props.market, resetAndLoad)
               :class="{ frozen: frozen(row, field) }"
               :title="frozen(row, field) ? frozenTitle(row) : ''"
             >
-              <template v-if="editingYearCell === `${row.year}:${field}`">
-                <input
-                  v-model="yearDraft"
-                  type="number"
-                  step="any"
-                  @keyup.enter="saveYearEdit(row, field)"
-                />
-                <button type="button" class="link" @click="saveYearEdit(row, field)">儲存</button>
-                <button type="button" class="link" @click="editingYearCell = null">取消</button>
-              </template>
-              <button v-else type="button" class="link" @click="startYearEdit(row, field)">
-                {{ fmtMoney(row[field]) || '輸入' }}{{ frozen(row, field) ? '*' : '' }}
-              </button>
+              <EditableAmountCell
+                :value="row.snapshot?.[field] ?? row[field]"
+                label="數值"
+                nullable
+                number-message="數值必須是非負數字"
+                :run="run"
+                :on-save="saveYearly(row.year, field)"
+              >
+                <template #display="{ startEdit }">
+                  <button type="button" class="link" @click="startEdit">
+                    {{ fmtMoney(row[field]) || '輸入' }}{{ frozen(row, field) ? '*' : '' }}
+                  </button>
+                </template>
+              </EditableAmountCell>
             </td>
             <td class="num" :class="signClass(row.yield_on_cost)">
               {{ row.yield_on_cost === null ? '—' : fmtPercent(row.yield_on_cost) }}
@@ -634,7 +601,7 @@ watch(() => props.market, resetAndLoad)
   font-size: 1.05rem;
   font-weight: 650;
 }
-.price-cell input {
+.price-cell :deep(input) {
   width: 6rem;
 }
 .price-cell .link.positive {
@@ -685,7 +652,7 @@ watch(() => props.market, resetAndLoad)
   display: block;
   width: 100%;
 }
-.year-cell input {
+.year-cell :deep(input) {
   width: 7rem;
 }
 .year-cell.frozen .link {

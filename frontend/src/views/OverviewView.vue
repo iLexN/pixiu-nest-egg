@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, type ForecastResponse, type OverviewResponse } from '../api'
+import EditableAmountCell from '../components/EditableAmountCell.vue'
 import ForecastGrid from '../components/ForecastGrid.vue'
 import IbkrCard from '../components/IbkrCard.vue'
 import InlineForm from '../components/InlineForm.vue'
@@ -26,40 +27,17 @@ const { message, error, reload, run } = usePage(async () => {
   forecast.value = forecastData
 })
 
-// Inline amount edit for manual asset/cash rows (PATCH /api/manual-assets).
-const editingId = ref<number | null>(null)
-/** Which table the inline amount edit targets. */
-const editingTarget = ref<'cash' | 'asset'>('asset')
-const editDraft = ref<number | ''>('')
-
 /** The grid's 轉為定期 finished — the form did the write, the page reports. */
 function onForecastConverted() {
   message.value = '已轉為定期'
   reload()
 }
 
-function startEdit(id: number, current: number | null, target: 'cash' | 'asset' = 'asset') {
-  editingId.value = id
-  editingTarget.value = target
-  editDraft.value = current ?? ''
-}
-
-function saveEdit() {
-  run(async () => {
-    const id = editingId.value
-    if (id === null) return
-    const amount = numOrNull(editDraft.value)
-    if (amount === null) {
-      throw new Error('金額必須是數字')
-    }
-    // 活期 cash rows are cash_accounts; asset rows are manual_assets.
-    if (editingTarget.value === 'cash') {
-      await api.updateCashAccount(id, { amount })
-    } else {
-      await api.updateManualAsset(id, { amount })
-    }
-    editingId.value = null
-  }, { message: '已更新' })
+/** The cell's write closure — the row renders the cell only when the id
+ *  exists (`v-if`), so a null id is an unreachable no-op. */
+function saveManualAsset(id: number | null) {
+  return (amount: number | null) =>
+    id === null ? Promise.resolve() : api.updateManualAsset(id, { amount })
 }
 
 // ----- 活期調撥 (POST /api/cash-accounts/moves) -----
@@ -224,38 +202,21 @@ onMounted(reload)
         <tbody>
           <tr v-for="row in data.assets" :key="row.key + row.label" :title="row.note ?? undefined">
             <td :class="{ 'has-note': row.note }">{{ row.label }}</td>
-            <td
-              v-if="row.manual_asset_id !== null && editingId === row.manual_asset_id"
-              class="num"
-            >
-              <input
-                v-model="editDraft"
-                type="number"
-                step="any"
-                inputmode="decimal"
-                class="cell-input"
-                @keyup.enter="saveEdit"
-                @keyup.esc="editingId = null"
-              />
-            </td>
-            <td v-else class="num">{{ fmtMoney(row.amount) || '—' }}</td>
-            <td class="num">{{ fmtPercent(row.share) || '—' }}</td>
-            <td>
+            <td class="num">
               <template v-if="row.manual_asset_id !== null">
-                <template v-if="editingId === row.manual_asset_id">
-                  <button type="button" class="link" @click="saveEdit">儲存</button>
-                  <button type="button" class="link" @click="editingId = null">取消</button>
-                </template>
-                <button
-                  v-else
-                  type="button"
-                  class="link"
-                  @click="startEdit(row.manual_asset_id, row.amount)"
-                >
-                  編輯
-                </button>
+                <EditableAmountCell
+                  :value="row.amount"
+                  label="金額"
+                  allow-negative
+                  :run="run"
+                  message="已更新"
+                  :on-save="saveManualAsset(row.manual_asset_id)"
+                />
               </template>
+              <template v-else>{{ fmtMoney(row.amount) || '—' }}</template>
             </td>
+            <td class="num">{{ fmtPercent(row.share) || '—' }}</td>
+            <td></td>
           </tr>
         </tbody>
         <tfoot>
@@ -327,32 +288,17 @@ onMounted(reload)
           </tr>
           <tr v-for="row in data.semi_liquid.cash_rows" :key="row.id">
             <td>{{ row.label }}</td>
-            <td v-if="editingId === row.id" class="num">
-              <input
-                v-model="editDraft"
-                type="number"
-                step="any"
-                inputmode="decimal"
-                class="cell-input"
-                @keyup.enter="saveEdit"
-                @keyup.esc="editingId = null"
+            <td class="num">
+              <EditableAmountCell
+                :value="row.amount"
+                label="金額"
+                allow-negative
+                :run="run"
+                message="已更新"
+                :on-save="(amount) => api.updateCashAccount(row.id, { amount })"
               />
             </td>
-            <td v-else class="num">{{ fmtMoney(row.amount) || '—' }}</td>
-            <td>
-              <template v-if="editingId === row.id">
-                <button type="button" class="link" @click="saveEdit">儲存</button>
-                <button type="button" class="link" @click="editingId = null">取消</button>
-              </template>
-              <button
-                v-else
-                type="button"
-                class="link"
-                @click="startEdit(row.id, row.amount, 'cash')"
-              >
-                編輯
-              </button>
-            </td>
+            <td></td>
           </tr>
           <tr>
             <td>活期</td>
@@ -741,7 +687,8 @@ onMounted(reload)
   font-size: 1.05rem;
   font-variant-numeric: tabular-nums;
 }
-.cell-input {
+/* The inline-edit input lives inside EditableAmountCell now. */
+:deep(.cell-input) {
   width: 8rem;
   text-align: right;
 }

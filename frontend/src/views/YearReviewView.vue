@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import {
   api,
   type YearReviewPatch,
   type YearReviewRow,
 } from '../api'
+import EditableAmountCell from '../components/EditableAmountCell.vue'
 import { fmtMoney, fmtPercent, signClass } from '../format'
 import { usePage } from '../page'
 
@@ -143,34 +144,16 @@ function display(value: number | null, fmt?: 'pct'): string {
   return fmt === 'pct' ? fmtPercent(value) : fmtMoney(value)
 }
 
-const editingCell = ref<string | null>(null)
-const draft = ref('')
+/** sold_pl, the invested adjustment, and raise may legitimately be negative. */
+const NEGATIVE_FIELDS: ReadonlySet<EditField> = new Set([
+  'sold_pl',
+  'invested_adjustment',
+  'raise',
+])
 
-function startEdit(row: YearReviewRow, field: EditField, current: number | null) {
-  editingCell.value = `${row.year}:${field}`
-  draft.value = current === null ? '' : String(current)
-}
-
-function saveEdit(row: YearReviewRow, field: EditField) {
-  run(async () => {
-    const text = String(draft.value).trim()
-    const parsed = text === '' ? null : Number(text)
-    if (parsed !== null && !Number.isFinite(parsed)) {
-      throw new Error('數值必須是數字')
-    }
-    // sold_pl, the invested adjustment, and raise may legitimately be negative.
-    if (
-      parsed !== null &&
-      parsed < 0 &&
-      field !== 'sold_pl' &&
-      field !== 'invested_adjustment' &&
-      field !== 'raise'
-    ) {
-      throw new Error('數值必須是非負數字')
-    }
-    await api.updateYearReview(row.year, { [field]: parsed })
-    editingCell.value = null
-  })
+/** The cell's write closure — the year and field are bound at the call site. */
+function saveCell(row: YearReviewRow, field: EditField) {
+  return (amount: number | null) => api.updateYearReview(row.year, { [field]: amount })
 }
 </script>
 
@@ -203,29 +186,27 @@ function saveEdit(row: YearReviewRow, field: EditField) {
             :class="{ 'edit-cell': metric.field }"
           >
             <template v-if="metric.field">
-              <template v-if="editingCell === `${year.year}:${metric.field}`">
-                <input
-                  v-model="draft"
-                  type="number"
-                  step="any"
-                  @keyup.enter="saveEdit(year, metric.field)"
-                />
-                <button type="button" class="link" @click="saveEdit(year, metric.field)">
-                  儲存
-                </button>
-                <button type="button" class="link" @click="editingCell = null">取消</button>
-              </template>
-              <button
-                v-else
-                type="button"
-                class="link"
-                :class="{ manual: manual(year, metric.field) }"
-                :title="manual(year, metric.field) ? '手動/凍結值 — 清空以即時計算' : ''"
-                @click="startEdit(year, metric.field, metric.get(year))"
+              <EditableAmountCell
+                :value="metric.get(year)"
+                label="數值"
+                nullable
+                :allow-negative="NEGATIVE_FIELDS.has(metric.field)"
+                :run="run"
+                :on-save="saveCell(year, metric.field)"
               >
-                {{ display(metric.get(year)) === '—' ? '輸入' : display(metric.get(year))
-                }}{{ manual(year, metric.field) ? '*' : '' }}
-              </button>
+                <template #display="{ startEdit }">
+                  <button
+                    type="button"
+                    class="link"
+                    :class="{ manual: manual(year, metric.field) }"
+                    :title="manual(year, metric.field) ? '手動/凍結值 — 清空以即時計算' : ''"
+                    @click="startEdit"
+                  >
+                    {{ display(metric.get(year)) === '—' ? '輸入' : display(metric.get(year))
+                    }}{{ manual(year, metric.field) ? '*' : '' }}
+                  </button>
+                </template>
+              </EditableAmountCell>
             </template>
             <template v-else>{{ display(metric.get(year), metric.fmt) }}</template>
             <span
@@ -294,7 +275,7 @@ function saveEdit(row: YearReviewRow, field: EditField) {
   font-size: 0.78em;
   opacity: 0.7;
 }
-.edit-cell input {
+.edit-cell :deep(input) {
   width: 6.5rem;
 }
 .edit-cell .manual {
