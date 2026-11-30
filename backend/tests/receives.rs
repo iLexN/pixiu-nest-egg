@@ -464,4 +464,227 @@ async fn hk_dividend_receive_into_a_chosen_account_credits_it() {
     approx(&cash_amount(&pool, sc_id).await.into(), 1000.0);
 }
 
+// --- delete reverses the receipt ---
+
+#[tokio::test]
+async fn dividend_delete_reverses_the_credit_and_retires_the_item() {
+    let (app, pool) = app_with_pool().await;
+
+    let hs_id = seed_cash(&pool, "HS", 100.0).await;
+    let (status, _) = send(
+        &app,
+        "PATCH",
+        "/api/months/2099-11",
+        Some(json!({ "start_cash": 1.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    create_stock(&app, "HK", "中國銀行", None).await;
+    let (status, div) = send(
+        &app,
+        "POST",
+        "/api/dividends",
+        Some(json!({ "market": "HK", "code": "中國銀行",
+                     "pay_date": "2099-11-05", "estimated_amount": 480.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {div}");
+    let div_id = div["id"].as_i64().expect("div id");
+    let (status, body) = send(
+        &app,
+        "PATCH",
+        &format!("/api/dividends/{div_id}"),
+        Some(json!({ "received_amount": 500.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    approx(&cash_amount(&pool, hs_id).await.into(), 600.0);
+    let div_key = format!("div:{div_id}");
+    let (_, detail) = send(&app, "GET", "/api/months/2099-11", None).await;
+    assert!(
+        detail["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|i| i["auto_key"] == div_key)
+    );
+
+    let (status, _) = send(&app, "DELETE", &format!("/api/dividends/{div_id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    approx(&cash_amount(&pool, hs_id).await.into(), 100.0);
+    let (_, detail) = send(&app, "GET", "/api/months/2099-11", None).await;
+    assert!(
+        detail["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|i| i["auto_key"] != div_key)
+    );
+
+    // The row is gone; a second delete is a 404.
+    let (status, _) = send(&app, "DELETE", &format!("/api/dividends/{div_id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn coupon_delete_reverses_the_credit_and_retires_the_item() {
+    let (app, pool) = app_with_pool().await;
+
+    let hs_id = seed_cash(&pool, "HS", 100.0).await;
+    let (status, _) = send(
+        &app,
+        "PATCH",
+        "/api/months/2099-10",
+        Some(json!({ "start_cash": 1.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, bond) = send(
+        &app,
+        "POST",
+        "/api/bonds",
+        Some(json!({ "label": "silver bond", "principal": 100000,
+                     "maturity_date": "2099-12-23" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {bond}");
+    let bond_id = bond["id"].as_i64().expect("bond id");
+    let (status, coupon) = send(
+        &app,
+        "POST",
+        "/api/coupons",
+        Some(json!({ "bond_id": bond_id, "pay_date": "2099-10-23",
+                     "per_10k": 200.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {coupon}");
+    let coupon_id = coupon["id"].as_i64().expect("coupon id");
+
+    let (status, body) = send(
+        &app,
+        "PATCH",
+        &format!("/api/coupons/{coupon_id}"),
+        Some(json!({ "received_amount": 1000.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    approx(&cash_amount(&pool, hs_id).await.into(), 1100.0);
+    let coupon_key = format!("coupon:{coupon_id}");
+    let (_, detail) = send(&app, "GET", "/api/months/2099-10", None).await;
+    assert!(
+        detail["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|i| i["auto_key"] == coupon_key)
+    );
+
+    let (status, _) = send(&app, "DELETE", &format!("/api/coupons/{coupon_id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    approx(&cash_amount(&pool, hs_id).await.into(), 100.0);
+    let (_, detail) = send(&app, "GET", "/api/months/2099-10", None).await;
+    assert!(
+        detail["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|i| i["auto_key"] != coupon_key)
+    );
+
+    let (status, _) = send(&app, "DELETE", &format!("/api/coupons/{coupon_id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn bond_delete_reverses_every_credit_and_retires_every_item() {
+    let (app, pool) = app_with_pool().await;
+
+    let hs_id = seed_cash(&pool, "HS", 100.0).await;
+    for ym in ["2099-10", "2099-12"] {
+        let (status, _) = send(
+            &app,
+            "PATCH",
+            &format!("/api/months/{ym}"),
+            Some(json!({ "start_cash": 1.0 })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (status, bond) = send(
+        &app,
+        "POST",
+        "/api/bonds",
+        Some(json!({ "label": "silver bond", "principal": 100000,
+                     "maturity_date": "2099-12-23" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {bond}");
+    let bond_id = bond["id"].as_i64().expect("bond id");
+    let (status, coupon) = send(
+        &app,
+        "POST",
+        "/api/coupons",
+        Some(json!({ "bond_id": bond_id, "pay_date": "2099-10-23",
+                     "per_10k": 200.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {coupon}");
+    let coupon_id = coupon["id"].as_i64().expect("coupon id");
+
+    // 收訖 the coupon and the principal return: 101000 into HS.
+    let (status, body) = send(
+        &app,
+        "PATCH",
+        &format!("/api/coupons/{coupon_id}"),
+        Some(json!({ "received_amount": 1000.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    let (status, body) = send(
+        &app,
+        "POST",
+        &format!("/api/bonds/{bond_id}/receive"),
+        Some(json!({ "account_id": hs_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    approx(&cash_amount(&pool, hs_id).await.into(), 101100.0);
+    let bond_end_key = format!("bond-end:{bond_id}");
+    let coupon_key = format!("coupon:{coupon_id}");
+    let (_, detail) = send(&app, "GET", "/api/months/2099-12", None).await;
+    assert!(
+        detail["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|i| i["auto_key"] == bond_end_key)
+    );
+
+    let (status, _) = send(&app, "DELETE", &format!("/api/bonds/{bond_id}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    approx(&cash_amount(&pool, hs_id).await.into(), 100.0);
+    for (ym, key) in [("2099-10", &coupon_key), ("2099-12", &bond_end_key)] {
+        let (_, detail) = send(&app, "GET", &format!("/api/months/{ym}"), None).await;
+        assert!(
+            detail["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .all(|i| i["auto_key"] != *key)
+        );
+    }
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bond_coupons WHERE bond_id = ?")
+        .bind(bond_id)
+        .fetch_one(&pool)
+        .await
+        .expect("coupons");
+    assert_eq!(remaining, 0);
+
+    let (status, _) = send(&app, "DELETE", &format!("/api/bonds/{bond_id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 // --- 5.1 settings move ---

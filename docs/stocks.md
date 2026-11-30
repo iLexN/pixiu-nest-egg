@@ -362,7 +362,7 @@ The snapshots are stored, not recomputed: buying more of the same stock later do
   → status becomes received; both rates now use the received amount
   → received_price omitted or null → the stock's current 現價 is stored
     as the receipt snapshot (NULL when the stock has no 現價)
-  → banks the amount via service::receipts into the chosen or default
+  → banks the amount via service::cash_movement into the chosen or default
     cash_accounts row of the dividend's currency — HK → the HKD default
     (also records the div:<id> adjustment month_item for the pay month —
     an already-stored keyed item is refreshed to the received amount,
@@ -375,6 +375,8 @@ The snapshots are stored, not recomputed: buying more of the same stock later do
 ```
 
 The 現價 entered at receipt is stored on the dividend record only — and a blank 當時現價 snapshots the stock's current 現價 onto the record (a read, not a write). It does not update the stock's 現價 unless 同時更新現價 is checked, because the receipt price may be recorded on a different day than the price update. Clearing `received_price` on an already-received record stays cleared; clearing `received_amount` reverses the bank-in credit, retires the `div:<id>` item in whichever month it sits plus its dismissal tombstones, and clears `withholding_tax`.
+
+刪除 on a dividend row → `DELETE /api/dividends/:id`, permitted regardless of status — one transaction reverses any recorded credit on the account it went to (skipped when the account was deleted), retires the `div:<id>` item and its dismissal tombstones in whichever month they sit, then removes the row.
 
 ## Load the 股票 → 派息 view
 

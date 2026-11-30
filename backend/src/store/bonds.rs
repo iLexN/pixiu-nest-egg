@@ -204,20 +204,55 @@ pub async fn mark_received(
     Ok(())
 }
 
-/// Deleting a bond removes its coupons: nothing outside the bond references
-/// them. Returns the bond rows deleted, so the handler can tell "not found"
-/// apart from success.
-/// Delete a bond and its coupons in one transaction — the single-store
-/// entry point (see also [`delete_with_coupons_tx`] for callers inside a
-/// larger transaction).
-pub async fn delete_with_coupons(pool: &SqlitePool, id: i64) -> Result<u64, StoreError> {
-    let mut tx = pool.begin().await?;
-    let affected = delete_with_coupons_tx(&mut tx, id).await?;
-    tx.commit().await?;
-    Ok(affected)
+/// The stored principal credit of a bond, inside the caller's transaction.
+pub async fn bond_credit(
+    conn: &mut sqlx::SqliteConnection,
+    id: i64,
+) -> Result<Option<Credit>, StoreError> {
+    let row = sqlx::query("SELECT credited_account_id, credited_amount FROM bonds WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("bond {id} not found")))?;
+    let account_id: Option<i64> = row.try_get("credited_account_id")?;
+    let amount: Option<f64> = row.try_get("credited_amount")?;
+    Ok(match (account_id, amount) {
+        (Some(account_id), Some(amount)) => Some(Credit { account_id, amount }),
+        _ => None,
+    })
 }
 
-pub async fn delete_with_coupons_tx(
+/// Every child coupon's id with its stored receipt credit, ordered by id,
+/// inside the caller's transaction — the bond delete loops them for
+/// reversal and Candidate retirement.
+pub async fn coupon_credits_for_bond(
+    conn: &mut sqlx::SqliteConnection,
+    bond_id: i64,
+) -> Result<Vec<(i64, Option<Credit>)>, StoreError> {
+    let rows = sqlx::query(
+        "SELECT id, credited_account_id, credited_amount FROM bond_coupons \
+         WHERE bond_id = ? ORDER BY id",
+    )
+    .bind(bond_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut coupons = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let account_id: Option<i64> = row.try_get("credited_account_id")?;
+        let amount: Option<f64> = row.try_get("credited_amount")?;
+        let credit = match (account_id, amount) {
+            (Some(account_id), Some(amount)) => Some(Credit { account_id, amount }),
+            _ => None,
+        };
+        coupons.push((row.try_get("id")?, credit));
+    }
+    Ok(coupons)
+}
+
+/// Deleting a bond removes its coupons: nothing outside the bond references
+/// them. Returns the bond rows deleted, so the caller can tell "not found"
+/// apart from success. Inside the caller's transaction.
+pub async fn delete_with_coupons(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
 ) -> Result<u64, StoreError> {
@@ -304,11 +339,11 @@ pub async fn bond_label(conn: &mut sqlx::SqliteConnection, id: i64) -> Result<St
         .await?)
 }
 
-/// Rows deleted, so the handler can tell "not found" apart from success.
-pub async fn delete_coupon(pool: &SqlitePool, id: i64) -> Result<u64, StoreError> {
+/// Rows deleted, inside the caller's transaction.
+pub async fn delete_coupon(conn: &mut sqlx::SqliteConnection, id: i64) -> Result<u64, StoreError> {
     Ok(sqlx::query("DELETE FROM bond_coupons WHERE id = ?")
         .bind(id)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected())
 }

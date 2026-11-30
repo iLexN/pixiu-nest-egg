@@ -74,6 +74,10 @@ Coupon receipt is per-coupon (each 付息日's `received_amount`); bond 收訖 c
   → validate pay_date and non-negative amounts
 
 刪除 → DELETE /api/bonds/:id (cascades its coupons) or /api/coupons/:id
+  → permitted regardless of status; one transaction reverses each recorded
+    credit on the account it went to (skipped when the account was deleted),
+    retires the bond-end:<id> / coupon:<id> month items and their dismissal
+    tombstones in whichever month they sit, then removes the rows
 ```
 
 ## Fix a coupon's rate or mark it received

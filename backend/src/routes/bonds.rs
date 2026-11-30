@@ -183,9 +183,7 @@ pub async fn remove(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if store::delete_with_coupons(&state.pool, id).await? == 0 {
-        return Err(ApiError::NotFound(format!("bond {id} not found")));
-    }
+    crate::service::bonds::delete(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -331,9 +329,7 @@ pub async fn remove_coupon(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if store::delete_coupon(&state.pool, id).await? == 0 {
-        return Err(ApiError::NotFound(format!("coupon {id} not found")));
-    }
+    crate::service::bonds::delete_coupon(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

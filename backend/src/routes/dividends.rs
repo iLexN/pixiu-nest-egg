@@ -243,9 +243,7 @@ pub async fn remove(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if store::delete_dividend(&state.pool, id).await? == 0 {
-        return Err(ApiError::NotFound(format!("dividend {id} not found")));
-    }
+    crate::service::dividends::delete(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

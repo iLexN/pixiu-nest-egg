@@ -272,11 +272,14 @@ pub async fn set_credit(
     Ok(())
 }
 
-/// Rows deleted, so the handler can tell "not found" apart from success.
-pub async fn delete_dividend(pool: &SqlitePool, id: i64) -> Result<u64, StoreError> {
+/// Rows deleted, inside the caller's transaction.
+pub async fn delete_dividend(
+    conn: &mut sqlx::SqliteConnection,
+    id: i64,
+) -> Result<u64, StoreError> {
     Ok(sqlx::query("DELETE FROM dividends WHERE id = ?")
         .bind(id)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected())
 }

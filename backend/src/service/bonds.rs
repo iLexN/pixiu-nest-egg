@@ -218,6 +218,42 @@ pub async fn update_coupon(
     Ok(())
 }
 
+/// Delete a coupon in one transaction: reverse any recorded credit (a
+/// since-deleted account is skipped), retire the `coupon:<id>` month item
+/// and its dismissal tombstones in whichever month they sit, then remove
+/// the row. `Err(NotFound)` while `id` names no coupon.
+pub async fn delete_coupon(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
+    let now = now_timestamp();
+    let mut tx = pool.begin().await?;
+    let credit = bonds::coupon_credit(&mut tx, id).await?;
+    cash_movement::reverse(&mut tx, credit, &now).await?;
+    months::retire_candidate(&mut tx, &CandidateKey::Coupon(id)).await?;
+    bonds::delete_coupon(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Delete a bond and its coupons in one transaction: reverse the recorded
+/// principal credit and every child coupon's recorded credit (since-deleted
+/// accounts skipped), retire the `bond-end:<id>` item and every child
+/// `coupon:<cid>` item plus their dismissal tombstones in whichever month
+/// they sit, then remove the rows. `Err(NotFound)` while `id` names no bond.
+pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
+    let now = now_timestamp();
+    let mut tx = pool.begin().await?;
+    let bond_credit = bonds::bond_credit(&mut tx, id).await?;
+    let coupons = bonds::coupon_credits_for_bond(&mut tx, id).await?;
+    cash_movement::reverse(&mut tx, bond_credit, &now).await?;
+    months::retire_candidate(&mut tx, &CandidateKey::BondEnd(id)).await?;
+    for (coupon_id, credit) in coupons {
+        cash_movement::reverse(&mut tx, credit, &now).await?;
+        months::retire_candidate(&mut tx, &CandidateKey::Coupon(coupon_id)).await?;
+    }
+    bonds::delete_with_coupons(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,5 +669,291 @@ mod tests {
         .await
         .expect_err("second receive");
         assert!(matches!(err, ServiceError::Conflict(_)));
+    }
+
+    /// One coupon on the bond, returning its id.
+    async fn seed_coupon(pool: &SqlitePool, bond_id: i64, pay_date: &str) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO bond_coupons (bond_id, pay_date, annual_rate, per_10k, \
+             created_at, updated_at) VALUES (?, ?, 0.04, 200.0, \
+             '2026-01-01T00:00:00', '2026-01-01T00:00:00') RETURNING id",
+        )
+        .bind(bond_id)
+        .bind(pay_date)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn account_amount(pool: &SqlitePool, id: i64) -> f64 {
+        sqlx::query_scalar("SELECT amount FROM cash_accounts WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// (month_items, dismissals) row counts for one auto_key.
+    async fn key_rows(pool: &SqlitePool, auto_key: &str) -> (i64, i64) {
+        let items: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM month_items WHERE auto_key = ?")
+            .bind(auto_key)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let dismissals: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM month_item_dismissals WHERE auto_key = ?")
+                .bind(auto_key)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        (items, dismissals)
+    }
+
+    async fn seed_dismissal(pool: &SqlitePool, month: &str, auto_key: &str) {
+        sqlx::query(
+            "INSERT INTO month_item_dismissals (month, auto_key, created_at) \
+             VALUES (?, ?, '2026-01-01T00:00:00')",
+        )
+        .bind(month)
+        .bind(auto_key)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// A stored month_items row as if the key's suggestion was accepted.
+    async fn seed_item(pool: &SqlitePool, month: &str, auto_key: &str) {
+        sqlx::query(
+            "INSERT INTO month_items (month, category, label, amount, auto_key, created_at) \
+             VALUES (?, 'adjustment', 'seeded', 1.0, ?, '2026-01-01T00:00:00')",
+        )
+        .bind(month)
+        .bind(auto_key)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn receive_coupon(pool: &SqlitePool, bond_id: i64, coupon_id: i64, amount: f64) {
+        let received = ValidatedCoupon {
+            pay_date: "2099-10-15".to_string(),
+            fixing_date: None,
+            annual_rate: Some(0.04),
+            per_10k: Some(200.0),
+            received_amount: Some(amount),
+        };
+        update_coupon(
+            pool,
+            coupon_id,
+            &CouponUpdate {
+                bond_id,
+                validated: &received,
+                note: &None,
+                existing_received: None,
+                bank_in: true,
+                account_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    /// Deleting a received coupon reverses the recorded HKD credit and
+    /// retires the `coupon:<id>` item plus every dismissal of the key.
+    #[tokio::test]
+    async fn delete_a_received_coupon_reverses_and_retires() {
+        let pool = connect_memory().await.expect("memory db");
+        seed_month(&pool, "2099-10-01").await;
+        let hs = seed_bank(&pool).await;
+        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2100-01-15").await;
+        let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
+
+        receive_coupon(&pool, bond_id, coupon_id, 1000.0).await;
+        assert_eq!(account_amount(&pool, hs).await, 1000.0);
+        let key = format!("coupon:{coupon_id}");
+        assert_eq!(key_rows(&pool, &key).await, (1, 0));
+        seed_dismissal(&pool, "2099-11-01", &key).await;
+
+        delete_coupon(&pool, coupon_id).await.unwrap();
+
+        assert_eq!(account_amount(&pool, hs).await, 0.0);
+        assert_eq!(key_rows(&pool, &key).await, (0, 0));
+        assert!(matches!(
+            bonds::load_coupon(&pool, coupon_id).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    /// Deleting an unreceived coupon still retires an accepted `coupon:<id>`
+    /// item and its dismissal tombstones; no cash moves.
+    #[tokio::test]
+    async fn delete_an_unreceived_coupon_retires_the_key() {
+        let pool = connect_memory().await.expect("memory db");
+        seed_month(&pool, "2099-10-01").await;
+        let hs = seed_bank(&pool).await;
+        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2100-01-15").await;
+        let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
+        let key = format!("coupon:{coupon_id}");
+        seed_item(&pool, "2099-10-01", &key).await;
+        seed_dismissal(&pool, "2099-11-01", &key).await;
+
+        delete_coupon(&pool, coupon_id).await.unwrap();
+
+        assert_eq!(account_amount(&pool, hs).await, 0.0);
+        assert_eq!(key_rows(&pool, &key).await, (0, 0));
+        assert!(matches!(
+            bonds::load_coupon(&pool, coupon_id).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    /// Deleting a received coupon whose credited account was later removed
+    /// touches no other account and still retires `coupon:<id>`.
+    #[tokio::test]
+    async fn delete_a_coupon_after_the_credited_account_was_removed() {
+        let pool = connect_memory().await.expect("memory db");
+        seed_month(&pool, "2099-10-01").await;
+        let hs = seed_bank(&pool).await;
+        let sc: i64 = sqlx::query_scalar(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('渣打', 'HKD', 'bank', 42.0, 0, 2, \
+             '2026-01-01T00:00:00') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2100-01-15").await;
+        let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
+
+        receive_coupon(&pool, bond_id, coupon_id, 1000.0).await;
+        assert_eq!(account_amount(&pool, hs).await, 1000.0);
+        crate::store::cash_accounts::delete(&pool, hs)
+            .await
+            .unwrap();
+
+        delete_coupon(&pool, coupon_id).await.unwrap();
+
+        assert_eq!(account_amount(&pool, sc).await, 42.0);
+        assert_eq!(
+            key_rows(&pool, &format!("coupon:{coupon_id}")).await,
+            (0, 0)
+        );
+        assert!(matches!(
+            bonds::load_coupon(&pool, coupon_id).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    /// Deleting a received bond reverses the principal credit and every
+    /// received child coupon's credit, retires `bond-end:<id>` and every
+    /// child `coupon:<cid>` item and dismissal, and removes all the rows.
+    #[tokio::test]
+    async fn delete_a_received_bond_reverses_every_credit_and_retires_every_key() {
+        let pool = connect_memory().await.expect("memory db");
+        seed_month(&pool, "2099-10-01").await;
+        seed_month(&pool, "2099-12-01").await;
+        let hs = seed_bank(&pool).await;
+        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2099-12-23").await;
+        let received_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
+        let pending_id = seed_coupon(&pool, bond_id, "2099-12-15").await;
+
+        receive(
+            &pool,
+            bond_id,
+            &ReceiveInput {
+                received_at: today().to_string(),
+                bank_in: true,
+                account_id: None,
+                credit_amount: 100000.0,
+            },
+        )
+        .await
+        .unwrap();
+        receive_coupon(&pool, bond_id, received_id, 1000.0).await;
+        // The unreceived coupon still has an accepted item and a dismissal.
+        let pending_key = format!("coupon:{pending_id}");
+        seed_item(&pool, "2099-12-01", &pending_key).await;
+        seed_dismissal(&pool, "2099-11-01", &pending_key).await;
+        let bond_end_key = format!("bond-end:{bond_id}");
+        seed_dismissal(&pool, "2099-11-01", &bond_end_key).await;
+        assert_eq!(account_amount(&pool, hs).await, 101000.0);
+
+        delete(&pool, bond_id).await.unwrap();
+
+        assert_eq!(account_amount(&pool, hs).await, 0.0);
+        for key in [bond_end_key, format!("coupon:{received_id}"), pending_key] {
+            assert_eq!(key_rows(&pool, &key).await, (0, 0), "{key}");
+        }
+        assert!(matches!(
+            bonds::load_bond(&pool, bond_id).await,
+            Err(StoreError::NotFound(_))
+        ));
+        let coupons: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM bond_coupons WHERE bond_id = ?")
+                .bind(bond_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(coupons, 0);
+    }
+
+    /// Deleting a received bond whose credited account was later removed
+    /// touches no other account and still retires every key.
+    #[tokio::test]
+    async fn delete_a_bond_after_the_credited_account_was_removed() {
+        let pool = connect_memory().await.expect("memory db");
+        seed_month(&pool, "2099-10-01").await;
+        seed_month(&pool, "2099-12-01").await;
+        let hs = seed_bank(&pool).await;
+        let sc: i64 = sqlx::query_scalar(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('渣打', 'HKD', 'bank', 42.0, 0, 2, \
+             '2026-01-01T00:00:00') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2099-12-23").await;
+        let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
+
+        receive(
+            &pool,
+            bond_id,
+            &ReceiveInput {
+                received_at: today().to_string(),
+                bank_in: true,
+                account_id: None,
+                credit_amount: 100000.0,
+            },
+        )
+        .await
+        .unwrap();
+        receive_coupon(&pool, bond_id, coupon_id, 1000.0).await;
+        assert_eq!(account_amount(&pool, hs).await, 101000.0);
+        crate::store::cash_accounts::delete(&pool, hs)
+            .await
+            .unwrap();
+
+        delete(&pool, bond_id).await.unwrap();
+
+        assert_eq!(account_amount(&pool, sc).await, 42.0);
+        for key in [format!("bond-end:{bond_id}"), format!("coupon:{coupon_id}")] {
+            assert_eq!(key_rows(&pool, &key).await, (0, 0), "{key}");
+        }
+        assert!(matches!(
+            bonds::load_bond(&pool, bond_id).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn delete_unknown_bond_and_coupon_are_not_found() {
+        let pool = connect_memory().await.expect("memory db");
+        let err = delete(&pool, 9999).await.expect_err("unknown bond");
+        assert!(matches!(err, StoreError::NotFound(_)));
+        let err = delete_coupon(&pool, 9999)
+            .await
+            .expect_err("unknown coupon");
+        assert!(matches!(err, StoreError::NotFound(_)));
     }
 }

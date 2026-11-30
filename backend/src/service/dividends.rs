@@ -129,6 +129,21 @@ pub async fn update(
     Ok(())
 }
 
+/// Delete a dividend in one transaction: reverse any recorded credit (a
+/// since-deleted account is skipped), retire the `div:<id>` month item and
+/// its dismissal tombstones in whichever month they sit, then remove the
+/// row. `Err(NotFound)` while `id` names no dividend.
+pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
+    let now = now_timestamp();
+    let mut tx = pool.begin().await?;
+    let credit = dividends::credit(&mut tx, id).await?;
+    cash_movement::reverse(&mut tx, credit, &now).await?;
+    months::retire_candidate(&mut tx, &CandidateKey::Div(id)).await?;
+    dividends::delete_dividend(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,5 +360,214 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    /// The HS HKD bank row, flagged the receipt default.
+    async fn seed_bank(pool: &SqlitePool) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('HS', 'HKD', 'bank', 0.0, 1, 1, \
+             '2026-01-01T00:00:00') RETURNING id",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn account_amount(pool: &SqlitePool, id: i64) -> f64 {
+        sqlx::query_scalar("SELECT amount FROM cash_accounts WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// (month_items, dismissals) row counts for one auto_key.
+    async fn key_rows(pool: &SqlitePool, auto_key: &str) -> (i64, i64) {
+        let items: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM month_items WHERE auto_key = ?")
+            .bind(auto_key)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let dismissals: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM month_item_dismissals WHERE auto_key = ?")
+                .bind(auto_key)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        (items, dismissals)
+    }
+
+    async fn seed_dismissal(pool: &SqlitePool, month: &str, auto_key: &str) {
+        sqlx::query(
+            "INSERT INTO month_item_dismissals (month, auto_key, created_at) \
+             VALUES (?, ?, '2026-01-01T00:00:00')",
+        )
+        .bind(month)
+        .bind(auto_key)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// A stored month_items row as if the key's suggestion was accepted.
+    async fn seed_item(pool: &SqlitePool, month: &str, auto_key: &str) {
+        sqlx::query(
+            "INSERT INTO month_items (month, category, label, amount, auto_key, created_at) \
+             VALUES (?, 'adjustment', 'seeded', 1.0, ?, '2026-01-01T00:00:00')",
+        )
+        .bind(month)
+        .bind(auto_key)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn receive_dividend(
+        pool: &SqlitePool,
+        id: i64,
+        stock_id: i64,
+        market: Market,
+        pay_date: &str,
+        amount: f64,
+    ) {
+        let received = validated(pay_date, Some(amount), Some(amount));
+        update(
+            pool,
+            id,
+            &DividendUpdate {
+                stock_id,
+                market,
+                validated: &received,
+                note: None,
+                existing_received: None,
+                bank_in: true,
+                account_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    /// Deleting a received HK dividend reverses the recorded HKD credit and
+    /// retires the `div:<id>` item plus every dismissal of the key.
+    #[tokio::test]
+    async fn delete_a_received_dividend_reverses_and_retires() {
+        let pool = connect_memory().await.expect("memory db");
+        let month = this_month();
+        seed_month(&pool, month).await;
+        let hs = seed_bank(&pool).await;
+        let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
+        let pay_date = format!("{}-05", &month.to_string()[..7]);
+        let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
+
+        receive_dividend(&pool, id, stock_id, Market::Hk, &pay_date, 500.0).await;
+        assert_eq!(account_amount(&pool, hs).await, 500.0);
+        let key = format!("div:{id}");
+        assert_eq!(key_rows(&pool, &key).await, (1, 0));
+        seed_dismissal(&pool, "2099-01-01", &key).await;
+
+        delete(&pool, id).await.unwrap();
+
+        assert_eq!(account_amount(&pool, hs).await, 0.0);
+        assert_eq!(key_rows(&pool, &key).await, (0, 0));
+        assert!(matches!(
+            dividends::load_one(&pool, id).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    /// Deleting a received US dividend reverses the recorded IBKR USD broker
+    /// credit; no month item was ever recorded.
+    #[tokio::test]
+    async fn delete_a_received_us_dividend_reverses_the_broker_credit() {
+        let pool = connect_memory().await.expect("memory db");
+        let stock_id = seed_stock(&pool, "US", "AAPL").await;
+        let id = seed_dividend(&pool, stock_id, "2099-11-10", Some(200.0)).await;
+        let ibkr: i64 = sqlx::query_scalar(
+            "SELECT id FROM cash_accounts WHERE role = 'broker' AND currency = 'USD'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        receive_dividend(&pool, id, stock_id, Market::Us, "2099-11-10", 200.0).await;
+        assert_eq!(account_amount(&pool, ibkr).await, 200.0);
+
+        delete(&pool, id).await.unwrap();
+
+        assert_eq!(account_amount(&pool, ibkr).await, 0.0);
+        assert!(matches!(
+            dividends::load_one(&pool, id).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    /// Deleting an unreceived dividend still retires an accepted `div:<id>`
+    /// item and its dismissal tombstones; no cash moves.
+    #[tokio::test]
+    async fn delete_an_unreceived_dividend_retires_the_key() {
+        let pool = connect_memory().await.expect("memory db");
+        let month = this_month();
+        seed_month(&pool, month).await;
+        let hs = seed_bank(&pool).await;
+        let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
+        let pay_date = format!("{}-05", &month.to_string()[..7]);
+        let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
+        let key = format!("div:{id}");
+        seed_item(&pool, &month.to_string(), &key).await;
+        seed_dismissal(&pool, "2099-01-01", &key).await;
+
+        delete(&pool, id).await.unwrap();
+
+        assert_eq!(account_amount(&pool, hs).await, 0.0);
+        assert_eq!(key_rows(&pool, &key).await, (0, 0));
+        assert!(matches!(
+            dividends::load_one(&pool, id).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    /// Deleting a received dividend whose credited account was later removed
+    /// touches no other account and still retires `div:<id>`.
+    #[tokio::test]
+    async fn delete_after_the_credited_account_was_removed() {
+        let pool = connect_memory().await.expect("memory db");
+        let month = this_month();
+        seed_month(&pool, month).await;
+        let hs = seed_bank(&pool).await;
+        let sc: i64 = sqlx::query_scalar(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('渣打', 'HKD', 'bank', 42.0, 0, 2, \
+             '2026-01-01T00:00:00') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
+        let pay_date = format!("{}-05", &month.to_string()[..7]);
+        let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
+
+        receive_dividend(&pool, id, stock_id, Market::Hk, &pay_date, 500.0).await;
+        assert_eq!(account_amount(&pool, hs).await, 500.0);
+        crate::store::cash_accounts::delete(&pool, hs)
+            .await
+            .unwrap();
+
+        delete(&pool, id).await.unwrap();
+
+        assert_eq!(account_amount(&pool, sc).await, 42.0);
+        assert_eq!(key_rows(&pool, &format!("div:{id}")).await, (0, 0));
+        assert!(matches!(
+            dividends::load_one(&pool, id).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn delete_an_unknown_dividend_is_not_found() {
+        let pool = connect_memory().await.expect("memory db");
+        let err = delete(&pool, 9999).await.expect_err("unknown id");
+        assert!(matches!(err, StoreError::NotFound(_)));
     }
 }
