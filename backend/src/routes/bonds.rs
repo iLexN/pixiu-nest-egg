@@ -1,8 +1,6 @@
 use super::{AppState, finite_or, parse_order, parse_received_at, parse_status};
-use crate::calc::{BondInput, CouponInput, validate_bond, validate_coupon};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{Bond, BondCoupon, BondCouponPatch, BondPatch, NewBond, NewBondCoupon};
-use crate::patch::{merge_num, merge_text};
 use crate::store::bonds as store;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -56,19 +54,9 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<NewBond>,
 ) -> Result<(StatusCode, Json<Bond>), ApiError> {
-    let validated = validate_bond(BondInput {
-        label: &body.label,
-        issue_no: body.issue_no.as_deref(),
-        principal: body.principal,
-        maturity_date: &body.maturity_date,
-    })
-    .map_err(ApiError::Validation)?;
-
-    let sort_order = store::next_sort_order(&state.pool).await?;
-    let id = store::insert_bond(&state.pool, &validated, sort_order, &body).await?;
     Ok((
         StatusCode::CREATED,
-        Json(store::load_bond(&state.pool, id).await?),
+        Json(crate::service::bonds::create(&state.pool, &body).await?),
     ))
 }
 
@@ -90,25 +78,9 @@ pub async fn update(
     Path(id): Path<i64>,
     Json(patch): Json<BondPatch>,
 ) -> Result<Json<Bond>, ApiError> {
-    let existing = store::load_bond(&state.pool, id).await?;
-
-    let label = patch.label.unwrap_or(existing.label);
-    let issue_no = merge_text(patch.issue_no, existing.issue_no);
-    let note = merge_text(patch.note, existing.note);
-    let principal = patch.principal.unwrap_or(existing.principal);
-    let maturity_date = patch.maturity_date.unwrap_or(existing.maturity_date);
-
-    let validated = validate_bond(BondInput {
-        label: &label,
-        issue_no: issue_no.as_deref(),
-        principal,
-        maturity_date: &maturity_date,
-    })
-    .map_err(ApiError::Validation)?;
-
-    store::update_bond(&state.pool, id, &validated, &note).await?;
-
-    Ok(Json(store::load_bond(&state.pool, id).await?))
+    Ok(Json(
+        crate::service::bonds::update(&state.pool, id, &patch).await?,
+    ))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
@@ -242,20 +214,9 @@ pub async fn create_coupon(
     State(state): State<AppState>,
     Json(body): Json<NewBondCoupon>,
 ) -> Result<(StatusCode, Json<BondCoupon>), ApiError> {
-    store::load_bond(&state.pool, body.bond_id).await?;
-    let validated = validate_coupon(CouponInput {
-        pay_date: &body.pay_date,
-        fixing_date: body.fixing_date.as_deref(),
-        annual_rate: body.annual_rate,
-        per_10k: body.per_10k,
-        received_amount: body.received_amount,
-    })
-    .map_err(ApiError::Validation)?;
-
-    let id = store::insert_coupon(&state.pool, &validated, &body).await?;
     Ok((
         StatusCode::CREATED,
-        Json(store::load_coupon(&state.pool, id).await?),
+        Json(crate::service::bonds::create_coupon(&state.pool, &body).await?),
     ))
 }
 
@@ -277,41 +238,9 @@ pub async fn update_coupon(
     Path(id): Path<i64>,
     Json(patch): Json<BondCouponPatch>,
 ) -> Result<Json<BondCoupon>, ApiError> {
-    let existing = store::load_coupon(&state.pool, id).await?;
-
-    let bond_id = patch.bond_id.unwrap_or(existing.bond_id);
-    store::load_bond(&state.pool, bond_id).await?;
-    let pay_date = patch.pay_date.unwrap_or(existing.pay_date);
-    let fixing_date = merge_text(patch.fixing_date, existing.fixing_date);
-    let annual_rate = merge_num(patch.annual_rate, existing.annual_rate);
-    let per_10k = merge_num(patch.per_10k, existing.per_10k);
-    let received_amount = merge_num(patch.received_amount, existing.received_amount);
-    let note = merge_text(patch.note, existing.note);
-
-    let validated = validate_coupon(CouponInput {
-        pay_date: &pay_date,
-        fixing_date: fixing_date.as_deref(),
-        annual_rate,
-        per_10k,
-        received_amount,
-    })
-    .map_err(ApiError::Validation)?;
-
-    crate::service::bonds::update_coupon(
-        &state.pool,
-        id,
-        &crate::service::bonds::CouponUpdate {
-            bond_id,
-            validated: &validated,
-            note: &note,
-            existing_received: existing.received_amount,
-            bank_in: patch.bank_in.unwrap_or(true),
-            account_id: patch.account_id,
-        },
-    )
-    .await?;
-
-    Ok(Json(store::load_coupon(&state.pool, id).await?))
+    Ok(Json(
+        crate::service::bonds::update_coupon(&state.pool, id, &patch).await?,
+    ))
 }
 
 #[utoipa::path(

@@ -51,6 +51,32 @@ pub async fn resolve(
     }
 }
 
+/// `resolve` with the field-error mapping the HTTP contract wants: a
+/// NotFound becomes a `Validation` on `stock_id`, or on `code` when a
+/// market+code pair carried the reference.
+pub async fn resolve_field(
+    pool: &SqlitePool,
+    stock_id: Option<i64>,
+    market: Option<Market>,
+    code: Option<&str>,
+) -> Result<(i64, Market), ServiceError> {
+    resolve(pool, stock_id, market, code)
+        .await
+        .map_err(|err| match err {
+            StoreError::NotFound(message) => {
+                let field = if stock_id.is_some() {
+                    "stock_id"
+                } else if market.is_some() && code.is_some_and(|c| !c.trim().is_empty()) {
+                    "code"
+                } else {
+                    "stock_id"
+                };
+                ServiceError::Validation(vec![FieldError::new(field, message)])
+            }
+            other => ServiceError::Store(other),
+        })
+}
+
 fn trimmed(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)

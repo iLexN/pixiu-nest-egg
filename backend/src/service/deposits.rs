@@ -13,7 +13,8 @@ use crate::calc::{
     ValidatedDeposit, YearRollup, active_month_rollup, active_totals, bank_rollup, dep_end,
     dep_start, history_years, validate_deposit, year_rollups,
 };
-use crate::models::{Currency, Deposit, NewDeposit};
+use crate::models::{Currency, Deposit, DepositPatch, NewDeposit};
+use crate::patch::{merge_num, merge_text};
 use crate::service::{ServiceError, cash_movement};
 use crate::store::{StoreError, deposits, forecast, months, now_timestamp, today};
 
@@ -84,6 +85,51 @@ pub async fn create(pool: &SqlitePool, body: &NewDeposit) -> Result<i64, Service
     let id = place(&mut tx, &deposit, body).await?;
     tx.commit().await?;
     Ok(id)
+}
+
+/// Update a deposit: load (`Err(NotFound)` while `id` names no deposit),
+/// merge the patch fields — a derived `rate` is never persisted, so an
+/// absent patch keeps the column NULL — validate, write, and return the
+/// reloaded row.
+pub async fn update(
+    pool: &SqlitePool,
+    id: i64,
+    patch: &DepositPatch,
+) -> Result<Deposit, ServiceError> {
+    let existing = deposits::load_one(pool, id).await?;
+
+    let label = merge_text(patch.label.clone(), existing.label);
+    let bank = merge_text(patch.bank.clone(), existing.bank);
+    let note1 = merge_text(patch.note1.clone(), existing.note1);
+    let note2 = merge_text(patch.note2.clone(), existing.note2);
+    let principal = merge_num(patch.principal, existing.principal);
+    // A derived rate is never persisted: an absent patch keeps rate NULL.
+    let rate = merge_num(
+        patch.rate,
+        if existing.rate_derived {
+            None
+        } else {
+            existing.rate
+        },
+    );
+    let interest = merge_num(patch.interest, existing.interest);
+    let start_date = merge_text(patch.start_date.clone(), existing.start_date);
+    let end_date = patch.end_date.clone().unwrap_or(existing.end_date);
+
+    let validated = validate_deposit(DepositInput {
+        label: label.as_deref(),
+        bank: bank.as_deref(),
+        principal,
+        rate,
+        interest,
+        start_date: start_date.as_deref(),
+        end_date: &end_date,
+    })
+    .map_err(ServiceError::Validation)?;
+
+    deposits::update_deposit(pool, id, &validated, &note1, &note2).await?;
+
+    Ok(deposits::load_one(pool, id).await?)
 }
 
 /// 轉為定期: load the plan (`Err(NotFound)` while missing; `Err(Conflict)`
@@ -976,5 +1022,80 @@ mod tests {
             deposits::load_one(&pool, id).await,
             Err(StoreError::NotFound(_))
         ));
+    }
+
+    async fn stored_rate(pool: &SqlitePool, id: i64) -> Option<f64> {
+        sqlx::query_scalar("SELECT rate FROM deposits WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// An absent `rate` on the patch keeps a derived rate NULL in the column
+    /// while a supplied rate stores; the other fields merge with `null`
+    /// clearing the nullable ones.
+    #[tokio::test]
+    async fn update_preserves_the_derived_rate_and_merges() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+        // Blank rate + enough inputs: derived on read, never stored.
+        let id = create(&pool, &body()).await.unwrap();
+        let created = deposits::load_one(&pool, id).await.unwrap();
+        assert!(created.rate_derived);
+        assert_eq!(stored_rate(&pool, id).await, None);
+
+        // A patch without rate does not persist the derived figure.
+        let patched = update(
+            &pool,
+            id,
+            &DepositPatch {
+                interest: Some(Some(1300.0)),
+                note1: Some(Some("  watch  ".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("patched");
+        assert!(patched.rate_derived);
+        assert_eq!(patched.note1.as_deref(), Some("watch"));
+        assert_eq!(stored_rate(&pool, id).await, None);
+
+        // A supplied rate stores and stays unflagged; `null` restores
+        // derivation; merge keeps the merged label/bank fields.
+        let rated = update(
+            &pool,
+            id,
+            &DepositPatch {
+                rate: Some(Some(0.03)),
+                label: Some(Some("SC-NEW".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("rated");
+        assert_eq!(rated.rate, Some(0.03));
+        assert!(!rated.rate_derived);
+        assert_eq!(rated.label.as_deref(), Some("SC-NEW"));
+        assert_eq!(stored_rate(&pool, id).await, Some(0.03));
+
+        let cleared = update(
+            &pool,
+            id,
+            &DepositPatch {
+                rate: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("cleared");
+        assert_eq!(stored_rate(&pool, id).await, None);
+        assert!(cleared.rate_derived);
+        assert_eq!(cleared.label.as_deref(), Some("SC-NEW"));
+        assert_eq!(cleared.note1.as_deref(), Some("watch"));
+
+        let err = update(&pool, 9999, &DepositPatch::default())
+            .await
+            .expect_err("unknown deposit");
+        assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
     }
 }

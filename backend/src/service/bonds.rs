@@ -1,8 +1,13 @@
 use serde::Serialize;
 use sqlx::SqlitePool;
 
-use crate::calc::{CandidateKey, ValidatedCoupon, bond_end, coupon};
-use crate::models::{Bond, BondCoupon, BondStatus, Currency};
+use crate::calc::{
+    BondInput, CandidateKey, CouponInput, bond_end, coupon, validate_bond, validate_coupon,
+};
+use crate::models::{
+    Bond, BondCoupon, BondCouponPatch, BondPatch, BondStatus, Currency, NewBond, NewBondCoupon,
+};
+use crate::patch::{merge_num, merge_text};
 use crate::service::{ServiceError, cash_movement};
 use crate::store::{StoreError, bonds, months, now_timestamp, today};
 
@@ -153,50 +158,115 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
     Ok(())
 }
 
-/// The coupon PATCH transition inputs — the route keeps merge+validate and
-/// passes the resolved values here.
-pub struct CouponUpdate<'a> {
-    pub bond_id: i64,
-    pub validated: &'a ValidatedCoupon,
-    pub note: &'a Option<String>,
-    /// The coupon's `received_amount` before the update.
-    pub existing_received: Option<f64>,
-    pub bank_in: bool,
-    /// The chosen receipt account; `None` falls back to the currency default.
-    pub account_id: Option<i64>,
+/// Create a bond: validate, take the next `sort_order`, insert (a past
+/// `maturity_date` auto-receives), and return the stored row.
+pub async fn create(pool: &SqlitePool, body: &NewBond) -> Result<Bond, ServiceError> {
+    let validated = validate_bond(BondInput {
+        label: &body.label,
+        issue_no: body.issue_no.as_deref(),
+        principal: body.principal,
+        maturity_date: &body.maturity_date,
+    })
+    .map_err(ServiceError::Validation)?;
+
+    let sort_order = bonds::next_sort_order(pool).await?;
+    let id = bonds::insert_bond(pool, &validated, sort_order, body).await?;
+    Ok(bonds::load_bond(pool, id).await?)
 }
 
-/// The coupon PATCH transition — this owns the row update, the receipt
-/// credit/reversal, and the `coupon:<id>` month item.
+/// Update a bond: load (`Err(NotFound)` while `id` names no bond), merge the
+/// patch fields, validate, write, and return the reloaded row.
+pub async fn update(pool: &SqlitePool, id: i64, patch: &BondPatch) -> Result<Bond, ServiceError> {
+    let existing = bonds::load_bond(pool, id).await?;
+
+    let label = patch.label.clone().unwrap_or(existing.label);
+    let issue_no = merge_text(patch.issue_no.clone(), existing.issue_no);
+    let note = merge_text(patch.note.clone(), existing.note);
+    let principal = patch.principal.unwrap_or(existing.principal);
+    let maturity_date = patch
+        .maturity_date
+        .clone()
+        .unwrap_or(existing.maturity_date);
+
+    let validated = validate_bond(BondInput {
+        label: &label,
+        issue_no: issue_no.as_deref(),
+        principal,
+        maturity_date: &maturity_date,
+    })
+    .map_err(ServiceError::Validation)?;
+
+    bonds::update_bond(pool, id, &validated, &note).await?;
+
+    Ok(bonds::load_bond(pool, id).await?)
+}
+
+/// Create a coupon: the parent bond must exist (`Err(NotFound)` otherwise),
+/// then validate, insert, and return the stored row.
+pub async fn create_coupon(
+    pool: &SqlitePool,
+    body: &NewBondCoupon,
+) -> Result<BondCoupon, ServiceError> {
+    bonds::load_bond(pool, body.bond_id).await?;
+    let validated = validate_coupon(CouponInput {
+        pay_date: &body.pay_date,
+        fixing_date: body.fixing_date.as_deref(),
+        annual_rate: body.annual_rate,
+        per_10k: body.per_10k,
+        received_amount: body.received_amount,
+    })
+    .map_err(ServiceError::Validation)?;
+
+    let id = bonds::insert_coupon(pool, &validated, body).await?;
+    Ok(bonds::load_coupon(pool, id).await?)
+}
+
+/// The coupon PATCH transition: load (`Err(NotFound)` while `id` names no
+/// coupon), merge the patch fields — a repointed `bond_id` must name an
+/// existing bond — validate, then one transaction: the row update plus the
+/// (received_amount before, after) pair driving credit vs reversal and the
+/// `coupon:<id>` month item. Returns the reloaded row.
 pub async fn update_coupon(
     pool: &SqlitePool,
     id: i64,
-    input: &CouponUpdate<'_>,
-) -> Result<(), ServiceError> {
+    patch: &BondCouponPatch,
+) -> Result<BondCoupon, ServiceError> {
+    let existing = bonds::load_coupon(pool, id).await?;
+
+    let bond_id = patch.bond_id.unwrap_or(existing.bond_id);
+    bonds::load_bond(pool, bond_id).await?;
+    let pay_date = patch.pay_date.clone().unwrap_or(existing.pay_date);
+    let fixing_date = merge_text(patch.fixing_date.clone(), existing.fixing_date);
+    let annual_rate = merge_num(patch.annual_rate, existing.annual_rate);
+    let per_10k = merge_num(patch.per_10k, existing.per_10k);
+    let received_amount = merge_num(patch.received_amount, existing.received_amount);
+    let note = merge_text(patch.note.clone(), existing.note);
+
+    let validated = validate_coupon(CouponInput {
+        pay_date: &pay_date,
+        fixing_date: fixing_date.as_deref(),
+        annual_rate,
+        per_10k,
+        received_amount,
+    })
+    .map_err(ServiceError::Validation)?;
+
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
-    bonds::update_coupon(
-        &mut tx,
-        id,
-        input.bond_id,
-        input.validated,
-        input.note,
-        &now,
-    )
-    .await?;
+    bonds::update_coupon(&mut tx, id, bond_id, &validated, &note, &now).await?;
 
     // 收訖: received_amount NULL → set banks the amount into the chosen or
     // default HKD account and records the coupon:<id> month item; clearing it
     // reverses the credit and retires the item in whichever month it sits.
     let credited_before = bonds::coupon_credit(&mut tx, id).await?;
-    match (input.existing_received, input.validated.received_amount) {
+    match (existing.received_amount, validated.received_amount) {
         (None, Some(amount)) => {
             let credit = cash_movement::credit(
                 &mut tx,
                 Currency::Hkd,
                 amount,
-                input.bank_in,
-                input.account_id,
+                patch.bank_in.unwrap_or(true),
+                patch.account_id,
                 &now,
             )
             .await?;
@@ -215,7 +285,8 @@ pub async fn update_coupon(
         _ => {}
     }
     tx.commit().await?;
-    Ok(())
+
+    Ok(bonds::load_coupon(pool, id).await?)
 }
 
 /// Delete a coupon in one transaction: reverse any recorded credit (a
@@ -370,23 +441,13 @@ mod tests {
         assert_eq!(suggestion.label.as_deref(), Some("silver bond"));
         assert_eq!(suggestion.amount, 2000.0);
 
-        let received = ValidatedCoupon {
-            pay_date,
-            fixing_date: None,
-            annual_rate: Some(0.04),
-            per_10k: Some(200.0),
-            received_amount: Some(2000.0),
-        };
         update_coupon(
             &pool,
             coupon_id,
-            &CouponUpdate {
-                bond_id,
-                validated: &received,
-                note: &None,
-                existing_received: None,
-                bank_in: false,
-                account_id: None,
+            &BondCouponPatch {
+                received_amount: Some(Some(2000.0)),
+                bank_in: Some(false),
+                ..Default::default()
             },
         )
         .await
@@ -552,23 +613,13 @@ mod tests {
         .unwrap();
 
         // 收訖 stores the item in 2099-10.
-        let received = ValidatedCoupon {
-            pay_date: "2099-10-15".to_string(),
-            fixing_date: None,
-            annual_rate: Some(0.04),
-            per_10k: Some(200.0),
-            received_amount: Some(1000.0),
-        };
         update_coupon(
             &pool,
             coupon_id,
-            &CouponUpdate {
-                bond_id,
-                validated: &received,
-                note: &None,
-                existing_received: None,
-                bank_in: false,
-                account_id: None,
+            &BondCouponPatch {
+                received_amount: Some(Some(1000.0)),
+                bank_in: Some(false),
+                ..Default::default()
             },
         )
         .await
@@ -583,21 +634,13 @@ mod tests {
 
         // One PATCH moves the pay date and clears the receipt: the item
         // retires from 2099-10, not the new month.
-        let cleared = ValidatedCoupon {
-            pay_date: "2099-11-20".to_string(),
-            received_amount: None,
-            ..received
-        };
         update_coupon(
             &pool,
             coupon_id,
-            &CouponUpdate {
-                bond_id,
-                validated: &cleared,
-                note: &None,
-                existing_received: Some(1000.0),
-                bank_in: false,
-                account_id: None,
+            &BondCouponPatch {
+                pay_date: Some("2099-11-20".to_string()),
+                received_amount: Some(None),
+                ..Default::default()
             },
         )
         .await
@@ -734,24 +777,13 @@ mod tests {
         .unwrap();
     }
 
-    async fn receive_coupon(pool: &SqlitePool, bond_id: i64, coupon_id: i64, amount: f64) {
-        let received = ValidatedCoupon {
-            pay_date: "2099-10-15".to_string(),
-            fixing_date: None,
-            annual_rate: Some(0.04),
-            per_10k: Some(200.0),
-            received_amount: Some(amount),
-        };
+    async fn receive_coupon(pool: &SqlitePool, _bond_id: i64, coupon_id: i64, amount: f64) {
         update_coupon(
             pool,
             coupon_id,
-            &CouponUpdate {
-                bond_id,
-                validated: &received,
-                note: &None,
-                existing_received: None,
-                bank_in: true,
-                account_id: None,
+            &BondCouponPatch {
+                received_amount: Some(Some(amount)),
+                ..Default::default()
             },
         )
         .await
@@ -955,5 +987,180 @@ mod tests {
             .await
             .expect_err("unknown coupon");
         assert!(matches!(err, StoreError::NotFound(_)));
+    }
+
+    fn new_bond() -> NewBond {
+        NewBond {
+            label: "silver bond".to_string(),
+            issue_no: Some("03GB2710R".to_string()),
+            principal: 50000.0,
+            maturity_date: "2100-01-15".to_string(),
+            note: None,
+        }
+    }
+
+    fn new_coupon(bond_id: i64) -> NewBondCoupon {
+        NewBondCoupon {
+            bond_id,
+            pay_date: "2099-10-15".to_string(),
+            fixing_date: None,
+            annual_rate: Some(0.04),
+            per_10k: Some(200.0),
+            received_amount: None,
+            note: None,
+        }
+    }
+
+    /// Create validates, numbers the sort order and returns the stored row.
+    #[tokio::test]
+    async fn create_validates_and_returns_the_bond() {
+        let pool = connect_memory().await.expect("memory db");
+
+        let bond = create(&pool, &new_bond()).await.expect("created");
+        assert_eq!(bond.label, "silver bond");
+        assert_eq!(bond.issue_no.as_deref(), Some("03GB2710R"));
+        assert_eq!(bond.sort_order, 1);
+
+        let second = create(
+            &pool,
+            &NewBond {
+                label: "green bond".to_string(),
+                ..new_bond()
+            },
+        )
+        .await
+        .expect("created");
+        assert_eq!(second.sort_order, 2);
+
+        let err = create(
+            &pool,
+            &NewBond {
+                label: " ".to_string(),
+                ..new_bond()
+            },
+        )
+        .await
+        .expect_err("blank label");
+        assert!(matches!(err, ServiceError::Validation(_)));
+    }
+
+    /// Update merges the patch fields — absent keeps stored, `null` clears
+    /// the nullable ones — and missing ids are `Err(NotFound)`.
+    #[tokio::test]
+    async fn update_merges_bond_fields() {
+        let pool = connect_memory().await.expect("memory db");
+        let bond = create(&pool, &new_bond()).await.expect("created");
+
+        let patched = update(
+            &pool,
+            bond.id,
+            &BondPatch {
+                note: Some(Some("  watch  ".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("patched");
+        assert_eq!(patched.label, "silver bond");
+        assert_eq!(patched.issue_no.as_deref(), Some("03GB2710R"));
+        assert_eq!(patched.note.as_deref(), Some("watch"));
+
+        let relabelled = update(
+            &pool,
+            bond.id,
+            &BondPatch {
+                label: Some("inflation bond".to_string()),
+                issue_no: Some(None),
+                principal: Some(80000.0),
+                maturity_date: Some("2101-06-01".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("relabelled");
+        assert_eq!(relabelled.label, "inflation bond");
+        assert_eq!(relabelled.issue_no, None);
+        assert_eq!(relabelled.principal, 80000.0);
+        assert_eq!(relabelled.maturity_date, "2101-06-01");
+        assert_eq!(relabelled.note.as_deref(), Some("watch"));
+
+        let err = update(&pool, 9999, &BondPatch::default())
+            .await
+            .expect_err("unknown bond");
+        assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
+    }
+
+    /// Coupon create requires the parent bond to exist.
+    #[tokio::test]
+    async fn create_coupon_requires_an_existing_bond() {
+        let pool = connect_memory().await.expect("memory db");
+        let bond = create(&pool, &new_bond()).await.expect("created");
+
+        let coupon = create_coupon(&pool, &new_coupon(bond.id))
+            .await
+            .expect("created");
+        assert_eq!(coupon.bond_id, bond.id);
+        assert_eq!(coupon.pay_date, "2099-10-15");
+
+        let err = create_coupon(&pool, &new_coupon(9999))
+            .await
+            .expect_err("unknown bond");
+        assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
+    }
+
+    /// Coupon update merges the patch fields and a repoint must name an
+    /// existing bond; a missing coupon id is `Err(NotFound)` first.
+    #[tokio::test]
+    async fn update_coupon_merges_fields_and_checks_the_repoint() {
+        let pool = connect_memory().await.expect("memory db");
+        let bond = create(&pool, &new_bond()).await.expect("created");
+        let other = create(
+            &pool,
+            &NewBond {
+                label: "green bond".to_string(),
+                ..new_bond()
+            },
+        )
+        .await
+        .expect("created");
+        let coupon = create_coupon(&pool, &new_coupon(bond.id))
+            .await
+            .expect("created");
+
+        let patched = update_coupon(
+            &pool,
+            coupon.id,
+            &BondCouponPatch {
+                bond_id: Some(other.id),
+                fixing_date: Some(Some("2099-10-01".to_string())),
+                annual_rate: Some(Some(0.045)),
+                note: Some(Some("reset".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("repointed");
+        assert_eq!(patched.bond_id, other.id);
+        assert_eq!(patched.fixing_date.as_deref(), Some("2099-10-01"));
+        assert_eq!(patched.annual_rate, Some(0.045));
+        assert_eq!(patched.per_10k, Some(200.0));
+        assert_eq!(patched.note.as_deref(), Some("reset"));
+
+        let err = update_coupon(
+            &pool,
+            coupon.id,
+            &BondCouponPatch {
+                bond_id: Some(9999),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("unknown bond");
+        assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
+
+        let err = update_coupon(&pool, 9999, &BondCouponPatch::default())
+            .await
+            .expect_err("unknown coupon");
+        assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
     }
 }

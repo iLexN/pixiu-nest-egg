@@ -4,9 +4,9 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 
 use super::{AppState, parse_market, parse_order, resolve_stock};
-use crate::calc::{FieldError, TradeInput, validate_trade};
+use crate::calc::{TradeInput, validate_trade};
 use crate::error::{ApiError, ErrorBody};
-use crate::models::{InputMode, NewTrade, Trade, TradePatch};
+use crate::models::{NewTrade, Trade, TradePatch};
 use crate::store::trades as store;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
@@ -122,60 +122,9 @@ pub async fn update(
     Path(id): Path<i64>,
     Json(patch): Json<TradePatch>,
 ) -> Result<Json<Trade>, ApiError> {
-    let existing = store::load_one(&state.pool, id).await?;
-
-    let (stock_id, market) = match patch.stock_id {
-        Some(stock_id) => resolve_stock(&state.pool, Some(stock_id), None, None).await?,
-        None => (existing.stock_id, existing.market),
-    };
-    // US trades settle inside IBKR and HK trades at the HS bank, so a
-    // trade's market is fixed at creation — wrong market means recreate it.
-    if market != existing.market {
-        return Err(ApiError::Validation(vec![FieldError::new(
-            "stock_id",
-            "cannot change a trade's market",
-        )]));
-    }
-
-    let input_mode = patch.input_mode.unwrap_or(if market == existing.market {
-        existing.input_mode
-    } else {
-        market.default_input_mode()
-    });
-    let note = match patch.note {
-        Some(note) => note
-            .map(|note| note.trim().to_string())
-            .filter(|note| !note.is_empty()),
-        None => existing.note.clone(),
-    };
-
-    // Re-derive from whichever money figure the mode treats as authoritative,
-    // falling back to the stored value when the patch does not carry it.
-    let (total, fee) = match input_mode {
-        InputMode::HkTotal => (Some(patch.total.unwrap_or(existing.total)), None),
-        InputMode::UsFee => (None, Some(patch.fee.unwrap_or(existing.fee))),
-    };
-
-    let trade_type = patch
-        .trade_type
-        .unwrap_or_else(|| existing.trade_type.as_str().to_string());
-    let trade_date = patch.trade_date.unwrap_or(existing.trade_date);
-
-    let validated = validate_trade(TradeInput {
-        trade_type: &trade_type,
-        trade_date: &trade_date,
-        shares: patch.shares.unwrap_or(existing.shares),
-        unit_price: patch.unit_price.unwrap_or(existing.unit_price),
-        total,
-        fee,
-        input_mode,
-        note: note.as_deref(),
-    })
-    .map_err(ApiError::Validation)?;
-
-    crate::service::trades::update(&state.pool, id, stock_id, market, &validated, note).await?;
-
-    Ok(Json(store::load_one(&state.pool, id).await?))
+    Ok(Json(
+        crate::service::trades::update(&state.pool, id, &patch).await?,
+    ))
 }
 
 #[utoipa::path(

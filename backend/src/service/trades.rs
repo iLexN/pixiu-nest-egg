@@ -1,7 +1,8 @@
 use sqlx::SqlitePool;
 
-use crate::calc::ValidatedTrade;
-use crate::models::{Currency, Market, TradeType};
+use crate::calc::{FieldError, TradeInput, ValidatedTrade, validate_trade};
+use crate::models::{Currency, InputMode, Market, Trade, TradePatch, TradeType};
+use crate::patch::merge_text;
 use crate::service::ServiceError;
 use crate::store::{StoreError, now_timestamp, trades as store};
 
@@ -42,33 +43,77 @@ pub async fn create(
     Ok(id)
 }
 
-/// Update a trade, reversing its recorded settlement and applying the new
-/// one in the same transaction. A trade with no recorded settlement moves
-/// no cash — NULL stays NULL for every row written before settlement
-/// existed. The caller guarantees the new stock is in the trade's market.
-/// The market's totals are recorded post-commit (ADR-0007).
-pub async fn update(
-    pool: &SqlitePool,
-    id: i64,
-    stock_id: i64,
-    market: Market,
-    validated: &ValidatedTrade,
-    note: Option<String>,
-) -> Result<(), ServiceError> {
+/// Update a trade: load (`Err(NotFound)` while `id` names no trade), resolve
+/// the stock — a trade's market is fixed at creation, so a repoint into the
+/// other market is a `stock_id` validation error — merge the patch (note
+/// trims, blank clears; `input_mode` defaults to the stored mode; the mode's
+/// authoritative money figure re-derives the other), validate, then reverse
+/// the recorded settlement and apply the new one in the same transaction. A
+/// trade with no recorded settlement moves no cash — NULL stays NULL for
+/// every row written before settlement existed. The market's totals are
+/// recorded post-commit (ADR-0007). Returns the reloaded row.
+pub async fn update(pool: &SqlitePool, id: i64, patch: &TradePatch) -> Result<Trade, ServiceError> {
+    let existing = store::load_one(pool, id).await?;
+
+    let (stock_id, market) = match patch.stock_id {
+        Some(stock_id) => super::stocks::resolve_field(pool, Some(stock_id), None, None).await?,
+        None => (existing.stock_id, existing.market),
+    };
+    // US trades settle inside IBKR and HK trades at the HS bank, so a
+    // trade's market is fixed at creation — wrong market means recreate it.
+    if market != existing.market {
+        return Err(ServiceError::Validation(vec![FieldError::new(
+            "stock_id",
+            "cannot change a trade's market",
+        )]));
+    }
+
+    let input_mode = patch.input_mode.unwrap_or(if market == existing.market {
+        existing.input_mode
+    } else {
+        market.default_input_mode()
+    });
+    let note = merge_text(patch.note.clone(), existing.note);
+
+    // Re-derive from whichever money figure the mode treats as authoritative,
+    // falling back to the stored value when the patch does not carry it.
+    let (total, fee) = match input_mode {
+        InputMode::HkTotal => (Some(patch.total.unwrap_or(existing.total)), None),
+        InputMode::UsFee => (None, Some(patch.fee.unwrap_or(existing.fee))),
+    };
+
+    let trade_type = patch
+        .trade_type
+        .clone()
+        .unwrap_or_else(|| existing.trade_type.as_str().to_string());
+    let trade_date = patch.trade_date.clone().unwrap_or(existing.trade_date);
+
+    let validated = validate_trade(TradeInput {
+        trade_type: &trade_type,
+        trade_date: &trade_date,
+        shares: patch.shares.unwrap_or(existing.shares),
+        unit_price: patch.unit_price.unwrap_or(existing.unit_price),
+        total,
+        fee,
+        input_mode,
+        note: note.as_deref(),
+    })
+    .map_err(ServiceError::Validation)?;
+
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
     let recorded = store::settled_amount(&mut *tx, id).await?;
-    let applied = recorded.and_then(|_| settlement(validated, market));
+    let applied = recorded.and_then(|_| settlement(&validated, market));
     if let Some(amount) = recorded {
         super::cash_movement::apply_to_broker(&mut tx, Currency::Usd, -amount, &now).await?;
     }
-    store::update_trade(&mut *tx, id, stock_id, validated, note, applied).await?;
+    store::update_trade(&mut *tx, id, stock_id, &validated, note, applied).await?;
     if let Some(amount) = applied {
         super::cash_movement::apply_to_broker(&mut tx, Currency::Usd, amount, &now).await?;
     }
     tx.commit().await?;
     super::summary::record_market(pool, market).await?;
-    Ok(())
+    Ok(store::load_one(pool, id).await?)
 }
 
 /// Delete a trade, reversing its recorded settlement in the same
@@ -259,10 +304,10 @@ mod tests {
         update(
             &pool,
             id,
-            voo,
-            Market::Us,
-            &validated(TradeType::Buy, 3.0, 696.04, 2100.0),
-            None,
+            &TradePatch {
+                fee: Some(11.88),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -292,10 +337,13 @@ mod tests {
         update(
             &pool,
             id,
-            voo,
-            Market::Us,
-            &validated(TradeType::Buy, 0.0, 0.0, 2000.0),
-            Some("price fix".to_string()),
+            &TradePatch {
+                shares: Some(0.0),
+                unit_price: Some(0.0),
+                fee: Some(2000.0),
+                note: Some(Some("price fix".to_string())),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -314,10 +362,13 @@ mod tests {
         update(
             &pool,
             id,
-            voo,
-            Market::Us,
-            &validated(TradeType::Buy, 2.0, 500.0, 999.0),
-            None,
+            &TradePatch {
+                shares: Some(2.0),
+                unit_price: Some(500.0),
+                fee: Some(-1.0),
+                note: Some(Some("adj".to_string())),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -405,10 +456,10 @@ mod tests {
         update(
             &pool,
             first,
-            voo,
-            Market::Us,
-            &validated(TradeType::Buy, 3.0, 700.0, 2100.0),
-            None,
+            &TradePatch {
+                unit_price: Some(700.0),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -430,5 +481,132 @@ mod tests {
 
         let err = remove(&pool, 9999).await.expect_err("missing trade");
         assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
+    }
+
+    /// A repoint into the other market is a `stock_id` validation error; the
+    /// same market repoints fine and an unknown id names `stock_id` too.
+    #[tokio::test]
+    async fn update_guards_market_immutability() {
+        let pool = connect_memory().await.expect("memory db");
+        let voo = seed_stock(&pool, Market::Us, "VOO").await;
+        let qqq = seed_stock(&pool, Market::Us, "QQQ").await;
+        let hsbc = seed_stock(&pool, Market::Hk, "0005").await;
+        let id = create(
+            &pool,
+            voo,
+            Market::Us,
+            &validated(TradeType::Buy, 3.0, 696.04, 2000.0),
+            None,
+        )
+        .await
+        .unwrap();
+
+        for wrong in [hsbc, 9999] {
+            let err = update(
+                &pool,
+                id,
+                &TradePatch {
+                    stock_id: Some(wrong),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("rejected repoint");
+            match err {
+                ServiceError::Validation(fields) => {
+                    assert_eq!(fields[0].field, "stock_id");
+                }
+                other => panic!("expected validation, got {other}"),
+            }
+        }
+
+        let repointed = update(
+            &pool,
+            id,
+            &TradePatch {
+                stock_id: Some(qqq),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("same-market repoint");
+        assert_eq!(repointed.stock_id, qqq);
+
+        let err = update(&pool, 9999, &TradePatch::default())
+            .await
+            .expect_err("missing trade");
+        assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
+    }
+
+    /// `input_mode` defaults to the stored mode; whichever figure the mode
+    /// treats as authoritative re-derives the other. Notes trim and blank
+    /// clears.
+    #[tokio::test]
+    async fn update_rederives_the_modes_authoritative_figure() {
+        let pool = connect_memory().await.expect("memory db");
+        let hk = seed_stock(&pool, Market::Hk, "0005").await;
+        let hk_total = ValidatedTrade {
+            input_mode: InputMode::HkTotal,
+            ..validated(TradeType::Buy, 30000.0, 3.2, 96523.15)
+        };
+        let id = create(&pool, hk, Market::Hk, &hk_total, None)
+            .await
+            .unwrap();
+
+        // HK_TOTAL: total is authoritative, fee derives; absent input_mode
+        // keeps the stored mode.
+        let patched = update(
+            &pool,
+            id,
+            &TradePatch {
+                total: Some(97000.0),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("patched");
+        assert_eq!(patched.total, 97000.0);
+        assert!((patched.fee - (97000.0 - 30000.0 * 3.2)).abs() < 1e-6);
+        assert_eq!(patched.input_mode, InputMode::HkTotal);
+
+        // Switching modes flips the authoritative figure: now fee wins.
+        let switched = update(
+            &pool,
+            id,
+            &TradePatch {
+                input_mode: Some(InputMode::UsFee),
+                fee: Some(10.0),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("switched");
+        assert!((switched.total - (30000.0 * 3.2 + 10.0)).abs() < 1e-6);
+        assert_eq!(switched.fee, 10.0);
+        assert_eq!(switched.input_mode, InputMode::UsFee);
+
+        // A note trims; blank clears it.
+        let noted = update(
+            &pool,
+            id,
+            &TradePatch {
+                note: Some(Some("  adjust  ".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("noted");
+        assert_eq!(noted.note.as_deref(), Some("adjust"));
+        let cleared = update(
+            &pool,
+            id,
+            &TradePatch {
+                note: Some(Some("   ".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("cleared");
+        assert_eq!(cleared.note, None);
     }
 }

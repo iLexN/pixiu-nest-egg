@@ -4,10 +4,8 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 
 use super::{AppState, finite_or, parse_order, parse_received_at, parse_status};
-use crate::calc::{DepositInput, validate_deposit};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{Deposit, DepositPatch, NewDeposit};
-use crate::patch::{merge_num, merge_text};
 use crate::store::deposits as store;
 
 pub use crate::service::deposits::DepositSummaryResponse;
@@ -84,40 +82,9 @@ pub async fn update(
     Path(id): Path<i64>,
     Json(patch): Json<DepositPatch>,
 ) -> Result<Json<Deposit>, ApiError> {
-    let existing = store::load_one(&state.pool, id).await?;
-
-    let label = merge_text(patch.label, existing.label);
-    let bank = merge_text(patch.bank, existing.bank);
-    let note1 = merge_text(patch.note1, existing.note1);
-    let note2 = merge_text(patch.note2, existing.note2);
-    let principal = merge_num(patch.principal, existing.principal);
-    // A derived rate is never persisted: an absent patch keeps rate NULL.
-    let rate = merge_num(
-        patch.rate,
-        if existing.rate_derived {
-            None
-        } else {
-            existing.rate
-        },
-    );
-    let interest = merge_num(patch.interest, existing.interest);
-    let start_date = merge_text(patch.start_date, existing.start_date);
-    let end_date = patch.end_date.unwrap_or(existing.end_date);
-
-    let validated = validate_deposit(DepositInput {
-        label: label.as_deref(),
-        bank: bank.as_deref(),
-        principal,
-        rate,
-        interest,
-        start_date: start_date.as_deref(),
-        end_date: &end_date,
-    })
-    .map_err(ApiError::Validation)?;
-
-    store::update_deposit(&state.pool, id, &validated, &note1, &note2).await?;
-
-    Ok(Json(store::load_one(&state.pool, id).await?))
+    Ok(Json(
+        crate::service::deposits::update(&state.pool, id, &patch).await?,
+    ))
 }
 
 #[utoipa::path(
