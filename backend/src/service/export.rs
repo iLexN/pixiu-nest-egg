@@ -120,9 +120,11 @@ pub struct ExportHolding {
     pub dividend_yield_pct: Option<f64>,
 }
 
-/// `GET /api/export/analysis`: the snapshot, fully derived on read.
+/// `GET /api/export/analysis`: the snapshot, fully derived on read. One
+/// `LiveContext::open` feeds both the overview and the forecast build.
 pub async fn build(pool: &SqlitePool) -> Result<AnalysisExport, StoreError> {
-    let overview = super::overview::build(pool).await?;
+    let ctx = super::wealth::LiveContext::open(pool).await?;
+    let overview = super::overview::build_with_ctx(pool, &ctx).await?;
 
     let asset_amount = |key: &str| {
         overview
@@ -160,7 +162,9 @@ pub async fn build(pool: &SqlitePool) -> Result<AnalysisExport, StoreError> {
             avg_monthly_interest_hkd: overview.averages.interest,
             normal_monthly_living_expense_hkd: overview.averages.living_spend,
         },
-        upcoming_cash_flow_and_rigid_expenses: export_months(super::forecast::build(pool).await?),
+        upcoming_cash_flow_and_rigid_expenses: export_months(
+            super::forecast::build_with_ctx(pool, &ctx).await?,
+        ),
         equity_holdings: EquityHoldings {
             hk_stocks: holdings(pool, Market::Hk, overview.rate).await?,
             us_stocks: holdings(pool, Market::Us, overview.rate).await?,
@@ -214,9 +218,9 @@ async fn holdings(
 
 /// One 預測 column per window month. Rigid expenses are the month's Tax,
 /// Bill and Other plan items as `{item, amount_hkd}`; a quarter-month `bill`
-/// that came from the recurring-bill default (not a stored Bill item) is
-/// synthesized as 差餉 — stored Bill items replace the default rather than
-/// stack on it.
+/// that came from the recurring-bill default (`bill_from_default`, set by
+/// `calc::forecast` where the default is applied) is synthesized as 差餉 —
+/// stored Bill items replace the default rather than stack on it.
 fn export_months(forecast: super::forecast::ForecastResponse) -> Vec<ExportMonth> {
     forecast
         .months
@@ -237,11 +241,9 @@ fn export_months(forecast: super::forecast::ForecastResponse) -> Vec<ExportMonth
                     amount_hkd: item.amount,
                 })
                 .collect();
-            let bill_from_items = month
-                .cells
-                .iter()
-                .any(|cell| cell.kind == ForecastItemKind::Bill && !cell.plan_items.is_empty());
-            if !bill_from_items && let Some(bill) = month.bill {
+            if month.bill_from_default
+                && let Some(bill) = month.bill
+            {
                 rigid_expenses.push(RigidExpense {
                     item: Some("差餉".to_string()),
                     amount_hkd: bill,

@@ -702,7 +702,7 @@ The 總覽 page SHALL show a 策略 card listing the four tiers in sheet order �
 
 ### Requirement: Forecast projection block
 
-`GET /api/forecast` SHALL return a `months` array mirroring the sheet's `預測` grid `A20:H36`: seven entries for the current calendar month through current +6, each carrying `month` (`YYYY-MM-01`) and the sheet's rows as derived fields — `start`, `salary`, `spend`, `deposit_finish`, `interest`, `interest_components`, `bill`, `cells`, `deposit_return`, `cash`, `locked`, `semi_liquid`, and `ref_check`.
+`GET /api/forecast` SHALL return a `months` array mirroring the sheet's `預測` grid `A20:H36`: seven entries for the current calendar month through current +6, each carrying `month` (`YYYY-MM-01`) and the sheet's rows as derived fields — `start`, `salary`, `spend`, `deposit_finish`, `interest`, `interest_components`, `bill`, `bill_from_default`, `cells`, `deposit_return`, `cash`, `locked`, `semi_liquid`, and `ref_check`.
 
 #### Scenario: First column anchors on 月初
 
@@ -805,6 +805,25 @@ For each forecast month `m`:
 
 - **WHEN** `m` is not Jan, Apr, Jul or Oct and no `bill` items exist
 - **THEN** `bill` is absent
+
+### Requirement: Forecast bill default provenance
+
+Each forecast month SHALL carry `bill_from_default`: `true` exactly when the month's `bill` is the recurring quarter-month default (−`forecast.bill_amount` on a Jan/Apr/Jul/Oct month with no stored `bill` forecast items), `false` when stored `bill` items produce the month's `bill` or `bill` is absent.
+
+#### Scenario: Default bill marks provenance
+
+- **WHEN** `m` is Jan, Apr, Jul or Oct and no `bill` items exist
+- **THEN** `bill` is −`forecast.bill_amount` and `bill_from_default` is `true`
+
+#### Scenario: Stored bill replaces the default and its provenance
+
+- **WHEN** `m` is a quarter month with one or more stored `bill` forecast items
+- **THEN** `bill` is the items' Σ and `bill_from_default` is `false`
+
+#### Scenario: Non-quarter month has no default
+
+- **WHEN** `m` is not Jan, Apr, Jul or Oct and no `bill` items exist
+- **THEN** `bill` is absent and `bill_from_default` is `false`
 
 ### Requirement: Forecast interest figure
 

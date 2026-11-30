@@ -95,6 +95,10 @@ pub struct ForecastMonth {
     /// Row 34 繳費: −bill_amount on Jan/Apr/Jul/Oct, or Σ `bill` items when
     /// any exist; absent otherwise.
     pub bill: Option<f64>,
+    /// `true` exactly when `bill` is the recurring quarter-month default
+    /// (−`bill_amount`, no stored `bill` items in the month); `false` when
+    /// stored `bill` items produce `bill` or `bill` is absent.
+    pub bill_from_default: bool,
     /// One cell per plan row in sheet order (`ForecastItemKind::ALL`): the
     /// month's plan items, placements, trade and IBKR lines bucketed by row,
     /// each with the figure the grid shows.
@@ -185,6 +189,9 @@ struct ForecastMonthDerived {
     /// `bill` items summed when any exist, else −`bill_amount` on the quarter
     /// months; `None` on other months.
     pub bill: Option<f64>,
+    /// `true` when `bill` is the quarter-month default rather than stored
+    /// `bill` items — set at the same site so the rule can't drift.
+    pub bill_from_default: bool,
     /// Σ `tax` + `stock` + `other` items.
     pub plans: f64,
     /// Σ `hs_deposit` + `sc_deposit` items (negative = cash out into lockup).
@@ -412,15 +419,15 @@ pub fn forecast_grid(input: &ForecastInput) -> Vec<ForecastMonth> {
                 .sum::<f64>();
         let interest = receipts + interest_items;
 
-        let bill = if plan_items
+        let (bill, bill_from_default) = if plan_items
             .iter()
             .any(|item| item.kind == ForecastItemKind::Bill)
         {
-            Some(bill_items)
+            (Some(bill_items), false)
         } else if BILL_QUARTER_MONTHS.contains(&month.month()) {
-            Some(-input.bill_amount)
+            (Some(-input.bill_amount), true)
         } else {
-            None
+            (None, false)
         };
 
         // A real HK trade moves 活期 in its month — the 股票 row's real side;
@@ -495,6 +502,7 @@ pub fn forecast_grid(input: &ForecastInput) -> Vec<ForecastMonth> {
             deposit_finish,
             interest,
             bill,
+            bill_from_default,
             plans,
             deposit_plans,
             deposit_start,
@@ -517,6 +525,7 @@ pub fn forecast_grid(input: &ForecastInput) -> Vec<ForecastMonth> {
             interest: column.interest,
             interest_components: interest_components(&month_string, input.events),
             bill: column.bill,
+            bill_from_default: column.bill_from_default,
             cells: forecast_cells(&column, &plan_items, &placements, &trade_lines, &ibkr_lines),
             deposit_return: column.deposit_return,
             cash: column.cash,
@@ -723,6 +732,32 @@ mod tests {
         let items = vec![plan("2026-11-01", ForecastItemKind::Bill, -500.0, None)];
         let months = grid_for(&[], &events, &items);
         assert_eq!(months[2].bill, Some(-500.0));
+    }
+
+    /// `bill_from_default` is `true` only when `bill` is the quarter-month
+    /// default — stored bill items or an absent bill both leave it `false`.
+    #[test]
+    fn bill_from_default_marks_the_quarter_default_only() {
+        let events = SuggestionEvents::default();
+        // Oct 2026 is a quarter month without items: default −2158.
+        let months = grid_for(&[], &events, &[]);
+        assert_eq!(months[1].bill, Some(-2_158.0));
+        assert!(months[1].bill_from_default);
+        // Sep 2026 is not a quarter month: no bill, no default.
+        assert_eq!(months[0].bill, None);
+        assert!(!months[0].bill_from_default);
+
+        // Stored bill items in a quarter month produce `bill` — not default.
+        let items = vec![plan("2026-10-01", ForecastItemKind::Bill, -2_260.5, None)];
+        let months = grid_for(&[], &events, &items);
+        assert_eq!(months[1].bill, Some(-2_260.5));
+        assert!(!months[1].bill_from_default);
+
+        // A stored bill item on a non-quarter month is `bill` but not default.
+        let items = vec![plan("2026-11-01", ForecastItemKind::Bill, -500.0, None)];
+        let months = grid_for(&[], &events, &items);
+        assert_eq!(months[2].bill, Some(-500.0));
+        assert!(!months[2].bill_from_default);
     }
 
     #[test]

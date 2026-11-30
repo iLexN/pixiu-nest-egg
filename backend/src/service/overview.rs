@@ -251,9 +251,19 @@ pub async fn update_ibkr(pool: &SqlitePool, patch: &IbkrPatch) -> Result<IbkrBlo
 /// `Overview!A3:C18` plus the B1/H1/J1 headline, derived on read.
 pub async fn build(pool: &SqlitePool) -> Result<OverviewResponse, StoreError> {
     let ctx = super::wealth::LiveContext::open(pool).await?;
+    build_with_ctx(pool, &ctx).await
+}
+
+/// `build` for a caller already holding the `LiveContext` — the context's
+/// totals input, settings and month book stand in for the loads `build`
+/// would otherwise open (the `ibkr_block_from` precedent).
+pub async fn build_with_ctx(
+    pool: &SqlitePool,
+    ctx: &super::wealth::LiveContext,
+) -> Result<OverviewResponse, StoreError> {
     let input = &ctx.input;
     let totals = ctx.totals;
-    let ibkr = ibkr_block_from(pool, &ctx).await?;
+    let ibkr = ibkr_block_from(pool, ctx).await?;
     let stored = &ctx.stored;
     let salary = stored.salary;
     let semi_target = ctx.semi_liquid_target();

@@ -22,6 +22,16 @@ pub struct ForecastResponse {
 /// that does not parse is `Err(Corrupt)`.
 pub async fn build(pool: &SqlitePool) -> Result<ForecastResponse, StoreError> {
     let ctx = super::wealth::LiveContext::open(pool).await?;
+    build_with_ctx(pool, &ctx).await
+}
+
+/// `build` for a caller already holding the `LiveContext` — `pool` still
+/// serves the loads the context does not cover (`load_month`,
+/// `load_interest_events`, HK trades, IBKR transfers, forecast items).
+pub async fn build_with_ctx(
+    pool: &SqlitePool,
+    ctx: &super::wealth::LiveContext,
+) -> Result<ForecastResponse, StoreError> {
     let input = &ctx.input;
     let totals = ctx.totals;
     let stored = &ctx.stored;

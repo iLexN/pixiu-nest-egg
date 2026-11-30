@@ -2273,6 +2273,12 @@ export interface components {
              */
             bill: number | null;
             /**
+             * @description `true` exactly when `bill` is the recurring quarter-month default
+             *     (−`bill_amount`, no stored `bill` items in the month); `false` when
+             *     stored `bill` items produce `bill` or `bill` is absent.
+             */
+            bill_from_default: boolean;
+            /**
              * Format: double
              * @description Row 23 活期 = Σ(start..deposit_return) − deposit placements + trade
              *     and IBKR transfer lines; absent while `start` is.
