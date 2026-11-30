@@ -47,14 +47,6 @@ Environment variables:
 
 Never run experiments or seeded servers against `data/wealth.db`. Use a scratch database, e.g. `WEALTH_DB=/tmp/wealth-test.db cargo run ...`, and a spare port via `WEALTH_ADDR` if the real backend is already running.
 
-## Bulk price import
-
-```sh
-cargo run -p wealth-backend --bin import_prices -- current-price.json     # bulk 現價 update
-```
-
-Honors `WEALTH_DB`.
-
 ## Frontend API types
 
 `src/api-types.ts` is generated from the OpenAPI doc; `src/api.ts` aliases its model interfaces to the generated schemas. After changing `models/*.rs` or a handler's `#[utoipa::path]` request/response type:
@@ -90,7 +82,7 @@ Backend tests are inline `#[cfg(test)]` modules next to the code they cover. The
   - HK trade input derives `fee = buy total − 股數 × 單價`; US input derives `buy total = 股數 × 單價 + fee`.
   - `加權平均買入單價 = 總買入成本 ÷ Σ BUY 股數` divides by shares **bought**, not shares held; a SELL never reduces 總買入成本.
   - Stocks with no 現價, zero holdings, or no derived market value are excluded from market-value totals; the summary lists them in `totals.excluded_codes`.
-- Layer rules: no SQL in `routes/` outside tests; nothing outside `routes/` imports `routes`; `ApiError` only in `routes/`, `error.rs`, and `prices.rs` (upload validation shared by the route and the `import_prices` bin); `calc/` has no sqlx/axum; `store/` doesn't import `service`.
+- Layer rules: no SQL in `routes/` outside tests; nothing outside `routes/` imports `routes`; `ApiError` only in `routes/`, `error.rs`, and `prices.rs` (fetch/apply logic shared with `routes/`); `calc/` has no sqlx/axum; `store/` doesn't import `service`.
 - When behavior or wiring changes, update the specs and/or `docs/` — not this file.
 
 ## Migration status

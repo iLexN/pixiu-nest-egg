@@ -36,7 +36,7 @@ export function fmtPrice(value: number | null | undefined): string {
   return value === null || value === undefined ? '' : price.format(value)
 }
 
-/** A bulk 現價 report (upload or fetch) as one inline message:
+/** A bulk 現價 report as one inline message:
  * `已更新 N 支股票現價；…`. Empty report sections are skipped. */
 export function fmtPriceReport(report: components['schemas']['PriceReport']): string {
   const parts = [`已更新 ${report.updated.length} 支股票現價`]

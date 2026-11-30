@@ -969,26 +969,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/stocks/prices": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Bulk 現價 update from a `current-price.json` body. Takes the raw file text
-         *     so parse errors surface as a normal validation response.
-         */
-        post: operations["stocks_upload_prices"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/stocks/prices/fetch": {
         parameters: {
             query?: never;
@@ -1000,7 +980,7 @@ export interface paths {
         put?: never;
         /**
          * Fetch the latest Yahoo Finance price for every stock in one market and
-         *     apply it through the same pipeline as a price-file upload.
+         *     apply it through the shared bulk price-update pipeline.
          */
         post: operations["stocks_fetch_prices"];
         delete?: never;
@@ -2484,6 +2464,10 @@ export interface components {
              */
             years: number | null;
         };
+        /**
+         * @description `PUT /family/holders/:holder/note` response: the validated (trimmed)
+         *     holder and its stored note.
+         */
         HolderNoteResponse: {
             holder: string;
             note: string | null;
@@ -2600,7 +2584,7 @@ export interface components {
             /** @description `deposit`, `coupon` or `dividend`. */
             source: string;
         };
-        /** @description A file entry that was skipped: missing symbol or non-positive price. */
+        /** @description An entry that could not be applied, with the reason. */
         InvalidPriceEntry: {
             /** Format: double */
             price: number | null;
@@ -3753,20 +3737,20 @@ export interface components {
              */
             irene_payable: number;
         };
-        /** @description Result of a bulk 現價 upload. */
+        /** @description Result of a bulk 現價 update. */
         PriceReport: {
-            /** @description Symbols whose fetch failed (empty for a file upload). */
+            /** @description Symbols whose price fetch failed. */
             failed: components["schemas"]["InvalidPriceEntry"][];
             /**
              * Format: double
-             * @description The USD rate a US fetch stored (`None` on HK fetches and uploads).
+             * @description The USD rate a US fetch stored (`None` on HK fetches).
              */
             fx: number | null;
-            /** @description File entries that could not be applied. */
+            /** @description Entries that could not be applied. */
             invalid: components["schemas"]["InvalidPriceEntry"][];
-            /** @description Stored stocks (as `MARKET code`) with no entry in the file. */
+            /** @description Stored stocks (as `MARKET code`) the batch did not update. */
             not_updated: string[];
-            /** @description File symbols that matched no stored stock. */
+            /** @description Symbols that matched no stored stock. */
             unmatched: string[];
             updated: components["schemas"]["PriceUpdate"][];
         };
@@ -7311,40 +7295,6 @@ export interface operations {
                 };
             };
             /** @description Id list is not the complete market set */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    stocks_upload_prices: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Raw current-price.json text: {"stocks": [{"symbol", "price"}]} */
-        requestBody: {
-            content: {
-                "text/plain": string;
-            };
-        };
-        responses: {
-            /** @description Bulk price update report */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PriceReport"];
-                };
-            };
-            /** @description File could not be parsed */
             400: {
                 headers: {
                     [name: string]: unknown;

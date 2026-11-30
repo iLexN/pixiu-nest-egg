@@ -86,28 +86,6 @@ Not changed:
 
 No external market-data API is called. The price is manual data saved locally.
 
-## Bulk-update 現價 from a price file
-
-```text
-匯入現價 JSON button in SummaryView (or: import_prices CLI)
-  → file text is sent to POST /api/stocks/prices
-  → backend parses {"stocks": [{"symbol", "price"}]}
-  → each symbol resolves to a stock (NNNN.HK → HK ticker; else US code/ticker, - ≡ .)
-  → one transaction UPDATEs stocks.manual_price + price_updated_at per match
-  → response reports updated, unmatched, invalid, and not_updated
-  → frontend calls GET /api/summary?market=...
-```
-
-Unmatched or invalid entries do not block the rest; matched prices are applied and the report lists every skipped symbol. Stocks absent from the file keep their previous 現價 and are listed as `not_updated`.
-
-The same logic runs offline via:
-
-```sh
-cargo run -p wealth-backend --bin import_prices -- current-price.json
-```
-
-No external market-data API is called; the JSON file is user-supplied input equivalent to manual entry.
-
 ## Fetch 現價 from Yahoo Finance
 
 ```text
@@ -120,8 +98,8 @@ No external market-data API is called; the JSON file is user-supplied input equi
   → sequential chart requests (~200ms apart, ~10s timeout, browser
     User-Agent): chart.result[0].meta.regularMarketPrice, falling back
     to previousClose when the live price is absent
-  → prices are rounded (HK 3dp, US 2dp) and applied through the same
-    resolve/apply pipeline as a price file: manual_price +
+  → prices are rounded (HK 3dp, US 2dp) and applied through the shared
+    resolve/apply pipeline: manual_price +
     price_updated_at per resolved stock, market history recorded
   → US only: USDHKD=X is also fetched and stored unrounded in fx_rates
   → the report shows inline: updated count, applied USD rate, and the
@@ -254,7 +232,7 @@ IbkrTransfersView
 
 The tab renders only while the market is 美股; switching to 港股 opens 股票 → 總覽.
 
-The summary request fetches the selected market's complete summary and never writes to `market_history` — reads are pure. History rows are recorded on successful writes instead: stock and trade create/update/delete, manual 現價 saves, and bulk price updates (`prices::apply`, UI or `import_prices` CLI) each record the touched market's totals. A write is skipped when the totals equal the latest stored row, writes on the same day replace that day's row, and no synthetic month-end rows are created. Existing `synthetic` rows come from the retired workbook import or the retired backfill.
+The summary request fetches the selected market's complete summary and never writes to `market_history` — reads are pure. History rows are recorded on successful writes instead: stock and trade create/update/delete, manual 現價 saves, and the 更新現價 fetch (`prices::apply`) each record the touched market's totals. A write is skipped when the totals equal the latest stored row, writes on the same day replace that day's row, and no synthetic month-end rows are created. Existing `synthetic` rows come from the retired workbook import or the retired backfill.
 
 Per stock, the backend calculates:
 

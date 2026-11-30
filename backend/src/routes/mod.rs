@@ -42,7 +42,6 @@ pub fn api_router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
     let (router, api) = utoipa_axum::router::OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(utoipa_axum::routes!(stocks::list, stocks::create))
         .routes(utoipa_axum::routes!(stocks::reorder))
-        .routes(utoipa_axum::routes!(stocks::upload_prices))
         .routes(utoipa_axum::routes!(stocks::fetch_prices))
         .routes(utoipa_axum::routes!(stocks::update, stocks::remove))
         .routes(utoipa_axum::routes!(trades::list, trades::create))
@@ -343,7 +342,6 @@ mod tests {
             ("/api/stocks", "get"),
             ("/api/stocks", "post"),
             ("/api/stocks/order", "post"),
-            ("/api/stocks/prices", "post"),
             ("/api/stocks/prices/fetch", "post"),
             ("/api/stocks/{id}", "delete"),
             ("/api/stocks/{id}", "patch"),

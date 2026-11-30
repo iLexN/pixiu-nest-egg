@@ -254,9 +254,6 @@ export const api = {
   deleteStock(id: number): Promise<void> {
     return request(`/stocks/${id}`, { method: 'DELETE' })
   },
-  uploadPrices(fileText: string): Promise<PriceReport> {
-    return request('/stocks/prices', { method: 'POST', body: fileText })
-  },
   /** 更新現價: fetch the latest Yahoo price for every stock in the market. */
   fetchPrices(market: Market): Promise<PriceReport> {
     return request('/stocks/prices/fetch', {

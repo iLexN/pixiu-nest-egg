@@ -8,11 +8,11 @@ Everything runs on your machine. The backend binds to loopback only, accepts cro
 
 | Area | Features |
 |---|---|
-| 股票 | Stock registry (港股 / 美股), trade history, 現價 entry (single or bulk JSON), 持倉總覽 with holdings / cost / market value / P&L per stock and per market, 派息 lifecycle, yearly summary with freeze |
+| 股票 | Stock registry (港股 / 美股), trade history, 現價 entry (manual or Yahoo fetch), 持倉總覽 with holdings / cost / market value / P&L per stock and per market, 派息 lifecycle, yearly summary with freeze |
 | 定期 | Time deposits, 收訖 with optional bank-in, rollups; 家人 record-only deposits |
 | 投資 | MPF accounts and history, 債券 with coupon schedule, AIA policies and events |
 | 總覽 | Asset table, 半流動資金, 投資目標 cards, IBKR block, monthly 月結 with itemised suggestions, 年結 year-in-review |
-| 工具 | Bulk 現價 import (`import_prices`), OpenAPI docs with an interactive playground |
+| 工具 | OpenAPI docs with an interactive playground |
 
 ## Stack
 
@@ -65,15 +65,6 @@ For untrusted networks, keep the loopback bind and tunnel instead. From the othe
 ssh -L 8787:127.0.0.1:8787 <you>@<this-mac's-LAN-IP>
 # then browse http://localhost:8787 (requires Remote Login in System Settings → Sharing)
 ```
-
-## Command-line tools
-
-```sh
-# Bulk-update 現價 from {"stocks": [{"symbol": "0005.HK", "price": 60.5}, ...]}
-cargo run -p wealth-backend --bin import_prices -- current-price.json
-```
-
-`import_prices` honors `WEALTH_DB`.
 
 ## Development
 

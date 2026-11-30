@@ -19,7 +19,6 @@ import {
   fmtPercent,
   fmtPrice,
   fmtPriceDigits,
-  fmtPriceReport,
   fmtShares,
   signClass,
 } from '../format'
@@ -36,8 +35,6 @@ const noteDraft = ref('')
 let notesInitialized = false
 const draggingId = ref<number | null>(null)
 const dragOverId = ref<number | null>(null)
-const priceFileInput = ref<HTMLInputElement | null>(null)
-const uploadMessage = ref('')
 
 const { error, busy, reload, run } = usePage(async () => {
   try {
@@ -154,19 +151,6 @@ function onDrop(targetId: number, event: DragEvent) {
   }, { reload: false })
 }
 
-function onPriceFile(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-
-  run(async () => {
-    uploadMessage.value = ''
-    const report = await api.uploadPrices(await file.text())
-    uploadMessage.value = fmtPriceReport(report)
-  })
-}
-
 function onDragEnd() {
   draggingId.value = null
   dragOverId.value = null
@@ -211,19 +195,6 @@ watch(() => props.market, resetAndLoad)
 <template>
   <section v-if="summary" class="card">
     <h3>{{ props.market === 'HK' ? '港股' : '美股' }}持倉總覽</h3>
-    <div class="summary-actions">
-      <button type="button" :disabled="busy" @click="priceFileInput?.click()">
-        匯入現價 JSON
-      </button>
-      <input
-        ref="priceFileInput"
-        type="file"
-        accept=".json,application/json"
-        hidden
-        @change="onPriceFile"
-      />
-      <span v-if="uploadMessage" class="muted">{{ uploadMessage }}</span>
-    </div>
     <p v-if="error" class="error">{{ error?.message }}</p>
 
     <div class="totals-grid" aria-label="市場合計">
@@ -573,12 +544,6 @@ watch(() => props.market, resetAndLoad)
 </template>
 
 <style scoped>
-.summary-actions {
-  align-items: center;
-  display: flex;
-  gap: 0.75rem;
-  margin: 0.5rem 0;
-}
 .totals-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

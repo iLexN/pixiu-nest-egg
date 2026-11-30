@@ -104,20 +104,6 @@ pub fn approx(value: &Value, expected: f64) {
     );
 }
 
-// --- 4.1 stocks ---
-
-pub async fn create_stock_with_ticker(app: &Router, market: &str, code: &str, ticker: &str) -> i64 {
-    let (status, body) = send(
-        app,
-        "POST",
-        "/api/stocks",
-        Some(json!({ "market": market, "code": code, "ticker": ticker })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "body = {body}");
-    body["id"].as_i64().expect("stock id")
-}
-
 pub async fn create_deposit(app: &Router, body: Value) -> Value {
     let (status, body) = send(app, "POST", "/api/deposits", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "body = {body}");

@@ -62,5 +62,3 @@ async fn errors_carry_status_and_field_messages() {
     let (status, _) = send(&app, "GET", "/api/trades?stock_id=9999", None).await;
     assert_eq!(status, StatusCode::OK);
 }
-
-// --- 4.5 bulk price upload ---

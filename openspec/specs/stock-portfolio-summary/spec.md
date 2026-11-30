@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Turns the recorded trade history into the per-stock and per-market position view the owner previously maintained by hand on the `港股` and `美股` sheets. Current prices come from manual entry, a price-file upload, or a user-triggered Yahoo Finance fetch.
+Turns the recorded trade history into the per-stock and per-market position view the owner previously maintained by hand on the `港股` and `美股` sheets. Current prices come from manual entry or a user-triggered Yahoo Finance fetch.
 
 ## Requirements
 
@@ -37,7 +37,7 @@ The system SHALL report 加權平均買入單價 for each stock as `總買入成
 - **THEN** the 加權平均買入單價 column states that it divides total buy cost by total shares bought, not by shares held
 
 ### Requirement: Manually entered market data
-The system SHALL let the user store a 現價 per stock, together with an optional PE, EPS, high52 and low52, and SHALL record when 現價 was last updated. A stored 現價 may originate from manual entry, a price-file upload, or a user-triggered Yahoo Finance fetch.
+The system SHALL let the user store a 現價 per stock, together with an optional PE, EPS, high52 and low52, and SHALL record when 現價 was last updated. A stored 現價 may originate from manual entry or a user-triggered Yahoo Finance fetch.
 
 #### Scenario: Updating a current price
 - **WHEN** the user sets 現價 for `匯豐` to 166.1
@@ -84,55 +84,9 @@ The system SHALL keep HK and US summaries separate and SHALL NOT mix their curre
 - **WHEN** the user views either summary
 - **THEN** no combined HK+US money total is presented
 
-### Requirement: Bulk 現價 update from a price file
-
-The system SHALL accept a user-supplied JSON price file of the form `{"stocks": [{"symbol": "0388.HK", "price": 395.4}, ...]}` and update 現價 and its last-updated timestamp for every entry that resolves to a stored stock, applying all matched updates in one transaction. The same update SHALL be available from the web UI (file picker) and from a CLI command that reads a local file path.
-
-#### Scenario: Uploading a price file
-- **WHEN** the user uploads a file containing `{"stocks": [{"symbol": "0388.HK", "price": 395.4}, {"symbol": "VOO", "price": 699.3}]}`
-- **THEN** the stock with ticker `0388` in market HK and stock `VOO` in market US each get their 現價 and last-updated timestamp set, and the summary uses the new prices on the next load
-
-#### Scenario: US share-class symbol
-- **WHEN** the file contains `{"symbol": "BRK-B", "price": 514.95}` and a US stock `BRK.B` exists
-- **THEN** `BRK.B` is updated to 514.95
-
-#### Scenario: Unmatched symbol
-- **WHEN** the file contains a symbol such as `1310.HK` that matches no stored stock
-- **THEN** that symbol is listed as unmatched in the report and every other matched entry is still applied
-
-#### Scenario: Invalid entry
-- **WHEN** the file contains an entry with a missing symbol or a non-positive price
-- **THEN** that entry is listed as invalid in the report and is not applied
-
-#### Scenario: Stock absent from the file
-- **WHEN** a stored stock has no entry in the uploaded file
-- **THEN** its 現價 is left unchanged and it is listed in the report as not updated
-
-#### Scenario: Malformed file
-- **WHEN** the uploaded content is not valid JSON or lacks a `stocks` array
-- **THEN** the request is rejected with a validation error and no prices are changed
-
-### Requirement: Price-file symbol resolution
-
-Symbols ending in `.HK` SHALL resolve to HK stocks by `ticker` (e.g. `0388.HK` → ticker `0388`). All other symbols SHALL resolve to US stocks by `code` or `ticker`, treating `-` and `.` as equivalent (e.g. `BRK-B` resolves to `BRK.B`).
-
-#### Scenario: Symbol resolution
-
-- **WHEN** a price file carries `0388.HK` and `BRK-B`
-- **THEN** the first updates the HK stock with ticker `0388` and the second the US stock `BRK.B`
-
-### Requirement: Price-file upload report
-
-The system SHALL report, after each upload: which stocks were updated, which symbols did not match any stock, which entries were invalid (missing symbol or non-positive price), and which stored stocks received no price in the file. Unmatched or invalid entries SHALL NOT prevent the matched entries from being applied.
-
-#### Scenario: Partial upload still applies
-
-- **WHEN** an upload contains one matched symbol, one unmatched symbol, and one entry with a non-positive price
-- **THEN** the report lists each outcome and the matched stock's 現價 is updated anyway
-
 ### Requirement: Yahoo Finance price fetch
 
-The system SHALL provide a user-triggered fetch that retrieves the latest price for every stored stock in one market from Yahoo Finance and applies it as 現價 through the same pipeline as a price-file upload. Fetches SHALL be initiated only by an explicit user action; the system SHALL NOT refresh prices automatically. When a live price is unavailable, the previous close SHALL be used.
+The system SHALL provide a user-triggered fetch that retrieves the latest price for every stored stock in one market from Yahoo Finance and applies it as 現價 through the shared bulk price-update pipeline. Fetches SHALL be initiated only by an explicit user action; the system SHALL NOT refresh prices automatically. When a live price is unavailable, the previous close SHALL be used.
 
 #### Scenario: Fetching HK prices
 
@@ -247,8 +201,8 @@ After any successful write that may change a market's totals, the system SHALL r
 - **THEN** a write to that market records no history row
 
 #### Scenario: Bulk price update captured for every touched market
-- **WHEN** a price file updates 現價 for stocks in both HK and US
-- **THEN** both markets have a history row for that day, even if no summary is viewed afterward
+- **WHEN** a bulk price update applies new 現價 values to stocks
+- **THEN** each touched market has a history row for that day, even if no summary is viewed afterward
 
 ### Requirement: Reads never record history
 

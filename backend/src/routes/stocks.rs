@@ -108,38 +108,13 @@ pub async fn update(
     ))
 }
 
-/// Bulk 現價 update from a `current-price.json` body. Takes the raw file text
-/// so parse errors surface as a normal validation response.
-#[utoipa::path(
-    operation_id = "stocks_upload_prices",
-    post,
-    path = "/api/stocks/prices",
-    tag = "stocks",
-    request_body(
-        content = String,
-        content_type = "text/plain",
-        description = "Raw current-price.json text: {\"stocks\": [{\"symbol\", \"price\"}]}",
-    ),
-    responses(
-        (status = 200, description = "Bulk price update report", body = PriceReport),
-        (status = 400, description = "File could not be parsed", body = ErrorBody),
-    )
-)]
-pub async fn upload_prices(
-    State(state): State<AppState>,
-    body: String,
-) -> Result<Json<PriceReport>, ApiError> {
-    let upload = prices::parse(&body)?;
-    Ok(Json(prices::apply(&state.pool, upload).await?))
-}
-
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct FetchRequest {
     pub market: Market,
 }
 
 /// Fetch the latest Yahoo Finance price for every stock in one market and
-/// apply it through the same pipeline as a price-file upload.
+/// apply it through the shared bulk price-update pipeline.
 #[utoipa::path(
     operation_id = "stocks_fetch_prices",
     post,

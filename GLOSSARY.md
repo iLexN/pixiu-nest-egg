@@ -14,9 +14,9 @@ or `US` (美股). Codes are unique within a market, not across markets.
 name for HK stocks, the ticker for US stocks.
 _Avoid_: symbol, ticker alone, name
 
-**現價 (current price)**: a stock's manually maintained latest price; no
-market-data feed exists. Stocks without 現價 are excluded from market-value
-totals and listed in `totals.excluded_codes`.
+**現價 (current price)**: a stock's latest stored price — entered manually
+or applied by a user-triggered Yahoo fetch. Stocks without 現價 are excluded
+from market-value totals and listed in `totals.excluded_codes`.
 _Avoid_: price, last price, quote
 
 **類別**: a trade's side — `BUY` or `SELL`.

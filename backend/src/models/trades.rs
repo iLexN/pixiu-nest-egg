@@ -90,12 +90,12 @@ pub struct NewTrade {
     pub note: Option<String>,
 }
 
-/// One `{symbol, price}` row from a price file. Fields are optional so a
-/// malformed entry can be reported instead of failing the whole upload.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct RawPriceEntry {
-    pub symbol: Option<String>,
-    pub price: Option<f64>,
+/// One `{symbol, price}` entry — the unit a bulk price update resolves and
+/// applies. Internal only: never deserialized, never in the API surface.
+#[derive(Debug, Clone)]
+pub(crate) struct RawPriceEntry {
+    pub symbol: String,
+    pub price: f64,
 }
 
 /// A price that was applied to a stored stock.
@@ -107,7 +107,7 @@ pub struct PriceUpdate {
     pub price: f64,
 }
 
-/// A file entry that was skipped: missing symbol or non-positive price.
+/// An entry that could not be applied, with the reason.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct InvalidPriceEntry {
     pub symbol: Option<String>,
@@ -115,19 +115,19 @@ pub struct InvalidPriceEntry {
     pub reason: String,
 }
 
-/// Result of a bulk 現價 upload.
+/// Result of a bulk 現價 update.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PriceReport {
     pub updated: Vec<PriceUpdate>,
-    /// File symbols that matched no stored stock.
+    /// Symbols that matched no stored stock.
     pub unmatched: Vec<String>,
-    /// File entries that could not be applied.
+    /// Entries that could not be applied.
     pub invalid: Vec<InvalidPriceEntry>,
-    /// Stored stocks (as `MARKET code`) with no entry in the file.
+    /// Stored stocks (as `MARKET code`) the batch did not update.
     pub not_updated: Vec<String>,
-    /// Symbols whose fetch failed (empty for a file upload).
+    /// Symbols whose price fetch failed.
     pub failed: Vec<InvalidPriceEntry>,
-    /// The USD rate a US fetch stored (`None` on HK fetches and uploads).
+    /// The USD rate a US fetch stored (`None` on HK fetches).
     pub fx: Option<f64>,
 }
 
