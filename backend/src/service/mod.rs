@@ -37,6 +37,7 @@ pub mod months;
 pub mod mpf;
 pub mod overview;
 pub mod settings;
+pub mod stocks;
 pub mod summary;
 pub mod trades;
 pub mod wealth;

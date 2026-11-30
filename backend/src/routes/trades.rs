@@ -98,7 +98,6 @@ pub async fn create(
         body.note.as_deref(),
     )
     .await?;
-    crate::service::summary::record_market(&state.pool, market).await?;
     Ok((
         StatusCode::CREATED,
         Json(store::load_one(&state.pool, id).await?),
@@ -175,7 +174,6 @@ pub async fn update(
     .map_err(ApiError::Validation)?;
 
     crate::service::trades::update(&state.pool, id, stock_id, market, &validated, note).await?;
-    crate::service::summary::record_market(&state.pool, existing.market).await?;
 
     Ok(Json(store::load_one(&state.pool, id).await?))
 }
@@ -195,11 +193,7 @@ pub async fn remove(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    let market = store::load_one(&state.pool, id).await?.market;
-    if !crate::service::trades::remove(&state.pool, id).await? {
-        return Err(ApiError::NotFound(format!("trade {id} not found")));
-    }
-    crate::service::summary::record_market(&state.pool, market).await?;
+    crate::service::trades::remove(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

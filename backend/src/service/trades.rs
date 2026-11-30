@@ -5,44 +5,6 @@ use crate::models::{Currency, Market, TradeType};
 use crate::service::ServiceError;
 use crate::store::{StoreError, now_timestamp, trades as store};
 
-/// Resolve the stock a trade or dividend refers to — by `stock_id`, or by
-/// market + 股票代碼 when the caller only has the code.
-pub async fn resolve_stock(
-    pool: &SqlitePool,
-    stock_id: Option<i64>,
-    market: Option<Market>,
-    code: Option<&str>,
-) -> Result<(i64, Market), StoreError> {
-    if let Some(stock_id) = stock_id {
-        let stock = crate::store::stocks::load_one(pool, stock_id)
-            .await
-            .map_err(|err| match err {
-                StoreError::NotFound(_) => {
-                    StoreError::NotFound(format!("stock {stock_id} is not registered"))
-                }
-                other => other,
-            })?;
-        return Ok((stock.id, stock.market));
-    }
-
-    match (market, code.map(str::trim).filter(|c| !c.is_empty())) {
-        (Some(market), Some(code)) => {
-            let stock = crate::store::stocks::find_by_code(pool, market, code)
-                .await?
-                .ok_or_else(|| {
-                    StoreError::NotFound(format!(
-                        "{code} is not registered in market {}",
-                        market.as_str()
-                    ))
-                })?;
-            Ok((stock.id, stock.market))
-        }
-        _ => Err(StoreError::NotFound(
-            "either stock_id, or market and 股票代碼, is required".to_string(),
-        )),
-    }
-}
-
 /// US trades settle inside IBKR; HK trades settle at the HS bank and keep
 /// the 活期 suggestion model. The signed amount a trade applies to the USD
 /// broker account: BUY subtracts the total, SELL adds it. Zero-share rows
@@ -59,7 +21,8 @@ fn settlement(trade: &ValidatedTrade, market: Market) -> Option<f64> {
 
 /// Create a trade and, in the same transaction, apply its settlement to the
 /// USD broker account when the rule applies — recording the applied amount
-/// on the row so a later edit or delete reverses exactly it.
+/// on the row so a later edit or delete reverses exactly it. The market's
+/// totals are recorded post-commit (ADR-0007).
 pub async fn create(
     pool: &SqlitePool,
     stock_id: i64,
@@ -75,6 +38,7 @@ pub async fn create(
         super::cash_movement::apply_to_broker(&mut tx, Currency::Usd, amount, &now).await?;
     }
     tx.commit().await?;
+    super::summary::record_market(pool, market).await?;
     Ok(id)
 }
 
@@ -82,6 +46,7 @@ pub async fn create(
 /// one in the same transaction. A trade with no recorded settlement moves
 /// no cash — NULL stays NULL for every row written before settlement
 /// existed. The caller guarantees the new stock is in the trade's market.
+/// The market's totals are recorded post-commit (ADR-0007).
 pub async fn update(
     pool: &SqlitePool,
     id: i64,
@@ -102,23 +67,25 @@ pub async fn update(
         super::cash_movement::apply_to_broker(&mut tx, Currency::Usd, amount, &now).await?;
     }
     tx.commit().await?;
+    super::summary::record_market(pool, market).await?;
     Ok(())
 }
 
 /// Delete a trade, reversing its recorded settlement in the same
-/// transaction. `Ok(false)` when no trade `id` exists.
-pub async fn remove(pool: &SqlitePool, id: i64) -> Result<bool, ServiceError> {
+/// transaction, then record the market's totals post-commit (ADR-0007).
+/// `Err(NotFound)` while `id` names no trade.
+pub async fn remove(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
+    let market = store::load_one(pool, id).await?.market;
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
     let recorded = store::settled_amount(&mut *tx, id).await?;
-    if store::delete_trade(&mut *tx, id).await? == 0 {
-        return Ok(false);
-    }
+    store::delete_trade(&mut *tx, id).await?;
     if let Some(amount) = recorded {
         super::cash_movement::apply_to_broker(&mut tx, Currency::Usd, -amount, &now).await?;
     }
     tx.commit().await?;
-    Ok(true)
+    super::summary::record_market(pool, market).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -357,9 +324,10 @@ mod tests {
         assert_eq!(amount(&pool, Currency::Usd).await, 5000.0);
         assert_eq!(store::settled_amount(&pool, id).await.unwrap(), None);
 
-        assert!(remove(&pool, id).await.unwrap());
+        remove(&pool, id).await.unwrap();
         assert_eq!(amount(&pool, Currency::Usd).await, 5000.0);
-        assert!(!remove(&pool, id).await.unwrap());
+        let err = remove(&pool, id).await.expect_err("already deleted");
+        assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
     }
 
     #[tokio::test]
@@ -377,8 +345,90 @@ mod tests {
         .await
         .unwrap();
 
-        assert!(remove(&pool, id).await.unwrap());
+        remove(&pool, id).await.unwrap();
 
         assert!((amount(&pool, Currency::Usd).await - 5000.0).abs() < 1e-6);
+    }
+
+    async fn history_rows(pool: &SqlitePool, market: Market) -> Vec<(f64, f64)> {
+        sqlx::query_as(
+            "SELECT buy_cost_priced, market_value FROM market_history WHERE market = ? \
+             ORDER BY recorded_on, id",
+        )
+        .bind(market.as_str())
+        .fetch_all(pool)
+        .await
+        .expect("history")
+    }
+
+    /// Each write path records today's market totals post-commit — priced
+    /// holdings only, same-day writes replace the row rather than append.
+    #[tokio::test]
+    async fn writes_record_market_history() {
+        let pool = connect_memory().await.expect("memory db");
+        let voo = sqlx::query_scalar(
+            "INSERT INTO stocks (market, code, manual_price) VALUES ('US', 'VOO', 700.0) \
+             RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        let first = create(
+            &pool,
+            voo,
+            Market::Us,
+            &validated(TradeType::Buy, 3.0, 696.04, 2000.0),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            history_rows(&pool, Market::Us).await,
+            vec![(2000.0, 2100.0)]
+        );
+
+        let second = create(
+            &pool,
+            voo,
+            Market::Us,
+            &validated(TradeType::Buy, 4.0, 700.0, 2800.0),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            history_rows(&pool, Market::Us).await,
+            vec![(4800.0, 4900.0)]
+        );
+
+        update(
+            &pool,
+            first,
+            voo,
+            Market::Us,
+            &validated(TradeType::Buy, 3.0, 700.0, 2100.0),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            history_rows(&pool, Market::Us).await,
+            vec![(4900.0, 4900.0)]
+        );
+
+        remove(&pool, second).await.unwrap();
+        assert_eq!(
+            history_rows(&pool, Market::Us).await,
+            vec![(2100.0, 2100.0)]
+        );
+    }
+
+    #[tokio::test]
+    async fn remove_missing_is_not_found() {
+        let pool = connect_memory().await.expect("memory db");
+
+        let err = remove(&pool, 9999).await.expect_err("missing trade");
+        assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
     }
 }

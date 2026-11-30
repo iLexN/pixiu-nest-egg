@@ -86,7 +86,7 @@ pub async fn build(pool: &SqlitePool, market: Market) -> Result<SummaryResponse,
 
 /// Record today's totals for the market after a successful write. An
 /// unpriced market records nothing: its rows would have no market value.
-pub async fn record_market(pool: &SqlitePool, market: Market) -> Result<(), StoreError> {
+pub(crate) async fn record_market(pool: &SqlitePool, market: Market) -> Result<(), StoreError> {
     let totals = summarize_market(pool, market).await?.2;
     if let Some(market_value) = totals.market_value {
         crate::store::market_history::record(

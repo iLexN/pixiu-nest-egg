@@ -141,7 +141,7 @@ pub fn api_router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
     (router.with_state(state), api)
 }
 
-/// Resolve the stock a trade or dividend refers to via `service::trades`,
+/// Resolve the stock a trade or dividend refers to via `service::stocks`,
 /// mapping a NotFound to a field error — `stock_id` when a stock id was
 /// supplied, else `code` when a market+code pair was.
 pub(crate) async fn resolve_stock(
@@ -150,7 +150,7 @@ pub(crate) async fn resolve_stock(
     market: Option<Market>,
     code: Option<&str>,
 ) -> Result<(i64, Market), ApiError> {
-    crate::service::trades::resolve_stock(pool, stock_id, market, code)
+    crate::service::stocks::resolve(pool, stock_id, market, code)
         .await
         .map_err(|err| match err {
             crate::store::StoreError::NotFound(message) => {
