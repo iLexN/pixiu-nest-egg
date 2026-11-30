@@ -5,12 +5,10 @@ use serde::Deserialize;
 
 use super::AppState;
 use super::mpf::NoteResponse;
-use crate::calc::{AiaEventInput, AiaPolicyInput, validate_aia_event, validate_aia_policy};
+use crate::calc::{AiaEventInput, validate_aia_event};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{AiaEvent, AiaNotePatch, AiaPolicy, AiaPolicyPatch, NewAiaEvent, NewAiaPolicy};
-use crate::patch::{merge_num, merge_text};
 use crate::store::aia as store;
-use crate::store::now_timestamp;
 
 pub use crate::service::aia::{AiaSummaryResponse, PolicyWithEvents};
 
@@ -45,26 +43,9 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<NewAiaPolicy>,
 ) -> Result<(StatusCode, Json<AiaPolicy>), ApiError> {
-    let validated = validate_aia_policy(AiaPolicyInput {
-        label: &body.label,
-        policy_no: body.policy_no.as_deref(),
-        next_pay_date: body.next_pay_date.as_deref(),
-        premium_usd: body.premium_usd,
-        value_usd: body.value_usd,
-        remaining_years: body.remaining_years,
-        withdrew_usd: body.withdrew_usd,
-        note: body.note.as_deref(),
-        link: body.link.as_deref(),
-        excluded: body.excluded,
-        in_account: body.in_account,
-    })
-    .map_err(ApiError::Validation)?;
-
-    let sort_order = store::next_sort_order(&state.pool).await?;
-    let id = store::insert_policy(&state.pool, &validated, sort_order).await?;
     Ok((
         StatusCode::CREATED,
-        Json(store::load_policy(&state.pool, id).await?),
+        Json(crate::service::aia::create(&state.pool, &body).await?),
     ))
 }
 
@@ -86,45 +67,9 @@ pub async fn update(
     Path(id): Path<i64>,
     Json(patch): Json<AiaPolicyPatch>,
 ) -> Result<Json<AiaPolicy>, ApiError> {
-    let existing = store::load_policy(&state.pool, id).await?;
-
-    let label = patch.label.unwrap_or(existing.label);
-    let policy_no = merge_text(patch.policy_no, existing.policy_no);
-    let next_pay_date = merge_text(patch.next_pay_date, existing.next_pay_date);
-    let premium_usd = patch.premium_usd.unwrap_or(existing.premium_usd);
-    let value_usd = patch.value_usd.unwrap_or(existing.value_usd);
-    let remaining_years = merge_num(patch.remaining_years, existing.remaining_years);
-    let withdrew_usd = patch.withdrew_usd.unwrap_or(existing.withdrew_usd);
-    let note = merge_text(patch.note, existing.note);
-    let link = merge_text(patch.link, existing.link);
-    let excluded = patch.excluded.unwrap_or(existing.excluded);
-    let in_account = patch.in_account.unwrap_or(existing.in_account);
-
-    let validated = validate_aia_policy(AiaPolicyInput {
-        label: &label,
-        policy_no: policy_no.as_deref(),
-        next_pay_date: next_pay_date.as_deref(),
-        premium_usd,
-        value_usd,
-        remaining_years,
-        withdrew_usd,
-        note: note.as_deref(),
-        link: link.as_deref(),
-        excluded,
-        in_account,
-    })
-    .map_err(ApiError::Validation)?;
-
-    // A new current value is like a new manual price: restamp its timestamp.
-    let value_updated_at = if patch.value_usd.is_some() && value_usd != existing.value_usd {
-        Some(now_timestamp())
-    } else {
-        existing.value_updated_at
-    };
-
-    store::update_policy(&state.pool, id, &validated, &value_updated_at).await?;
-
-    Ok(Json(store::load_policy(&state.pool, id).await?))
+    Ok(Json(
+        crate::service::aia::update(&state.pool, id, &patch).await?,
+    ))
 }
 
 /// Deleting a policy removes its events: nothing outside them references a
@@ -144,9 +89,7 @@ pub async fn remove(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if store::delete_with_events(&state.pool, id).await? == 0 {
-        return Err(ApiError::NotFound(format!("aia policy {id} not found")));
-    }
+    crate::service::aia::remove(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -180,9 +123,8 @@ pub async fn update_note(
     State(state): State<AppState>,
     Json(body): Json<AiaNotePatch>,
 ) -> Result<Json<NoteResponse>, ApiError> {
-    crate::store::settings::set_aia_note(&state.pool, body.note.as_deref()).await?;
     Ok(Json(NoteResponse {
-        note: crate::store::settings::aia_note(&state.pool).await?,
+        note: crate::service::aia::set_note(&state.pool, body.note.as_deref()).await?,
     }))
 }
 

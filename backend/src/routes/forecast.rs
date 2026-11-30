@@ -1,55 +1,11 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use sqlx::SqlitePool;
 
-use super::{AppState, parse_ym};
-use crate::calc::FieldError;
+use super::AppState;
 use crate::error::{ApiError, ErrorBody};
-use crate::models::{
-    Deposit, ForecastItem, ForecastItemKind, ForecastItemPatch, NewDeposit, NewForecastItem,
-};
+use crate::models::{Deposit, ForecastItem, ForecastItemPatch, NewDeposit, NewForecastItem};
 pub use crate::service::forecast::ForecastResponse;
-use crate::store::forecast as store;
-
-async fn load_item(pool: &SqlitePool, id: i64) -> Result<ForecastItem, ApiError> {
-    store::load_item(pool, id).await.map_err(ApiError::from)
-}
-
-/// `YYYY-MM`/`YYYY-MM-01` → `YYYY-MM-01`, deposit kinds only.
-fn validate_return_month(
-    kind: ForecastItemKind,
-    value: Option<String>,
-) -> Result<Option<String>, Vec<FieldError>> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    if kind.deposit_lag().is_none() {
-        return Err(vec![FieldError::new(
-            "return_month",
-            "return_month only applies to 定期 plan items",
-        )]);
-    }
-    parse_ym(&value)
-        .map(|date| date.to_string())
-        .map(Some)
-        .map_err(|_| {
-            vec![FieldError::new(
-                "return_month",
-                "return_month must be in YYYY-MM form",
-            )]
-        })
-}
-
-fn validate_amount(amount: f64) -> Result<(), Vec<FieldError>> {
-    if !amount.is_finite() || amount == 0.0 {
-        return Err(vec![FieldError::new(
-            "amount",
-            "amount must be a non-zero number",
-        )]);
-    }
-    Ok(())
-}
 
 /// The seven-month 預測 grid (`Overview!A20:H36`), fully derived on read.
 #[utoipa::path(
@@ -82,39 +38,10 @@ pub async fn create_item(
     Path(ym): Path<String>,
     Json(body): Json<NewForecastItem>,
 ) -> Result<(StatusCode, Json<ForecastItem>), ApiError> {
-    let month = parse_ym(&ym)?.to_string();
-
-    let mut errors = Vec::new();
-    if let Err(mut fields) = validate_amount(body.amount) {
-        errors.append(&mut fields);
-    }
-    let return_month = match validate_return_month(body.kind, body.return_month) {
-        Ok(value) => value,
-        Err(mut fields) => {
-            errors.append(&mut fields);
-            None
-        }
-    };
-    if !errors.is_empty() {
-        return Err(ApiError::Validation(errors));
-    }
-
-    let note = body
-        .note
-        .map(|note| note.trim().to_string())
-        .filter(|note| !note.is_empty());
-    let sort_order = store::next_sort_order(&state.pool, &month).await?;
-    let id = store::insert_item(
-        &state.pool,
-        &month,
-        body.kind.as_str(),
-        body.amount,
-        &return_month,
-        &note,
-        sort_order,
-    )
-    .await?;
-    Ok((StatusCode::CREATED, Json(load_item(&state.pool, id).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(crate::service::forecast::create_item(&state.pool, &ym, &body).await?),
+    ))
 }
 
 #[utoipa::path(
@@ -135,41 +62,9 @@ pub async fn update_item(
     Path(id): Path<i64>,
     Json(patch): Json<ForecastItemPatch>,
 ) -> Result<Json<ForecastItem>, ApiError> {
-    let existing = load_item(&state.pool, id).await?;
-
-    let kind = patch.kind.unwrap_or(existing.kind);
-    let amount = patch.amount.unwrap_or(existing.amount);
-    let note = match patch.note {
-        Some(value) => value
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty()),
-        None => existing.note,
-    };
-
-    let mut errors = Vec::new();
-    if let Err(mut fields) = validate_amount(amount) {
-        errors.append(&mut fields);
-    }
-    // An explicit return_month validates against the resulting kind; switching
-    // to a non-deposit kind clears a stored override (the exclude_from_living
-    // rule's shape).
-    let return_month = match patch.return_month {
-        Some(value) => match validate_return_month(kind, value) {
-            Ok(parsed) => parsed,
-            Err(mut fields) => {
-                errors.append(&mut fields);
-                existing.return_month.clone()
-            }
-        },
-        None if kind.deposit_lag().is_none() => None,
-        None => existing.return_month.clone(),
-    };
-    if !errors.is_empty() {
-        return Err(ApiError::Validation(errors));
-    }
-
-    store::update_item(&state.pool, id, kind.as_str(), amount, &return_month, &note).await?;
-    Ok(Json(load_item(&state.pool, id).await?))
+    Ok(Json(
+        crate::service::forecast::update_item(&state.pool, id, &patch).await?,
+    ))
 }
 
 #[utoipa::path(
@@ -187,9 +82,7 @@ pub async fn remove_item(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if store::delete_item(&state.pool, id).await? == 0 {
-        return Err(ApiError::NotFound(format!("forecast item {id} not found")));
-    }
+    crate::service::forecast::remove_item(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -228,6 +121,8 @@ mod tests {
     use super::*;
     use crate::db::connect_memory;
     use crate::store::StoreError;
+    use crate::store::forecast as store;
+    use sqlx::SqlitePool;
 
     async fn seed_bank(pool: &SqlitePool, label: &str, amount: f64) -> i64 {
         sqlx::query_scalar(

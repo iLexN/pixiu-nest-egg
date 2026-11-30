@@ -157,6 +157,64 @@ pub async fn create_item(
     Ok(crate::store::months::item_row(pool, id).await?)
 }
 
+/// Delete a month row: its items cascade and dismissal tombstones stay.
+/// `Err(NotFound)` while `month_key` names no month.
+pub async fn delete_month(pool: &SqlitePool, month_key: &str) -> Result<(), ServiceError> {
+    if crate::store::months::load_month(pool, month_key)
+        .await?
+        .is_none()
+    {
+        return Err(ServiceError::NotFound(format!(
+            "month {month_key} not found"
+        )));
+    }
+    crate::store::months::delete_month(pool, month_key).await?;
+    Ok(())
+}
+
+/// Delete a month item. `Err(NotFound)` while `id` names no item.
+pub async fn remove_item(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
+    crate::store::months::load_item(pool, id).await?;
+    crate::store::months::delete_item(pool, id).await?;
+    Ok(())
+}
+
+/// Tombstone a suggestion key so it stays listed flagged `dismissed`.
+/// `Err(Validation)` on a blank `auto_key`.
+pub async fn dismiss(
+    pool: &SqlitePool,
+    month_key: &str,
+    auto_key: &str,
+) -> Result<(), ServiceError> {
+    let auto_key = auto_key.trim();
+    if auto_key.is_empty() {
+        return Err(ServiceError::Validation(vec![FieldError::new(
+            "auto_key",
+            "auto_key is required",
+        )]));
+    }
+    crate::store::months::dismiss_item(pool, month_key, auto_key).await?;
+    Ok(())
+}
+
+/// Remove a dismissal tombstone so the candidate is pending again.
+/// `Err(Validation)` on a blank `auto_key`.
+pub async fn undismiss(
+    pool: &SqlitePool,
+    month_key: &str,
+    auto_key: &str,
+) -> Result<(), ServiceError> {
+    let auto_key = auto_key.trim();
+    if auto_key.is_empty() {
+        return Err(ServiceError::Validation(vec![FieldError::new(
+            "auto_key",
+            "auto_key is required",
+        )]));
+    }
+    crate::store::months::undismiss_item(pool, month_key, auto_key).await?;
+    Ok(())
+}
+
 /// Update a month item. The `exclude_from_living` flag is entertainment-only:
 /// moving an item to another category clears it, while setting it on a
 /// non-entertainment item is `Err(Validation)`.
@@ -313,5 +371,67 @@ mod tests {
         )
         .await;
         assert!(matches!(flag, Err(ServiceError::Validation(_))));
+    }
+
+    /// Deleting an unstored month or item is `Err(NotFound)`; a stored one
+    /// deletes.
+    #[tokio::test]
+    async fn delete_month_and_remove_item_report_missing_ids() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+
+        let err = delete_month(&pool, "2020-01-01")
+            .await
+            .expect_err("no month");
+        assert_eq!(err.to_string(), "month 2020-01-01 not found");
+        let err = remove_item(&pool, 7).await.expect_err("no item");
+        assert_eq!(err.to_string(), "month item 7 not found");
+
+        let first = live_from();
+        insert(&pool, first, Some(1.0), Some(1.0)).await;
+        let month_key = month_key(first);
+        let item = create_item(
+            &pool,
+            &month_key,
+            &item(MonthItemCategory::Income, false, None),
+        )
+        .await
+        .expect("item");
+        remove_item(&pool, item.id).await.expect("delete item");
+        delete_month(&pool, &month_key).await.expect("delete month");
+    }
+
+    /// dismiss writes the tombstone, undismiss clears it; a blank auto_key
+    /// is a field error on both.
+    #[tokio::test]
+    async fn dismiss_and_undismiss_toggle_the_tombstone() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+        let first = live_from();
+        insert(&pool, first, Some(1.0), Some(1.0)).await;
+        let month_key = month_key(first);
+
+        for result in [
+            dismiss(&pool, &month_key, "   ").await,
+            undismiss(&pool, &month_key, "   ").await,
+        ] {
+            assert!(
+                matches!(result, Err(ServiceError::Validation(fields)) if fields[0].field == "auto_key")
+            );
+        }
+
+        dismiss(&pool, &month_key, "dep-start:1")
+            .await
+            .expect("dismiss");
+        let dismissed = crate::store::months::dismissed_keys(&pool, &month_key)
+            .await
+            .expect("keys");
+        assert!(dismissed.contains("dep-start:1"));
+
+        undismiss(&pool, &month_key, "dep-start:1")
+            .await
+            .expect("undismiss");
+        let dismissed = crate::store::months::dismissed_keys(&pool, &month_key)
+            .await
+            .expect("keys");
+        assert!(!dismissed.contains("dep-start:1"));
     }
 }

@@ -5,7 +5,7 @@ use crate::calc::{
     MpfAccountInput, MpfPoint, MpfTotals, mpf_figures, mpf_last_month, mpf_max, mpf_totals,
     validate_mpf_account,
 };
-use crate::models::{MpfAccount, MpfAccountPatch, MpfHistoryRow};
+use crate::models::{MpfAccount, MpfAccountPatch, MpfHistoryRow, NewMpfAccount};
 use crate::patch::merge_text;
 use crate::service::ServiceError;
 use crate::store::mpf::{self, StoredAccount};
@@ -44,6 +44,67 @@ pub async fn overview(pool: &SqlitePool) -> Result<MpfResponse, StoreError> {
         note,
         history,
     })
+}
+
+/// Create an account at the market's next sort_order and return it
+/// presented. `Err(Validation)` on invalid figures.
+pub async fn create(pool: &SqlitePool, body: &NewMpfAccount) -> Result<MpfAccount, ServiceError> {
+    let contributions = body.contributions.unwrap_or(0.0);
+    let balance = body.balance.unwrap_or(0.0);
+    validate_mpf_account(MpfAccountInput {
+        label: &body.label,
+        contributions,
+        balance,
+    })
+    .map_err(ServiceError::Validation)?;
+
+    let sort_order = mpf::next_sort_order(pool).await?;
+    let id = mpf::insert_account(
+        pool,
+        body.label.trim(),
+        body.trustee.as_deref(),
+        contributions,
+        balance,
+        body.plan_name.as_deref(),
+        body.member_no.as_deref(),
+        sort_order,
+    )
+    .await?;
+
+    let stored = mpf::load_stored(pool, id).await?;
+    Ok(present_account(&stored, &[], today()))
+}
+
+/// Delete an account. An account with history rows is `Err(Conflict)` so the
+/// record never loses its past; `Err(NotFound)` while `id` names no account.
+pub async fn remove(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
+    mpf::load_stored(pool, id).await?;
+    if mpf::count_history(pool, id).await? > 0 {
+        return Err(ServiceError::Conflict(format!(
+            "mpf account {id} has history records"
+        )));
+    }
+    mpf::delete_account(pool, id).await?;
+    Ok(())
+}
+
+/// Store the MPF page note (`None`/blank clears it); returns the stored note.
+pub async fn set_note(
+    pool: &SqlitePool,
+    note: Option<&str>,
+) -> Result<Option<String>, ServiceError> {
+    crate::store::settings::set_mpf_note(pool, note).await?;
+    Ok(crate::store::settings::mpf_note(pool).await?)
+}
+
+/// Delete a history row. `Err(NotFound)` while `id` names no row.
+pub async fn remove_history(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
+    if mpf::delete_history(pool, id).await? == 0 {
+        return Err(ServiceError::NotFound(format!(
+            "mpf history row {id} not found"
+        )));
+    }
+    Ok(())
 }
 
 /// Patch an account in one transaction: `record_history` only when
@@ -178,5 +239,102 @@ mod tests {
             .await
             .expect("changed");
         assert!(history_count(&pool, id).await >= 1);
+    }
+
+    /// create lands the account at the next sort_order; invalid figures are
+    /// `Err(Validation)`.
+    #[tokio::test]
+    async fn create_assigns_sort_order_and_validates() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+
+        let bad = create(
+            &pool,
+            &NewMpfAccount {
+                label: "  ".to_string(),
+                trustee: None,
+                contributions: None,
+                balance: None,
+                plan_name: None,
+                member_no: None,
+            },
+        )
+        .await
+        .expect_err("blank label");
+        assert!(matches!(bad, ServiceError::Validation(_)));
+
+        let first = create(
+            &pool,
+            &NewMpfAccount {
+                label: "MPF A".to_string(),
+                trustee: None,
+                contributions: Some(1000.0),
+                balance: Some(2000.0),
+                plan_name: None,
+                member_no: None,
+            },
+        )
+        .await
+        .expect("first");
+        let second = create(
+            &pool,
+            &NewMpfAccount {
+                label: "MPF B".to_string(),
+                trustee: None,
+                contributions: None,
+                balance: None,
+                plan_name: None,
+                member_no: None,
+            },
+        )
+        .await
+        .expect("second");
+        assert_eq!(first.sort_order, 1);
+        assert_eq!(second.sort_order, 2);
+    }
+
+    /// An account with history is `Err(Conflict)`; a clean account deletes;
+    /// unknown ids are `Err(NotFound)` on both delete paths.
+    #[tokio::test]
+    async fn remove_guards_history_and_missing_ids() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+        let id = mpf::insert_account(&pool, "MPF", None, 1000.0, 2000.0, None, None, 0)
+            .await
+            .expect("account");
+        update(&pool, id, &balance_patch(3000.0))
+            .await
+            .expect("history seed");
+
+        let conflict = remove(&pool, id).await.expect_err("has history");
+        assert_eq!(
+            conflict.to_string(),
+            format!("mpf account {id} has history records")
+        );
+
+        let missing = remove(&pool, 9999).await.expect_err("missing");
+        assert_eq!(missing.to_string(), "mpf account 9999 not found");
+
+        let missing_row = remove_history(&pool, 9999).await.expect_err("missing row");
+        assert_eq!(missing_row.to_string(), "mpf history row 9999 not found");
+
+        let row: i64 = sqlx::query_scalar("SELECT id FROM mpf_history WHERE account_id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("history row");
+        remove_history(&pool, row).await.expect("delete row");
+        remove(&pool, id).await.expect("now clean");
+    }
+
+    /// The page note round-trips and clears.
+    #[tokio::test]
+    async fn set_note_round_trips_and_clears() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+        let stored = set_note(&pool, Some("employer + voluntary"))
+            .await
+            .expect("set");
+        assert_eq!(stored.as_deref(), Some("employer + voluntary"));
+
+        let cleared = set_note(&pool, None).await.expect("clear");
+        assert_eq!(cleared, None);
     }
 }

@@ -1,17 +1,19 @@
-//! AIA policy events: a payment/withdrawal event applies its derived effects
-//! to the policy in the same transaction it is recorded in, and deleting it
-//! undoes them — the same apply/undo shape as `service::deposits`.
+//! AIA policies: the policy write seam plus the event ledger — a
+//! payment/withdrawal event applies its derived effects to the policy in the
+//! same transaction it is recorded in, and deleting it undoes them — the
+//! same apply/undo shape as `service::deposits`.
 
 use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::calc::{
-    AiaPolicyFacts, AiaTotals, ValidatedAiaEvent, aia_totals, apply_aia_payment,
-    apply_aia_withdrawal, next_premium_due, undo_aia_event_amount,
+    AiaPolicyFacts, AiaPolicyInput, AiaTotals, ValidatedAiaEvent, aia_totals, apply_aia_payment,
+    apply_aia_withdrawal, next_premium_due, undo_aia_event_amount, validate_aia_policy,
 };
-use crate::models::{AiaEvent, AiaEventKind, AiaPolicy};
+use crate::models::{AiaEvent, AiaEventKind, AiaPolicy, AiaPolicyPatch, NewAiaPolicy};
+use crate::patch::{merge_num, merge_text};
 use crate::service::ServiceError;
-use crate::store::{StoreError, aia, now_timestamp, stored_date, today};
+use crate::store::{StoreError, aia, now_timestamp, settings, stored_date, today};
 
 /// A stored `next_pay_date`/`event_date` the DB could not parse is a data
 /// problem, not a request one — `Corrupt`, which the route maps to 409.
@@ -64,7 +66,7 @@ pub async fn summary(pool: &SqlitePool) -> Result<AiaSummaryResponse, StoreError
         with_events.push(PolicyWithEvents { policy, events });
     }
 
-    let note = crate::store::settings::aia_note(pool).await?;
+    let note = settings::aia_note(pool).await?;
     Ok(AiaSummaryResponse {
         today: today.to_string(),
         rate,
@@ -73,6 +75,96 @@ pub async fn summary(pool: &SqlitePool) -> Result<AiaSummaryResponse, StoreError
         totals,
         policies: with_events,
     })
+}
+
+/// Create a policy: validate, then insert at the next sort_order. Returns
+/// the stored row.
+pub async fn create(pool: &SqlitePool, body: &NewAiaPolicy) -> Result<AiaPolicy, ServiceError> {
+    let validated = validate_aia_policy(AiaPolicyInput {
+        label: &body.label,
+        policy_no: body.policy_no.as_deref(),
+        next_pay_date: body.next_pay_date.as_deref(),
+        premium_usd: body.premium_usd,
+        value_usd: body.value_usd,
+        remaining_years: body.remaining_years,
+        withdrew_usd: body.withdrew_usd,
+        note: body.note.as_deref(),
+        link: body.link.as_deref(),
+        excluded: body.excluded,
+        in_account: body.in_account,
+    })
+    .map_err(ServiceError::Validation)?;
+
+    let sort_order = aia::next_sort_order(pool).await?;
+    let id = aia::insert_policy(pool, &validated, sort_order).await?;
+    Ok(aia::load_policy(pool, id).await?)
+}
+
+/// Patch a policy: load (`Err(NotFound)` while `id` names no policy), merge,
+/// validate, write, and return the reloaded row. A new reported `value_usd`
+/// restamps `value_updated_at`, like a new manual price on a stock.
+pub async fn update(
+    pool: &SqlitePool,
+    id: i64,
+    patch: &AiaPolicyPatch,
+) -> Result<AiaPolicy, ServiceError> {
+    let existing = aia::load_policy(pool, id).await?;
+
+    let label = patch.label.clone().unwrap_or(existing.label);
+    let policy_no = merge_text(patch.policy_no.clone(), existing.policy_no);
+    let next_pay_date = merge_text(patch.next_pay_date.clone(), existing.next_pay_date);
+    let premium_usd = patch.premium_usd.unwrap_or(existing.premium_usd);
+    let value_usd = patch.value_usd.unwrap_or(existing.value_usd);
+    let remaining_years = merge_num(patch.remaining_years, existing.remaining_years);
+    let withdrew_usd = patch.withdrew_usd.unwrap_or(existing.withdrew_usd);
+    let note = merge_text(patch.note.clone(), existing.note);
+    let link = merge_text(patch.link.clone(), existing.link);
+    let excluded = patch.excluded.unwrap_or(existing.excluded);
+    let in_account = patch.in_account.unwrap_or(existing.in_account);
+
+    let validated = validate_aia_policy(AiaPolicyInput {
+        label: &label,
+        policy_no: policy_no.as_deref(),
+        next_pay_date: next_pay_date.as_deref(),
+        premium_usd,
+        value_usd,
+        remaining_years,
+        withdrew_usd,
+        note: note.as_deref(),
+        link: link.as_deref(),
+        excluded,
+        in_account,
+    })
+    .map_err(ServiceError::Validation)?;
+
+    // A new current value is like a new manual price: restamp its timestamp.
+    let value_updated_at = if patch.value_usd.is_some() && value_usd != existing.value_usd {
+        Some(now_timestamp())
+    } else {
+        existing.value_updated_at
+    };
+
+    aia::update_policy(pool, id, &validated, &value_updated_at).await?;
+
+    Ok(aia::load_policy(pool, id).await?)
+}
+
+/// Delete a policy and its events. `Err(NotFound)` while `id` names no
+/// policy.
+pub async fn remove(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
+    aia::load_policy(pool, id).await?;
+    aia::delete_with_events(pool, id).await?;
+    Ok(())
+}
+
+/// Store the section's free-text note (`aia.note` in `app_meta`) — `None` or
+/// blank clears the key. Returns the stored note.
+pub async fn set_note(
+    pool: &SqlitePool,
+    note: Option<&str>,
+) -> Result<Option<String>, ServiceError> {
+    settings::set_aia_note(pool, note).await?;
+    Ok(settings::aia_note(pool).await?)
 }
 
 /// Record an event and apply its effects to the policy in one transaction: a
@@ -234,5 +326,89 @@ mod tests {
         assert_eq!(premium, 1000.0);
         assert_eq!(years, Some(5.0));
         assert_eq!(next.as_deref(), Some("2030-01-01"));
+    }
+
+    /// `value_updated_at` restamps only when a patch supplies a new
+    /// `value_usd` — the same rule as a stock's `price_updated_at`.
+    #[tokio::test]
+    async fn update_restamps_value_updated_at_only_on_a_new_value() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+        let policy_id = policy(&pool).await;
+        assert_eq!(
+            aia::load_policy(&pool, policy_id)
+                .await
+                .unwrap()
+                .value_updated_at,
+            None
+        );
+
+        // A new value stamps.
+        let stamped = update(
+            &pool,
+            policy_id,
+            &AiaPolicyPatch {
+                value_usd: Some(500.0),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("stamp");
+        let stamp = stamped.value_updated_at.clone().expect("stamped");
+
+        // The same value again preserves the stamp.
+        let same = update(
+            &pool,
+            policy_id,
+            &AiaPolicyPatch {
+                value_usd: Some(500.0),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("same value");
+        assert_eq!(same.value_updated_at.as_deref(), Some(stamp.as_str()));
+
+        // A patch without value_usd preserves it too.
+        let untouched = update(
+            &pool,
+            policy_id,
+            &AiaPolicyPatch {
+                label: Some("P2".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("label only");
+        assert_eq!(untouched.label, "P2");
+        assert_eq!(untouched.value_updated_at.as_deref(), Some(stamp.as_str()));
+    }
+
+    /// Update/remove on an unknown id are NotFound with the route's message.
+    #[tokio::test]
+    async fn unknown_policy_ids_are_not_found() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+        let err = update(&pool, 9999, &AiaPolicyPatch::default())
+            .await
+            .expect_err("update");
+        assert_eq!(err.to_string(), "aia policy 9999 not found");
+
+        let policy_id = policy(&pool).await;
+        remove(&pool, policy_id).await.expect("remove");
+        let err = remove(&pool, policy_id).await.expect_err("gone");
+        assert_eq!(err.to_string(), format!("aia policy {policy_id} not found"));
+    }
+
+    /// The page note round-trips through `app_meta`; `None` clears the key.
+    #[tokio::test]
+    async fn set_note_round_trips_and_clears() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+        assert_eq!(
+            set_note(&pool, Some("paid yearly"))
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("paid yearly")
+        );
+        assert_eq!(set_note(&pool, None).await.unwrap(), None);
     }
 }

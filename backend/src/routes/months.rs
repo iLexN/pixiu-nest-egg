@@ -7,7 +7,6 @@ use super::{AppState, parse_ym};
 use crate::calc::FieldError;
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{MonthItem, MonthItemPatch, MonthStat, MonthStatPatch, NewMonthItem};
-use crate::store::months as store;
 
 pub use crate::service::months::{MonthDetailResponse, MonthSummaryResponse};
 
@@ -143,9 +142,7 @@ pub async fn remove(
     Path(ym): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let month_key = parse_ym(&ym)?.to_string();
-    if store::delete_month(&state.pool, &month_key).await? == 0 {
-        return Err(ApiError::NotFound(format!("month {month_key} not found")));
-    }
+    crate::service::months::delete_month(&state.pool, &month_key).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -214,9 +211,7 @@ pub async fn remove_item(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if store::delete_item(&state.pool, id).await? == 0 {
-        return Err(ApiError::NotFound(format!("month item {id} not found")));
-    }
+    crate::service::months::remove_item(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -244,11 +239,7 @@ pub async fn dismiss_item(
     Json(body): Json<AutoKeyBody>,
 ) -> Result<StatusCode, ApiError> {
     let month_key = parse_ym(&ym)?.to_string();
-    let auto_key = body.auto_key.trim();
-    if auto_key.is_empty() {
-        return Err(ApiError::field("auto_key", "auto_key is required"));
-    }
-    store::dismiss_item(&state.pool, &month_key, auto_key).await?;
+    crate::service::months::dismiss(&state.pool, &month_key, &body.auto_key).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -271,11 +262,7 @@ pub async fn undismiss_item(
     Json(body): Json<AutoKeyBody>,
 ) -> Result<StatusCode, ApiError> {
     let month_key = parse_ym(&ym)?.to_string();
-    let auto_key = body.auto_key.trim();
-    if auto_key.is_empty() {
-        return Err(ApiError::field("auto_key", "auto_key is required"));
-    }
-    store::undismiss_item(&state.pool, &month_key, auto_key).await?;
+    crate::service::months::undismiss(&state.pool, &month_key, &body.auto_key).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

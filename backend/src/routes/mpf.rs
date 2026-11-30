@@ -4,12 +4,8 @@ use axum::http::StatusCode;
 use serde::Serialize;
 
 use super::AppState;
-use crate::calc::{MpfAccountInput, validate_mpf_account};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{MpfAccount, MpfAccountPatch, MpfNotePatch, NewMpfAccount};
-use crate::service::mpf::present_account;
-use crate::store::mpf;
-use crate::store::today;
 
 pub use crate::service::mpf::MpfResponse;
 
@@ -41,33 +37,8 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<NewMpfAccount>,
 ) -> Result<(StatusCode, Json<MpfAccount>), ApiError> {
-    let contributions = body.contributions.unwrap_or(0.0);
-    let balance = body.balance.unwrap_or(0.0);
-    validate_mpf_account(MpfAccountInput {
-        label: &body.label,
-        contributions,
-        balance,
-    })
-    .map_err(ApiError::Validation)?;
-
-    let sort_order = mpf::next_sort_order(&state.pool).await?;
-    let id = mpf::insert_account(
-        &state.pool,
-        body.label.trim(),
-        body.trustee.as_deref(),
-        contributions,
-        balance,
-        body.plan_name.as_deref(),
-        body.member_no.as_deref(),
-        sort_order,
-    )
-    .await?;
-
-    let stored = mpf::load_stored(&state.pool, id).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(present_account(&stored, &[], today())),
-    ))
+    let account = crate::service::mpf::create(&state.pool, &body).await?;
+    Ok((StatusCode::CREATED, Json(account)))
 }
 
 #[utoipa::path(
@@ -109,14 +80,7 @@ pub async fn remove(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    mpf::load_stored(&state.pool, id).await?;
-    let rows = mpf::count_history(&state.pool, id).await?;
-    if rows > 0 {
-        return Err(ApiError::Conflict(format!(
-            "mpf account {id} has history records"
-        )));
-    }
-    mpf::delete_account(&state.pool, id).await?;
+    crate::service::mpf::remove(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -139,9 +103,8 @@ pub async fn update_note(
     State(state): State<AppState>,
     Json(body): Json<MpfNotePatch>,
 ) -> Result<Json<NoteResponse>, ApiError> {
-    crate::store::settings::set_mpf_note(&state.pool, body.note.as_deref()).await?;
     Ok(Json(NoteResponse {
-        note: crate::store::settings::mpf_note(&state.pool).await?,
+        note: crate::service::mpf::set_note(&state.pool, body.note.as_deref()).await?,
     }))
 }
 
@@ -161,10 +124,6 @@ pub async fn remove_history(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if mpf::delete_history(&state.pool, id).await? == 0 {
-        return Err(ApiError::NotFound(format!(
-            "mpf history row {id} not found"
-        )));
-    }
+    crate::service::mpf::remove_history(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

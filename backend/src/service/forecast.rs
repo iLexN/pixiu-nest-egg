@@ -1,14 +1,19 @@
 //! The 預測 grid read (`Overview!A20:H36`): loads the window's inputs,
 //! derives the seven month columns, and buckets each column's lines into its
 //! plan-row cells — the whole grid is derived on read; only
-//! `forecast_items` is stored.
+//! `forecast_items` is stored. `create_item`/`update_item`/`remove_item` own
+//! the items' write rules (month parse, amount/return_month validation,
+//! note trim, sort order).
 
+use chrono::Datelike;
 use serde::Serialize;
 use sqlx::SqlitePool;
 use utoipa::ToSchema;
 
-use crate::calc;
-use crate::store::StoreError;
+use crate::calc::{self, FieldError};
+use crate::models::{ForecastItem, ForecastItemKind, ForecastItemPatch, NewForecastItem};
+use crate::service::ServiceError;
+use crate::store::{StoreError, forecast};
 
 /// `GET /api/forecast`: seven columns from the current month.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -65,10 +70,10 @@ pub async fn build_with_ctx(
         crate::store::ibkr::transfers_in_range(pool, &first.to_string(), &window_end, false)
             .await?;
 
-    let items = crate::store::forecast::load_all_items(pool).await?;
+    let items = forecast::load_all_items(pool).await?;
     let facts = items
         .iter()
-        .map(crate::store::forecast::facts_of)
+        .map(forecast::facts_of)
         .collect::<Result<Vec<_>, _>>()?;
 
     let months = calc::forecast_grid(&calc::ForecastInput {
@@ -90,6 +95,159 @@ pub async fn build_with_ctx(
         bill_amount,
         months,
     })
+}
+
+/// `:ym` accepts `YYYY-MM` or `YYYY-MM-01` and normalises to `YYYY-MM-01` —
+/// the route's `parse_ym`, at the service layer (same field and message).
+fn parse_ym(ym: &str) -> Result<chrono::NaiveDate, ServiceError> {
+    let invalid =
+        || ServiceError::Validation(vec![FieldError::new("ym", "month must be in YYYY-MM form")]);
+    let candidate = if ym.len() == 7 {
+        format!("{ym}-01")
+    } else {
+        ym.to_string()
+    };
+    let date = chrono::NaiveDate::parse_from_str(&candidate, "%Y-%m-%d").map_err(|_| invalid())?;
+    if date.day() != 1 {
+        return Err(invalid());
+    }
+    Ok(date)
+}
+
+/// `YYYY-MM`/`YYYY-MM-01` → `YYYY-MM-01`, deposit kinds only.
+fn validate_return_month(
+    kind: ForecastItemKind,
+    value: Option<String>,
+) -> Result<Option<String>, Vec<FieldError>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if kind.deposit_lag().is_none() {
+        return Err(vec![FieldError::new(
+            "return_month",
+            "return_month only applies to 定期 plan items",
+        )]);
+    }
+    parse_ym(&value)
+        .map(|date| date.to_string())
+        .map(Some)
+        .map_err(|_| {
+            vec![FieldError::new(
+                "return_month",
+                "return_month must be in YYYY-MM form",
+            )]
+        })
+}
+
+fn validate_amount(amount: f64) -> Result<(), Vec<FieldError>> {
+    if !amount.is_finite() || amount == 0.0 {
+        return Err(vec![FieldError::new(
+            "amount",
+            "amount must be a non-zero number",
+        )]);
+    }
+    Ok(())
+}
+
+/// Create a forecast item in `ym`'s month: parse the month key, collect the
+/// amount/return_month field errors together, then insert at the month's
+/// next sort_order. Returns the stored row.
+pub async fn create_item(
+    pool: &SqlitePool,
+    ym: &str,
+    body: &NewForecastItem,
+) -> Result<ForecastItem, ServiceError> {
+    let month = parse_ym(ym)?.to_string();
+
+    let mut errors = Vec::new();
+    if let Err(mut fields) = validate_amount(body.amount) {
+        errors.append(&mut fields);
+    }
+    let return_month = match validate_return_month(body.kind, body.return_month.clone()) {
+        Ok(value) => value,
+        Err(mut fields) => {
+            errors.append(&mut fields);
+            None
+        }
+    };
+    if !errors.is_empty() {
+        return Err(ServiceError::Validation(errors));
+    }
+
+    let note = body
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+        .map(str::to_string);
+    let sort_order = forecast::next_sort_order(pool, &month).await?;
+    let id = forecast::insert_item(
+        pool,
+        &month,
+        body.kind.as_str(),
+        body.amount,
+        &return_month,
+        &note,
+        sort_order,
+    )
+    .await?;
+    Ok(forecast::load_item(pool, id).await?)
+}
+
+/// Patch a forecast item: load (`Err(NotFound)` while `id` names no item),
+/// merge kind/amount/note, collect the field errors, apply the
+/// return_month-vs-kind rule (an explicit value validates against the
+/// resulting kind; a non-deposit kind clears a stored override), write, and
+/// return the reloaded row.
+pub async fn update_item(
+    pool: &SqlitePool,
+    id: i64,
+    patch: &ForecastItemPatch,
+) -> Result<ForecastItem, ServiceError> {
+    let existing = forecast::load_item(pool, id).await?;
+
+    let kind = patch.kind.unwrap_or(existing.kind);
+    let amount = patch.amount.unwrap_or(existing.amount);
+    let note = match &patch.note {
+        Some(value) => value
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
+        None => existing.note,
+    };
+
+    let mut errors = Vec::new();
+    if let Err(mut fields) = validate_amount(amount) {
+        errors.append(&mut fields);
+    }
+    // An explicit return_month validates against the resulting kind; switching
+    // to a non-deposit kind clears a stored override (the exclude_from_living
+    // rule's shape).
+    let return_month = match patch.return_month.clone() {
+        Some(value) => match validate_return_month(kind, value) {
+            Ok(parsed) => parsed,
+            Err(mut fields) => {
+                errors.append(&mut fields);
+                existing.return_month.clone()
+            }
+        },
+        None if kind.deposit_lag().is_none() => None,
+        None => existing.return_month.clone(),
+    };
+    if !errors.is_empty() {
+        return Err(ServiceError::Validation(errors));
+    }
+
+    forecast::update_item(pool, id, kind.as_str(), amount, &return_month, &note).await?;
+    Ok(forecast::load_item(pool, id).await?)
+}
+
+/// Delete a forecast item. `Err(NotFound)` while `id` names no item.
+pub async fn remove_item(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
+    forecast::load_item(pool, id).await?;
+    forecast::delete_item(pool, id).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -139,6 +297,158 @@ mod tests {
         assert_eq!(lines[0].transfer_date, in_window);
         assert_eq!(lines[0].amount, -50000.0);
         assert_eq!(stock_cell(&response.months[0]).figure, Some(-50000.0));
+    }
+
+    /// The item write seam: bad month/amount/return_month collect into one
+    /// `Validation`, and a valid body lands a row at the month's next
+    /// sort_order.
+    #[tokio::test]
+    async fn create_item_collects_field_errors_and_inserts() {
+        let pool = connect_memory().await.expect("memory db");
+
+        let bad_month = create_item(
+            &pool,
+            "2099-13",
+            &NewForecastItem {
+                kind: ForecastItemKind::Tax,
+                amount: -100.0,
+                return_month: None,
+                note: None,
+            },
+        )
+        .await
+        .expect_err("bad month");
+        assert!(matches!(bad_month, ServiceError::Validation(fields) if fields[0].field == "ym"));
+
+        // A zero amount AND a return_month on a non-deposit kind both land in
+        // the same Validation.
+        let both = create_item(
+            &pool,
+            "2099-10",
+            &NewForecastItem {
+                kind: ForecastItemKind::Tax,
+                amount: 0.0,
+                return_month: Some("2100-01".to_string()),
+                note: None,
+            },
+        )
+        .await
+        .expect_err("two errors");
+        let ServiceError::Validation(fields) = both else {
+            panic!("expected validation");
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.field.as_str()).collect::<Vec<_>>(),
+            ["amount", "return_month"]
+        );
+
+        let item = create_item(
+            &pool,
+            "2099-10",
+            &NewForecastItem {
+                kind: ForecastItemKind::HsDeposit,
+                amount: -55_000.0,
+                return_month: Some("2100-02".to_string()),
+                note: Some("  note  ".to_string()),
+            },
+        )
+        .await
+        .expect("create");
+        assert_eq!(item.month, "2099-10-01");
+        assert_eq!(item.return_month.as_deref(), Some("2100-02-01"));
+        assert_eq!(item.note.as_deref(), Some("note"));
+        assert_eq!(item.sort_order, 1);
+    }
+
+    /// Switching a deposit plan to a non-deposit kind clears the stored
+    /// return_month override; patching a deposit kind without return_month
+    /// keeps it.
+    #[tokio::test]
+    async fn update_item_clears_return_month_on_a_non_deposit_kind() {
+        let pool = connect_memory().await.expect("memory db");
+        let item = create_item(
+            &pool,
+            "2099-10",
+            &NewForecastItem {
+                kind: ForecastItemKind::HsDeposit,
+                amount: -55_000.0,
+                return_month: Some("2100-02".to_string()),
+                note: None,
+            },
+        )
+        .await
+        .expect("create");
+
+        let moved = update_item(
+            &pool,
+            item.id,
+            &ForecastItemPatch {
+                kind: Some(ForecastItemKind::Tax),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("rekind");
+        assert_eq!(moved.kind, ForecastItemKind::Tax);
+        assert_eq!(moved.return_month, None);
+
+        let kept = update_item(
+            &pool,
+            item.id,
+            &ForecastItemPatch {
+                kind: Some(ForecastItemKind::ScDeposit),
+                return_month: Some(Some("2100-03".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("rekind back");
+        assert_eq!(kept.return_month.as_deref(), Some("2100-03-01"));
+
+        // An explicit return_month on a non-deposit resulting kind is a
+        // field error.
+        let err = update_item(
+            &pool,
+            item.id,
+            &ForecastItemPatch {
+                kind: Some(ForecastItemKind::Tax),
+                return_month: Some(Some("2100-04".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("deposit-only field");
+        assert!(
+            matches!(err, ServiceError::Validation(fields) if fields[0].field == "return_month")
+        );
+    }
+
+    #[tokio::test]
+    async fn remove_item_and_unknown_ids_are_not_found() {
+        let pool = connect_memory().await.expect("memory db");
+        let item = create_item(
+            &pool,
+            "2099-10",
+            &NewForecastItem {
+                kind: ForecastItemKind::Tax,
+                amount: -30000.0,
+                return_month: None,
+                note: None,
+            },
+        )
+        .await
+        .expect("create");
+
+        remove_item(&pool, item.id).await.expect("remove");
+        let err = remove_item(&pool, item.id).await.expect_err("gone");
+        assert_eq!(
+            err.to_string(),
+            format!("forecast item {} not found", item.id)
+        );
+        let err = update_item(&pool, 9999, &ForecastItemPatch::default())
+            .await
+            .expect_err("unknown id");
+        assert!(err.to_string().contains("9999 not found"));
     }
 
     /// A real deposit placed in a window month lands in its bank's cell, and

@@ -2,10 +2,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 
 use super::AppState;
-use crate::calc::FieldError;
 use crate::error::{ApiError, ErrorBody};
-use crate::models::{Currency, FxRate, FxRateEntry, FxRatePatch};
-use crate::store::{fx, now_timestamp};
+use crate::models::{FxRate, FxRateEntry, FxRatePatch};
+use crate::store::fx;
 
 #[utoipa::path(
     operation_id = "fx_list",
@@ -39,36 +38,7 @@ pub async fn update(
     Path(currency): Path<String>,
     Json(patch): Json<FxRatePatch>,
 ) -> Result<Json<FxRateEntry>, ApiError> {
-    if currency != "USD" {
-        return Err(ApiError::Validation(vec![FieldError::new(
-            "currency",
-            "only USD is supported",
-        )]));
-    }
-    match patch.rate {
-        Some(rate) => {
-            if !rate.is_finite() || rate <= 0.0 {
-                return Err(ApiError::Validation(vec![FieldError::new(
-                    "rate",
-                    "rate must be greater than 0",
-                )]));
-            }
-            let now = now_timestamp();
-            fx::set(&state.pool, Currency::Usd, rate, &now).await?;
-        }
-        None => fx::clear(&state.pool, Currency::Usd).await?,
-    }
-    let entry = match fx::list(&state.pool).await?.into_iter().next() {
-        Some(row) => FxRateEntry {
-            currency: row.currency,
-            rate_to_hkd: Some(row.rate_to_hkd),
-            updated_at: Some(row.updated_at),
-        },
-        None => FxRateEntry {
-            currency: Currency::Usd,
-            rate_to_hkd: None,
-            updated_at: None,
-        },
-    };
-    Ok(Json(entry))
+    Ok(Json(
+        crate::service::settings::set_fx_rate(&state.pool, &currency, patch.rate).await?,
+    ))
 }

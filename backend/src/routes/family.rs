@@ -5,16 +5,14 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::{AppState, finite_or, parse_order, parse_received_at, parse_status};
-use crate::calc::{DepositInput, validate_deposit};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{FamilyDeposit, FamilyDepositPatch, MpfNotePatch, NewFamilyDeposit};
-use crate::patch::{merge_num, merge_text};
 use crate::store::family as store;
 
-pub use crate::service::family::{FamilyDepositSummary, FamilyHolderSummary};
+pub use crate::service::family::{FamilyDepositSummary, FamilyHolderSummary, HolderNoteResponse};
 
 #[derive(Debug, Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
 pub struct ListQuery {
@@ -56,14 +54,6 @@ pub async fn list(
     .map_err(ApiError::from)
 }
 
-fn validate_holder(holder: &str) -> Result<String, ApiError> {
-    let holder = holder.trim();
-    if holder.is_empty() {
-        return Err(ApiError::field("holder", "holder is required"));
-    }
-    Ok(holder.to_string())
-}
-
 #[utoipa::path(
     operation_id = "family_create",
     post,
@@ -79,29 +69,9 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<NewFamilyDeposit>,
 ) -> Result<(StatusCode, Json<FamilyDeposit>), ApiError> {
-    let holder = validate_holder(&body.holder)?;
-    let validated = validate_deposit(DepositInput {
-        label: body.label.as_deref(),
-        bank: body.bank.as_deref(),
-        principal: body.principal,
-        rate: None,
-        interest: body.interest,
-        start_date: body.start_date.as_deref(),
-        end_date: &body.end_date,
-    })
-    .map_err(ApiError::Validation)?;
-
-    let sort_order = store::next_sort_order(&state.pool).await?;
-    let note = body
-        .note
-        .as_deref()
-        .map(str::trim)
-        .filter(|note| !note.is_empty());
-    let id =
-        store::insert_family_deposit(&state.pool, &holder, &validated, note, sort_order).await?;
     Ok((
         StatusCode::CREATED,
-        Json(store::load_one(&state.pool, id).await?),
+        Json(crate::service::family::create(&state.pool, &body).await?),
     ))
 }
 
@@ -123,34 +93,9 @@ pub async fn update(
     Path(id): Path<i64>,
     Json(patch): Json<FamilyDepositPatch>,
 ) -> Result<Json<FamilyDeposit>, ApiError> {
-    let existing = store::load_one(&state.pool, id).await?;
-
-    let holder = match patch.holder {
-        Some(holder) => validate_holder(&holder)?,
-        None => existing.holder,
-    };
-    let label = merge_text(patch.label, existing.label);
-    let bank = merge_text(patch.bank, existing.bank);
-    let note = merge_text(patch.note, existing.note);
-    let principal = merge_num(patch.principal, existing.principal);
-    let interest = merge_num(patch.interest, existing.interest);
-    let start_date = merge_text(patch.start_date, existing.start_date);
-    let end_date = patch.end_date.unwrap_or(existing.end_date);
-
-    let validated = validate_deposit(DepositInput {
-        label: label.as_deref(),
-        bank: bank.as_deref(),
-        principal,
-        rate: None,
-        interest,
-        start_date: start_date.as_deref(),
-        end_date: &end_date,
-    })
-    .map_err(ApiError::Validation)?;
-
-    store::update_family_deposit(&state.pool, id, &holder, &validated, &note).await?;
-
-    Ok(Json(store::load_one(&state.pool, id).await?))
+    Ok(Json(
+        crate::service::family::update(&state.pool, id, &patch).await?,
+    ))
 }
 
 #[utoipa::path(
@@ -168,9 +113,7 @@ pub async fn remove(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if store::delete_family_deposit(&state.pool, id).await? == 0 {
-        return Err(ApiError::NotFound(format!("family deposit {id} not found")));
-    }
+    crate::service::family::remove(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -207,15 +150,17 @@ pub async fn receive(
     let received_at = parse_received_at(body.received_at.as_deref())?;
     let interest = finite_or("interest", body.interest, existing.interest)?;
 
-    store::mark_received(&state.pool, id, &received_at, interest).await?;
-
-    Ok(Json(store::load_one(&state.pool, id).await?))
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub struct HolderNoteResponse {
-    pub holder: String,
-    pub note: Option<String>,
+    Ok(Json(
+        crate::service::family::mark_received(
+            &state.pool,
+            id,
+            &crate::service::family::ReceiveInput {
+                received_at,
+                interest,
+            },
+        )
+        .await?,
+    ))
 }
 
 /// `PUT /family/holders/:holder/note` — an empty or `null` note clears it.
@@ -235,16 +180,9 @@ pub async fn update_note(
     Path(holder): Path<String>,
     Json(body): Json<MpfNotePatch>,
 ) -> Result<Json<HolderNoteResponse>, ApiError> {
-    let holder = validate_holder(&holder)?;
-    let note = body
-        .note
-        .map(|note| note.trim().to_string())
-        .filter(|note| !note.is_empty());
-    crate::store::settings::set_family_note(&state.pool, &holder, note.as_deref()).await?;
-    Ok(Json(HolderNoteResponse {
-        note: crate::store::settings::family_note(&state.pool, &holder).await?,
-        holder,
-    }))
+    Ok(Json(
+        crate::service::family::set_note(&state.pool, &holder, body.note.as_deref()).await?,
+    ))
 }
 
 /// Every figure here is derived from the stored family deposits on each read.

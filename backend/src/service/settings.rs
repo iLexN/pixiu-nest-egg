@@ -5,10 +5,10 @@ use chrono::Datelike;
 use sqlx::SqlitePool;
 
 use crate::calc::FieldError;
-use crate::models::{AppSettings, AppSettingsPatch, PoolRate};
+use crate::models::{AppSettings, AppSettingsPatch, Currency, FxRateEntry, PoolRate};
 use crate::service::ServiceError;
 use crate::store::months::{self, DEFAULT_BILL_AMOUNT};
-use crate::store::{StoreError, settings, today};
+use crate::store::{StoreError, fx, now_timestamp, settings, today};
 
 /// The stored settings plus the effective defaults — the same projection the
 /// settings endpoint returns.
@@ -181,6 +181,49 @@ pub async fn update(
     get(pool).await.map_err(ServiceError::from)
 }
 
+/// `PATCH /api/fx-rates/{currency}`: `Some(rate)` stores it, `None` clears
+/// the row so every HKD-priced total drops out of the responses. Only USD
+/// exists in `fx_rates` — anything else is `Err(Validation)` on `currency`;
+/// a non-finite or non-positive rate is `Err(Validation)` on `rate`.
+/// Returns the stored entry, or an empty USD entry right after a clear.
+pub async fn set_fx_rate(
+    pool: &SqlitePool,
+    currency: &str,
+    rate: Option<f64>,
+) -> Result<FxRateEntry, ServiceError> {
+    if currency != "USD" {
+        return Err(ServiceError::Validation(vec![FieldError::new(
+            "currency",
+            "only USD is supported",
+        )]));
+    }
+    match rate {
+        Some(rate) => {
+            if !rate.is_finite() || rate <= 0.0 {
+                return Err(ServiceError::Validation(vec![FieldError::new(
+                    "rate",
+                    "rate must be greater than 0",
+                )]));
+            }
+            let now = now_timestamp();
+            fx::set(pool, Currency::Usd, rate, &now).await?;
+        }
+        None => fx::clear(pool, Currency::Usd).await?,
+    }
+    Ok(match fx::list(pool).await?.into_iter().next() {
+        Some(row) => FxRateEntry {
+            currency: row.currency,
+            rate_to_hkd: Some(row.rate_to_hkd),
+            updated_at: Some(row.updated_at),
+        },
+        None => FxRateEntry {
+            currency: Currency::Usd,
+            rate_to_hkd: None,
+            updated_at: None,
+        },
+    })
+}
+
 /// `goal3.inflation` / `goal3.years` / `final.replacement` — the sheet
 /// literals while no `app_meta` override exists.
 pub const DEFAULT_GOAL3_INFLATION: f64 = 1.07;
@@ -220,4 +263,49 @@ pub async fn semi_liquid_target(pool: &SqlitePool) -> Result<f64, StoreError> {
     Ok(semi_liquid_target_of(
         &settings::Settings::load(pool).await?,
     ))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Non-USD currencies and non-positive/non-finite rates are field errors.
+    #[tokio::test]
+    async fn set_fx_rate_validates_currency_and_rate() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+
+        let err = set_fx_rate(&pool, "EUR", Some(8.0))
+            .await
+            .expect_err("unsupported currency");
+        assert!(
+            matches!(err, ServiceError::Validation(fields) if fields[0].field == "currency"
+                && fields[0].message == "only USD is supported")
+        );
+
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let err = set_fx_rate(&pool, "USD", Some(bad))
+                .await
+                .expect_err("bad rate");
+            assert!(
+                matches!(err, ServiceError::Validation(fields) if fields[0].field == "rate"
+                    && fields[0].message == "rate must be greater than 0"),
+                "rate {bad} should fail"
+            );
+        }
+    }
+
+    /// A stored rate returns the row; a clear returns the empty USD entry.
+    #[tokio::test]
+    async fn set_fx_rate_stores_then_clears() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+
+        let entry = set_fx_rate(&pool, "USD", Some(7.8)).await.expect("set");
+        assert_eq!(entry.currency, Currency::Usd);
+        assert_eq!(entry.rate_to_hkd, Some(7.8));
+        assert!(entry.updated_at.is_some());
+
+        let cleared = set_fx_rate(&pool, "USD", None).await.expect("clear");
+        assert_eq!(cleared.currency, Currency::Usd);
+        assert_eq!(cleared.rate_to_hkd, None);
+        assert_eq!(cleared.updated_at, None);
+    }
 }
