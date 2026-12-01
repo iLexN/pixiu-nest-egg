@@ -1,0 +1,30 @@
+# Wealth domain terms
+
+Canonical meanings for terms in API responses. Chinese labels are canonical; the field names the API uses are inline.
+
+| Term | Meaning |
+|---|---|
+| 現價 | Latest stored stock price (manual entry or Yahoo fetch). Stocks without it are excluded from market-value totals → `totals.excluded_codes`. |
+| 收訖 (received) | User-confirmed receipt on a deposit principal, bond principal, coupon, or dividend — `received_at`/`received_amount`. Flips activity, credits cash, feeds month 利息. |
+| 待定 | Pending coupon/dividend with no fixed amount — an estimate, never money arrived. |
+| 已到期未收 | Past end/maturity date but unreceived — still ACTIVE. Activity is `!收訖`, never the date. |
+| 定期 | Time deposit; active until principal 收訖. Status `active|ended`. |
+| 債券 | Bond; active until principal 收訖, not maturity date. Status `active|matured`. |
+| Coupon | A bond's scheduled interest with `pay_date`; 待定 until its rate is fixed. |
+| 活期 | Demand money — only `bank` cash accounts (HS, 渣打, HKD). IBKR broker cash is NOT 活期. |
+| Cash account | Stored balance — role `bank` (活期) or `broker` (IBKR HKD/USD). |
+| 轉入 | IBKR transfer — moves HKD bank → IBKR broker account. |
+| 派息 | Dividend — `estimated_amount` while pending, `received_amount` once paid (net of US withholding tax). US dividends stay inside IBKR, never count as month 利息. |
+| 總買入成本 | Σ BUY totals for a stock; SELLs never reduce it. |
+| 加權平均買入單價 | 總買入成本 ÷ Σ BUY shares — divides by shares BOUGHT, not held. Deliberate spreadsheet quirk, not a bug. |
+| 月結 | Monthly cash ledger — spending falls out of bank-balance differences. 月初 = post-payday balance, 月尾 = pre-next-payday, 月支出 = 月初 + 調整 − 月尾, 存 = salary − 月支出 + income. |
+| Month item | Labeled month line: `adjustment`(調整) / `extra_spend` / `income` / `entertainment`(娛樂) / `interest`(利息). |
+| 開心Pool | Shared fun-money pool: year's 利息 × pool rate + inputs − 娛樂支出. |
+| MPF | Mandatory Provident Fund accounts. |
+| AIA | Insurance/annuity policies; `excluded` rows drop from totals. |
+| Manual asset | Non-cash stored balance, `liquidity` `short`/`long`. |
+| USD fx rate | Stored USD→HKD rate; USD figures absent while unset. A US price fetch stores it. |
+| Hidden stock | Display-only flag — still counted in totals and sector rollups. |
+| Candidate | A suggested month item derived from an event (deposit finish, bond coupon, dividend, IBKR 轉入). The API exposes it in `/api/months/{ym}` as `suggestions` with `auto_key`, `category`, `amount`, `source`, `dismissed`. Accepting stores it as a `Month item`; dismissing records `auto_key` and keeps it flagged 忽略（不計）. `suggestions_actionable` is false for months before the previous one — list-only, no actions. |
+| interest_auto | Auto-derived components of a month's 利息 from received deposits, bonds, HK dividends. Returned by `/api/months/{ym}` as objects with `source`, `label`, `amount`, `received`. Only `received: true` rows are summed; US dividends are excluded. |
+| 即時 (live) | A month total or `total_assets`/`liquid_assets` that is `*_live: true` — derived from current portfolio data rather than frozen/recaptured into the row. |

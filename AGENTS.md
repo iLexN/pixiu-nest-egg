@@ -84,6 +84,7 @@ Backend tests are inline `#[cfg(test)]` modules next to the code they cover. The
   - Stocks with no 現價, zero holdings, or no derived market value are excluded from market-value totals; the summary lists them in `totals.excluded_codes`.
 - Layer rules: no SQL in `routes/` outside tests; nothing outside `routes/` imports `routes`; `ApiError` only in `routes/`, `error.rs`, and `prices.rs` (fetch/apply logic shared with `routes/`); `calc/` has no sqlx/axum; `store/` doesn't import `service`.
 - When behavior or wiring changes, update the specs and/or `docs/` — not this file.
+- Keep `.agents/skills/wealth-api/` in sync in the same change: the question→endpoint table when routes change (the pinned list in `routes::tests::openapi_documents_every_api_operation` diffs them), `references/glossary.md` when `GLOSSARY.md` terms change.
 
 ## Migration status
 
@@ -102,3 +103,7 @@ The five canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `rea
 ### Domain docs
 
 Single-context layout: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Agent-facing API
+
+`.agents/skills/wealth-api/` — the `wealth-api` skill teaches external agents (Hermes on the user's other machine, reached over Signal) read-only access to the local API at `127.0.0.1:8787` plus the price-refresh write. Its endpoint table and `references/glossary.md` are a deliberate cache — sync them per the working rule above.
