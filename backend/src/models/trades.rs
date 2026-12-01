@@ -90,14 +90,6 @@ pub struct NewTrade {
     pub note: Option<String>,
 }
 
-/// One `{symbol, price}` entry — the unit a bulk price update resolves and
-/// applies. Internal only: never deserialized, never in the API surface.
-#[derive(Debug, Clone)]
-pub(crate) struct RawPriceEntry {
-    pub symbol: String,
-    pub price: f64,
-}
-
 /// A price that was applied to a stored stock.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PriceUpdate {

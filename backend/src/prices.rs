@@ -1,7 +1,8 @@
 //! Bulk 現價 updates from a user-triggered Yahoo Finance fetch.
 //!
-//! A fetch builds `RawPriceEntry` values for a market's stocks, then runs the
-//! shared `apply` pipeline: resolve symbols → one transaction → report.
+//! A fetch prices every stock in one market by its Yahoo symbol, writes the
+//! results in a single transaction, records the market's totals post-commit
+//! (ADR-0007), and reports per-symbol outcomes.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -9,121 +10,9 @@ use std::time::Duration;
 use sqlx::SqlitePool;
 
 use crate::error::ApiError;
-use crate::models::{
-    Currency, InvalidPriceEntry, Market, PriceReport, PriceUpdate, RawPriceEntry, Stock,
-};
+use crate::models::{Currency, InvalidPriceEntry, Market, PriceReport, PriceUpdate, Stock};
 use crate::store::now_timestamp;
 use crate::store::stocks::load_stocks;
-
-/// What a batch of price entries did — the fields a caller wraps with its
-/// own outcome data (a fetch adds `failed` and `fx`).
-struct ApplyOutcome {
-    updated: Vec<PriceUpdate>,
-    unmatched: Vec<String>,
-    invalid: Vec<InvalidPriceEntry>,
-    not_updated: Vec<String>,
-}
-
-/// Resolve every entry, then apply all matched prices in one transaction.
-/// Entries that fail to resolve or are malformed are reported, not fatal.
-async fn apply(pool: &SqlitePool, entries: &[RawPriceEntry]) -> Result<ApplyOutcome, ApiError> {
-    let hk = load_stocks(pool, Some(Market::Hk)).await?;
-    let us = load_stocks(pool, Some(Market::Us)).await?;
-
-    struct Resolved {
-        id: i64,
-        market: Market,
-        code: String,
-        symbol: String,
-        price: f64,
-    }
-
-    let mut resolved = Vec::new();
-    let mut unmatched = Vec::new();
-    let mut invalid = Vec::new();
-    for entry in entries {
-        let symbol = entry.symbol.trim();
-        let reason = if symbol.is_empty() {
-            Some("symbol is required".to_string())
-        } else if !entry.price.is_finite() || entry.price <= 0.0 {
-            Some("price must be a positive number".to_string())
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            invalid.push(InvalidPriceEntry {
-                symbol: if symbol.is_empty() {
-                    None
-                } else {
-                    Some(symbol.to_string())
-                },
-                price: Some(entry.price),
-                reason,
-            });
-            continue;
-        }
-        match resolve(&hk, &us, symbol) {
-            Some(stock) => resolved.push(Resolved {
-                id: stock.id,
-                market: stock.market,
-                code: stock.code.clone(),
-                symbol: symbol.to_string(),
-                price: entry.price,
-            }),
-            None => unmatched.push(symbol.to_string()),
-        }
-    }
-
-    let now = now_timestamp();
-    let mut updated_ids = HashSet::new();
-    let mut updated = Vec::new();
-    let mut transaction = pool.begin().await?;
-    for entry in &resolved {
-        crate::store::stocks::set_price(&mut transaction, entry.price, &now, entry.id).await?;
-        updated_ids.insert(entry.id);
-        updated.push(PriceUpdate {
-            market: entry.market,
-            code: entry.code.clone(),
-            symbol: entry.symbol.clone(),
-            price: entry.price,
-        });
-    }
-    transaction.commit().await?;
-
-    // Record today's totals for every market the entries touched, so
-    // history never depends on a summary view following the write.
-    for market in [Market::Hk, Market::Us] {
-        if resolved.iter().any(|entry| entry.market == market) {
-            crate::service::summary::record_market(pool, market).await?;
-        }
-    }
-
-    let not_updated = hk
-        .iter()
-        .chain(us.iter())
-        .filter(|stock| !updated_ids.contains(&stock.id))
-        .map(|stock| format!("{} {}", stock.market.as_str(), stock.code))
-        .collect();
-
-    Ok(ApplyOutcome {
-        updated,
-        unmatched,
-        invalid,
-        not_updated,
-    })
-}
-
-/// `NNNN.HK` resolves to an HK stock by ticker; anything else resolves to a
-/// US stock by code or ticker, with `-` treated as `.` (Yahoo's `BRK-B`).
-fn resolve<'a>(hk: &'a [Stock], us: &'a [Stock], symbol: &str) -> Option<&'a Stock> {
-    if symbol.len() > 3 && symbol.to_ascii_uppercase().ends_with(".HK") {
-        let ticker = &symbol[..symbol.len() - 3];
-        return hk.iter().find(|s| s.ticker.as_deref() == Some(ticker));
-    }
-    let normalized = symbol.replace('-', ".");
-    us.iter()
-        .find(|s| s.code == normalized || s.ticker.as_deref() == Some(normalized.as_str()))
-}
 
 /// Yahoo's chart endpoint; a plain browser `User-Agent` keeps it from
 /// answering 429.
@@ -132,8 +21,8 @@ const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
      (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const FX_SYMBOL: &str = "USDHKD=X";
 
-/// Fetch the latest Yahoo price for every stock in `market` and run the
-/// results through the shared `apply` pipeline.
+/// Fetch the latest Yahoo price for every stock in `market` and apply them
+/// by stock id in one transaction.
 /// Per-symbol failures are reported, never fatal; a US fetch also refreshes
 /// the stored USD rate from `USDHKD=X` (raw, unrounded).
 pub async fn fetch_market(pool: &SqlitePool, market: Market) -> Result<PriceReport, ApiError> {
@@ -168,8 +57,9 @@ where
     Fut: Future<Output = Result<f64, String>>,
 {
     let stocks = load_stocks(pool, Some(market)).await?;
-    let mut entries = Vec::new();
+    let mut priced = Vec::new();
     let mut failed = Vec::new();
+    let mut invalid = Vec::new();
     let mut fx = None;
     let mut first = true;
 
@@ -184,10 +74,20 @@ where
         };
         pace(&mut first).await;
         match fetch(symbol.clone()).await {
-            Ok(price) => entries.push(RawPriceEntry {
-                symbol,
-                price: round_price(market, price),
-            }),
+            Ok(price) => {
+                let price = round_price(market, price);
+                // A fetched price that rounds to nothing usable is reported,
+                // not stored.
+                if !price.is_finite() || price <= 0.0 {
+                    invalid.push(InvalidPriceEntry {
+                        symbol: Some(symbol),
+                        price: Some(price),
+                        reason: "price must be a positive number".to_string(),
+                    });
+                } else {
+                    priced.push((stock, symbol, price));
+                }
+            }
             Err(reason) => failed.push(InvalidPriceEntry {
                 symbol: Some(symbol),
                 price: None,
@@ -210,20 +110,42 @@ where
         }
     }
 
-    let outcome = apply(pool, &entries).await?;
-    // A market-scoped fetch shouldn't list the other market's stocks as
-    // unupdated — the report describes only what the user asked to fetch.
-    let mut not_updated = outcome.not_updated;
-    not_updated.retain(|entry| entry.starts_with(market.as_str()));
+    let now = now_timestamp();
+    let mut updated_ids = HashSet::new();
+    let mut updated = Vec::new();
+    let mut transaction = pool.begin().await?;
+    for (stock, symbol, price) in &priced {
+        crate::store::stocks::set_price(&mut transaction, *price, &now, stock.id).await?;
+        updated_ids.insert(stock.id);
+        updated.push(PriceUpdate {
+            market: stock.market,
+            code: stock.code.clone(),
+            symbol: symbol.clone(),
+            price: *price,
+        });
+    }
+    transaction.commit().await?;
+
+    // Record today's totals post-commit (ADR-0007) when the batch applied.
+    if !updated.is_empty() {
+        crate::service::summary::record_market(pool, market).await?;
+    }
+
+    let mut not_updated: Vec<String> = stocks
+        .iter()
+        .filter(|stock| !updated_ids.contains(&stock.id))
+        .map(|stock| format!("{} {}", stock.market.as_str(), stock.code))
+        .collect();
     // When every symbol failed, the stocks already sit in `failed`; don't
     // list them again as unupdated.
-    if outcome.updated.is_empty() && !failed.is_empty() {
+    if updated.is_empty() && !failed.is_empty() {
         not_updated.clear();
     }
+
     Ok(PriceReport {
-        updated: outcome.updated,
-        unmatched: outcome.unmatched,
-        invalid: outcome.invalid,
+        updated,
+        unmatched: Vec::new(),
+        invalid,
         not_updated,
         failed,
         fx,
@@ -267,8 +189,8 @@ async fn fetch_price(client: &reqwest::Client, symbol: &str) -> Result<f64, Stri
 }
 
 /// The Yahoo query symbol for a stored stock: `{ticker}.HK` for HK (`None`
-/// when the stock has no ticker), `code` with `.` → `-` for US — the exact
-/// inverse of `resolve`'s normalization.
+/// when the stock has no ticker), `code` with `.` → `-` for US (`BRK.B` →
+/// `BRK-B`).
 fn yahoo_symbol(stock: &Stock) -> Option<String> {
     let symbol = match stock.market {
         Market::Hk => stock.ticker.as_deref().map(|ticker| format!("{ticker}.HK")),
@@ -480,79 +402,58 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn apply_resolves_reports_and_updates() {
+    async fn fetch_inner_writes_prices_and_reports_every_outcome() {
         let pool = db::connect_memory().await.expect("memory db");
         add_stock(&pool, "HK", "中國銀行", Some("3988")).await;
         add_stock(&pool, "HK", "ＦＧ恆生紅利", Some("3031")).await;
+        add_stock(&pool, "HK", "零價", Some("9999")).await;
         add_stock(&pool, "US", "VOO", Some("VOO")).await;
-        add_stock(&pool, "US", "BRK.B", Some("BRK.B")).await;
 
-        let entries = vec![
-            RawPriceEntry {
-                symbol: "3988.HK".to_string(),
-                price: 5.975,
-            },
-            RawPriceEntry {
-                symbol: "VOO".to_string(),
-                price: 699.3,
-            },
-            RawPriceEntry {
-                symbol: "BRK-B".to_string(),
-                price: 514.95,
-            },
-            RawPriceEntry {
-                symbol: "1310.HK".to_string(),
-                price: 5.47,
-            },
-            RawPriceEntry {
-                symbol: String::new(),
-                price: 1.0,
-            },
-            RawPriceEntry {
-                symbol: "  ".to_string(),
-                price: 1.0,
-            },
-            RawPriceEntry {
-                symbol: "BE".to_string(),
-                price: -1.0,
-            },
-        ];
-        let outcome = apply(&pool, &entries).await.expect("apply");
+        let report = fetch_market_inner(&pool, Market::Hk, |symbol| async move {
+            match symbol.as_str() {
+                "3988.HK" => Ok(5.9754),
+                "9999.HK" => Ok(0.0),
+                _ => Err("boom".to_string()),
+            }
+        })
+        .await
+        .expect("fetch");
 
-        assert_eq!(outcome.updated.len(), 3);
-        assert_eq!(outcome.unmatched, vec!["1310.HK"]);
-        assert_eq!(outcome.invalid.len(), 3);
-        assert_eq!(outcome.not_updated, vec!["HK ＦＧ恆生紅利"]);
+        assert_eq!(report.updated.len(), 1);
+        assert_eq!(report.updated[0].code, "中國銀行");
+        assert_eq!(report.updated[0].symbol, "3988.HK");
+        assert_eq!(report.updated[0].price, 5.975);
+        assert!(report.unmatched.is_empty());
+        // A fetched price that rounds to nothing usable is reported, not stored.
+        assert_eq!(report.invalid.len(), 1);
+        assert_eq!(report.invalid[0].symbol.as_deref(), Some("9999.HK"));
+        assert_eq!(report.invalid[0].price, Some(0.0));
+        // Fetch-failed and invalid stocks stay unupdated; the other market is
+        // out of scope.
+        assert_eq!(report.not_updated, vec!["HK 零價", "HK ＦＧ恆生紅利"]);
 
         let (price, stamped): (f64, Option<String>) = sqlx::query_as(
-            "SELECT manual_price, price_updated_at FROM stocks WHERE market = 'US' AND code = 'BRK.B'",
+            "SELECT manual_price, price_updated_at FROM stocks \
+             WHERE market = 'HK' AND code = '中國銀行'",
         )
         .fetch_one(&pool)
         .await
-        .expect("BRK.B row");
-        assert_eq!(price, 514.95);
+        .expect("row");
+        assert_eq!(price, 5.975);
         assert!(stamped.is_some());
     }
 
     #[tokio::test]
-    async fn apply_records_history_for_every_updated_market() {
+    async fn fetch_inner_records_history_for_the_fetched_market() {
         let pool = db::connect_memory().await.expect("memory db");
         let hk_id = add_stock(&pool, "HK", "中國銀行", Some("3988")).await;
         let us_id = add_stock(&pool, "US", "VOO", Some("VOO")).await;
         add_buy(&pool, hk_id, 100.0, 500.0).await;
         add_buy(&pool, us_id, 10.0, 5000.0).await;
 
-        let entries = vec![
-            RawPriceEntry {
-                symbol: "3988.HK".to_string(),
-                price: 6.0,
-            },
-            RawPriceEntry {
-                symbol: "VOO".to_string(),
-                price: 700.0,
-            },
-        ];
-        apply(&pool, &entries).await.expect("apply");
+        fetch_market_inner(&pool, Market::Hk, |_| async move { Ok(6.0) })
+            .await
+            .expect("fetch");
 
         let rows: Vec<(String, f64, f64)> = sqlx::query_as(
             "SELECT market, buy_cost_priced, market_value FROM market_history \
@@ -561,12 +462,7 @@ mod tests {
         .fetch_all(&pool)
         .await
         .expect("history");
-        assert_eq!(
-            rows,
-            vec![
-                ("HK".to_string(), 500.0, 600.0),
-                ("US".to_string(), 5000.0, 7000.0),
-            ]
-        );
+        // Only the fetched market records — the other market is untouched.
+        assert_eq!(rows, vec![("HK".to_string(), 500.0, 600.0)]);
     }
 }

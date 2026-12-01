@@ -98,9 +98,9 @@ No external market-data API is called. The price is manual data saved locally.
   → sequential chart requests (~200ms apart, ~10s timeout, browser
     User-Agent): chart.result[0].meta.regularMarketPrice, falling back
     to previousClose when the live price is absent
-  → prices are rounded (HK 3dp, US 2dp) and applied through the shared
-    resolve/apply pipeline: manual_price +
-    price_updated_at per resolved stock, market history recorded
+  → prices are rounded (HK 3dp, US 2dp) and applied by stock id in one
+    transaction: manual_price +
+    price_updated_at per stock, market history recorded
   → US only: USDHKD=X is also fetched and stored unrounded in fx_rates
   → the report shows inline: updated count, applied USD rate, and the
     failed / unmatched / not_updated symbols (not_updated covers only the
@@ -232,7 +232,7 @@ IbkrTransfersView
 
 The tab renders only while the market is 美股; switching to 港股 opens 股票 → 總覽.
 
-The summary request fetches the selected market's complete summary and never writes to `market_history` — reads are pure. History rows are recorded on successful writes instead: stock and trade create/update/delete, manual 現價 saves, and the 更新現價 fetch (`prices::apply`) each record the touched market's totals. A write is skipped when the totals equal the latest stored row, writes on the same day replace that day's row, and no synthetic month-end rows are created. Existing `synthetic` rows come from the retired workbook import or the retired backfill.
+The summary request fetches the selected market's complete summary and never writes to `market_history` — reads are pure. History rows are recorded on successful writes instead: stock and trade create/update/delete, manual 現價 saves, and the 更新現價 fetch (`prices::fetch_market`) each record the touched market's totals. A write is skipped when the totals equal the latest stored row, writes on the same day replace that day's row, and no synthetic month-end rows are created. Existing `synthetic` rows come from the retired workbook import or the retired backfill.
 
 Per stock, the backend calculates:
 
