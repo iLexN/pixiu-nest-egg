@@ -103,6 +103,6 @@ pub async fn detail(
         items,
         suggestions,
         suggestions_actionable: suggestion_actions_enabled(&month_key, today()),
-        interest_auto: interest_components(&month_key, &events),
+        interest_auto: interest_components(&month_key, &events.interest),
     })
 }

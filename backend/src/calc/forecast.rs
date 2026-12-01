@@ -163,7 +163,7 @@ pub struct ForecastInput<'a> {
     pub deposits: &'a [SuggestionDeposit],
     /// The dated receipts: `dividends` (HK) and `coupons` feed 利息; pending
     /// ones count at their expected/estimated figure, None amounts skip.
-    pub events: &'a SuggestionEvents,
+    pub events: &'a InterestEvents,
     /// All forecast items; only items whose month is inside the window have
     /// effects (a stale pre-window plan fires nothing — its cell left the
     /// sheet when the window slid past, and its return must not double-count
@@ -544,7 +544,7 @@ mod tests {
 
     fn forecast_input<'a>(
         deposits: &'a [SuggestionDeposit],
-        events: &'a SuggestionEvents,
+        events: &'a InterestEvents,
         items: &'a [ForecastItemFacts<'a>],
     ) -> ForecastInput<'a> {
         ForecastInput {
@@ -605,7 +605,7 @@ mod tests {
 
     fn grid_for(
         deposits: &[SuggestionDeposit],
-        events: &SuggestionEvents,
+        events: &InterestEvents,
         items: &[ForecastItem],
     ) -> Vec<ForecastMonth> {
         let facts = facts_of(items);
@@ -637,7 +637,7 @@ mod tests {
 
     #[test]
     fn forecast_anchors_on_start_cash_and_chains() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let months = forecast_grid(&forecast_input(&[], &events, &[]));
         assert_eq!(months.len(), FORECAST_MONTHS as usize);
         assert_eq!(months[0].month, "2026-09-01");
@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn forecast_start_falls_back_to_live_cash() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let mut input = forecast_input(&[], &events, &[]);
         input.start = Some(32_934.62); // live cash_sum when start_cash unset
         let months = forecast_grid(&input);
@@ -667,7 +667,7 @@ mod tests {
     #[test]
     fn forecast_deposit_finish_and_interest_count_the_end_month() {
         let deposits = vec![dep_event("2026-10-20", 110_000.0, 3_025.0)];
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let months = grid_for(&deposits, &events, &[]);
         let oct = &months[1];
         assert!(approx_eq(oct.deposit_finish, 110_000.0));
@@ -682,7 +682,7 @@ mod tests {
 
     #[test]
     fn forecast_interest_counts_pending_dividend_and_coupon() {
-        let events = SuggestionEvents {
+        let events = InterestEvents {
             dividends: vec![SuggestionReceipt {
                 id: 1,
                 pay_date: day("2026-11-10"),
@@ -703,7 +703,7 @@ mod tests {
         let months = grid_for(&[], &events, &items);
         assert!(approx_eq(months[2].interest, 500.0 + 1_234.5 + 88.0));
         // Unknown amounts (待定) are skipped.
-        let events = SuggestionEvents {
+        let events = InterestEvents {
             coupons: vec![SuggestionReceipt {
                 id: 3,
                 pay_date: day("2026-11-20"),
@@ -719,7 +719,7 @@ mod tests {
 
     #[test]
     fn forecast_bill_items_override_the_quarterly_default() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         // Oct is a quarter month: default −2158.
         let months = grid_for(&[], &events, &[]);
         assert_eq!(months[1].bill, Some(-2_158.0));
@@ -738,7 +738,7 @@ mod tests {
     /// default — stored bill items or an absent bill both leave it `false`.
     #[test]
     fn bill_from_default_marks_the_quarter_default_only() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         // Oct 2026 is a quarter month without items: default −2158.
         let months = grid_for(&[], &events, &[]);
         assert_eq!(months[1].bill, Some(-2_158.0));
@@ -762,7 +762,7 @@ mod tests {
 
     #[test]
     fn forecast_return_lags_and_locked_chain() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let items = vec![
             plan("2026-10-01", ForecastItemKind::ScDeposit, -180_000.0, None),
             plan("2026-09-01", ForecastItemKind::HsDeposit, -50_000.0, None),
@@ -796,7 +796,7 @@ mod tests {
 
     #[test]
     fn forecast_return_month_override_wins() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let items = vec![plan(
             "2026-09-01",
             ForecastItemKind::HsDeposit,
@@ -810,7 +810,7 @@ mod tests {
 
     #[test]
     fn forecast_pre_window_plan_fires_nothing() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         // A plan left behind in Aug (before the Sep window) is stale: no
         // placement, no return — matching the shifted-out sheet cell.
         let items = vec![plan(
@@ -830,7 +830,7 @@ mod tests {
 
     #[test]
     fn forecast_empty_cells_stay_positive_zero() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let months = grid_for(&[], &events, &[]);
         for m in &months {
             assert!(
@@ -847,7 +847,7 @@ mod tests {
 
     #[test]
     fn forecast_buy_lowers_cash_in_its_month() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let trades = vec![hk_trade("2026-10-27", TradeType::Buy, 54_063.17)];
         let base = grid_for(&[], &events, &[]);
         let mut input = forecast_input(&[], &events, &[]);
@@ -870,7 +870,7 @@ mod tests {
 
     #[test]
     fn forecast_sell_raises_cash_in_its_month() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let trades = vec![hk_trade("2026-11-05", TradeType::Sell, 12_000.0)];
         let base = grid_for(&[], &events, &[]);
         let mut input = forecast_input(&[], &events, &[]);
@@ -886,7 +886,7 @@ mod tests {
 
     #[test]
     fn forecast_pre_window_trade_fires_nothing() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         // A trade dated before the Sep window has no month's trade_flows.
         let trades = vec![hk_trade("2026-08-15", TradeType::Buy, 10_000.0)];
         let base = grid_for(&[], &events, &[]);
@@ -905,7 +905,7 @@ mod tests {
 
     #[test]
     fn forecast_stock_plan_and_trade_both_count() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         // A −50000 stock plan and the real BUY it anticipated both count —
         // plans are never suppressed; the user trims the plan by hand.
         let items = vec![plan("2026-10-01", ForecastItemKind::Stock, -50_000.0, None)];
@@ -930,7 +930,7 @@ mod tests {
     /// `stock` plan items.
     #[test]
     fn forecast_ibkr_transfer_lowers_cash_not_locked() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let transfers = vec![SuggestionIbkrTransfer {
             id: 1,
             date: day("2026-10-05"),
@@ -959,7 +959,7 @@ mod tests {
     /// A transfer dated before the window fires nothing anywhere.
     #[test]
     fn forecast_pre_window_ibkr_transfer_fires_nothing() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let transfers = vec![SuggestionIbkrTransfer {
             id: 1,
             date: day("2026-08-15"),
@@ -981,7 +981,7 @@ mod tests {
 
     #[test]
     fn forecast_ref_check_diffs_against_quarter_liquid() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let months = grid_for(&[], &events, &[]);
         let semi = months[0].cash.unwrap() + months[0].locked.unwrap();
         assert_eq!(months[0].semi_liquid, Some(semi));
@@ -993,7 +993,7 @@ mod tests {
 
     #[test]
     fn forecast_ref_check_uses_the_configured_ratio() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let mut input = forecast_input(&[], &events, &[]);
         input.semi_liquid_target = 0.3;
         let months = forecast_grid(&input);
@@ -1068,7 +1068,7 @@ mod tests {
             300_000.0
         ));
         // The in-window start enters through its placement month instead.
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let mut input = forecast_input(&deposits, &events, &[]);
         input.locked_base = 300_000.0;
         let months = forecast_grid(&input);
@@ -1081,7 +1081,7 @@ mod tests {
             start_date: Some(day("2026-09-30")),
             ..dep_event("2027-01-05", 55_000.0, 0.0)
         }];
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let base = grid_for(&[], &events, &[]);
         let months = grid_for(&deposits, &events, &[]);
         // Sep 活期 drops by the principal, 定期+SC gains it.
@@ -1096,7 +1096,7 @@ mod tests {
 
     #[test]
     fn forecast_conversion_leaves_the_grid_totals() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         // A: the sc_deposit plan with its return override.
         let items = vec![plan(
             "2026-09-01",
@@ -1144,7 +1144,7 @@ mod tests {
 
     #[test]
     fn cells_are_seven_in_sheet_order_and_empty_without_lines() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let months = grid_for(&[], &events, &[]);
         let cells = &months[0].cells;
         let kinds: Vec<ForecastItemKind> = cells.iter().map(|cell| cell.kind).collect();
@@ -1161,7 +1161,7 @@ mod tests {
 
     #[test]
     fn cells_bucket_items_by_kind() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let items = [
             stored("2026-10-01", 1, ForecastItemKind::Tax, -3_000.0, None),
             stored(
@@ -1184,7 +1184,7 @@ mod tests {
 
     #[test]
     fn cells_route_placements_by_bank() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let deposits = [
             placement_dep(1, Some("HS"), 130_000.0),
             placement_dep(2, Some("SC"), 55_000.0),
@@ -1215,7 +1215,7 @@ mod tests {
 
     #[test]
     fn bill_and_interest_cells_mirror_their_rows() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let months = grid_for(&[], &events, &[]);
         let cells = &months[1].cells;
         let bill = cell(cells, ForecastItemKind::Bill);
@@ -1225,7 +1225,7 @@ mod tests {
 
         // A 1423 coupon in Sep (a non-quarter month): interest mirrors the
         // row, bill shows nothing.
-        let events = SuggestionEvents {
+        let events = InterestEvents {
             coupons: vec![SuggestionReceipt {
                 id: 1,
                 pay_date: day("2026-09-20"),
@@ -1246,7 +1246,7 @@ mod tests {
 
     #[test]
     fn stock_cell_sums_plans_trades_and_transfers() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         let items = [stored(
             "2026-10-01",
             1,
@@ -1295,7 +1295,7 @@ mod tests {
     /// and the amounts it chains can never drift.
     #[test]
     fn forecast_grid_reconciles() {
-        let events = SuggestionEvents::default();
+        let events = InterestEvents::default();
         // One plan item of every kind, spread over Sep and Oct.
         let items = vec![
             plan("2026-09-01", ForecastItemKind::HsDeposit, -50_000.0, None),

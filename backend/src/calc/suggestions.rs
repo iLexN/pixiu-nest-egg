@@ -69,14 +69,25 @@ pub struct SuggestionIbkrTransfer {
     pub amount: f64,
 }
 
-/// Every dated event the suggestion builder reads, plus the month's own
-/// pool_input and the USD→HKD rate.
+/// The dated receipts the 利息 math reads: every deposit (interest by
+/// `end_date`), the HK dividends, and the bond coupons — the events
+/// `interest_components`, `auto_interest`, and the forecast consume.
 #[derive(Debug, Default)]
-pub struct SuggestionEvents {
+pub struct InterestEvents {
     pub deposits: Vec<SuggestionDeposit>,
-    pub trades: Vec<SuggestionTrade>,
     pub dividends: Vec<SuggestionReceipt>,
     pub coupons: Vec<SuggestionReceipt>,
+}
+
+/// Every dated event the suggestion builder reads: the receipt trio plus
+/// the suggestion-only sources, the month's own pool_input, and the
+/// USD→HKD rate.
+#[derive(Debug, Default)]
+pub struct SuggestionEvents {
+    /// The receipt trio — nested so the same events hand straight to
+    /// `interest_components`.
+    pub interest: InterestEvents,
+    pub trades: Vec<SuggestionTrade>,
     /// Bonds whose maturity date falls in the month — the `bond-end:<id>`
     /// suggestion source.
     pub bonds: Vec<SuggestionBond>,
@@ -115,7 +126,7 @@ pub fn build_suggestions(
     };
     let mut built = Vec::new();
 
-    for deposit in &events.deposits {
+    for deposit in &events.interest.deposits {
         built.push(dep_start(deposit));
         built.push(dep_end(deposit));
     }
@@ -126,10 +137,10 @@ pub fn build_suggestions(
     // bond-end — at the received amount, else the expected/estimated figure.
     // A receipt with no known amount (待定 coupon, estimate-less dividend)
     // has nothing to suggest.
-    for receipt in &events.dividends {
+    for receipt in &events.interest.dividends {
         built.push(dividend(receipt));
     }
-    for receipt in &events.coupons {
+    for receipt in &events.interest.coupons {
         built.push(coupon(receipt));
     }
     for bond in &events.bonds {
@@ -171,7 +182,7 @@ pub fn build_suggestions(
 /// their expected/estimated amount (None when unknown); only received ones
 /// count via `auto_interest`. Bank 活期 interest has no source — it stays
 /// manual as `interest` items on top.
-pub fn interest_components(month: &str, events: &SuggestionEvents) -> Vec<InterestComponent> {
+pub fn interest_components(month: &str, events: &InterestEvents) -> Vec<InterestComponent> {
     let Some(month) = parse_month(month) else {
         return Vec::new();
     };
@@ -211,7 +222,7 @@ pub fn interest_components(month: &str, events: &SuggestionEvents) -> Vec<Intere
 
 /// Σ `interest_components` where `received` — the auto part of a month's 利息.
 /// Unreceived events preview in the breakdown but do not count.
-pub fn auto_interest(month: chrono::NaiveDate, events: &SuggestionEvents) -> f64 {
+pub fn auto_interest(month: chrono::NaiveDate, events: &InterestEvents) -> f64 {
     interest_components(&month.to_string(), events)
         .iter()
         .filter(|component| component.received)
@@ -229,40 +240,76 @@ mod tests {
 
     fn suggestion_events() -> SuggestionEvents {
         SuggestionEvents {
-            deposits: vec![
-                SuggestionDeposit {
-                    id: 1,
-                    start_date: Some(ym("2026-10-05")),
-                    end_date: ym("2027-04-05"),
-                    principal: 100000.0,
-                    interest: 1200.0,
-                    label: Some("SC-9632".to_string()),
-                    received: false,
-                    bank: None,
-                },
-                SuggestionDeposit {
-                    id: 2,
-                    start_date: None,
-                    end_date: ym("2026-10-20"),
-                    principal: 50000.0,
-                    interest: 600.0,
-                    label: None,
-                    received: true,
-                    bank: None,
-                },
-                // Ended in the month but not yet 收訖: previews in the
-                // breakdown, does not count in the derived 利息.
-                SuggestionDeposit {
-                    id: 8,
-                    start_date: None,
-                    end_date: ym("2026-10-25"),
-                    principal: 0.0,
-                    interest: 999.0,
-                    label: Some("HS-99".to_string()),
-                    received: false,
-                    bank: None,
-                },
-            ],
+            interest: InterestEvents {
+                deposits: vec![
+                    SuggestionDeposit {
+                        id: 1,
+                        start_date: Some(ym("2026-10-05")),
+                        end_date: ym("2027-04-05"),
+                        principal: 100000.0,
+                        interest: 1200.0,
+                        label: Some("SC-9632".to_string()),
+                        received: false,
+                        bank: None,
+                    },
+                    SuggestionDeposit {
+                        id: 2,
+                        start_date: None,
+                        end_date: ym("2026-10-20"),
+                        principal: 50000.0,
+                        interest: 600.0,
+                        label: None,
+                        received: true,
+                        bank: None,
+                    },
+                    // Ended in the month but not yet 收訖: previews in the
+                    // breakdown, does not count in the derived 利息.
+                    SuggestionDeposit {
+                        id: 8,
+                        start_date: None,
+                        end_date: ym("2026-10-25"),
+                        principal: 0.0,
+                        interest: 999.0,
+                        label: Some("HS-99".to_string()),
+                        received: false,
+                        bank: None,
+                    },
+                ],
+                dividends: vec![
+                    SuggestionReceipt {
+                        id: 5,
+                        pay_date: ym("2026-10-12"),
+                        amount: Some(1500.0),
+                        label: "中國銀行".to_string(),
+                        received: true,
+                    },
+                    // Pending dividend with an estimate: previews, doesn't count.
+                    SuggestionReceipt {
+                        id: 9,
+                        pay_date: ym("2026-10-20"),
+                        amount: Some(720.0),
+                        label: "長江基建".to_string(),
+                        received: false,
+                    },
+                ],
+                coupons: vec![
+                    SuggestionReceipt {
+                        id: 6,
+                        pay_date: ym("2026-10-15"),
+                        amount: Some(2000.0),
+                        label: "silver bond".to_string(),
+                        received: true,
+                    },
+                    // 待定 coupon: previews with no amount.
+                    SuggestionReceipt {
+                        id: 10,
+                        pay_date: ym("2026-10-23"),
+                        amount: None,
+                        label: "silver bond".to_string(),
+                        received: false,
+                    },
+                ],
+            },
             trades: vec![
                 SuggestionTrade {
                     id: 3,
@@ -277,40 +324,6 @@ mod tests {
                     kind: TradeType::Sell,
                     total: 20000.0,
                     code: "恒生".to_string(),
-                },
-            ],
-            dividends: vec![
-                SuggestionReceipt {
-                    id: 5,
-                    pay_date: ym("2026-10-12"),
-                    amount: Some(1500.0),
-                    label: "中國銀行".to_string(),
-                    received: true,
-                },
-                // Pending dividend with an estimate: previews, doesn't count.
-                SuggestionReceipt {
-                    id: 9,
-                    pay_date: ym("2026-10-20"),
-                    amount: Some(720.0),
-                    label: "長江基建".to_string(),
-                    received: false,
-                },
-            ],
-            coupons: vec![
-                SuggestionReceipt {
-                    id: 6,
-                    pay_date: ym("2026-10-15"),
-                    amount: Some(2000.0),
-                    label: "silver bond".to_string(),
-                    received: true,
-                },
-                // 待定 coupon: previews with no amount.
-                SuggestionReceipt {
-                    id: 10,
-                    pay_date: ym("2026-10-23"),
-                    amount: None,
-                    label: "silver bond".to_string(),
-                    received: false,
                 },
             ],
             bonds: vec![
@@ -475,7 +488,7 @@ mod tests {
     #[test]
     fn interest_components_list_deposit_coupon_and_dividend_receipts() {
         let events = suggestion_events();
-        let components = interest_components("2026-10-01", &events);
+        let components = interest_components("2026-10-01", &events.interest);
         // Received: deposit 2 + coupon 6 + dividend 5; pending previews:
         // deposit 8, dividend 9, 待定 coupon 10.
         assert_eq!(components.len(), 6);
@@ -502,8 +515,11 @@ mod tests {
         assert_eq!(pending[2].source, "dividend");
         assert!(approx_eq(pending[2].amount.unwrap_or(0.0), 720.0));
         // auto_interest sums received components only.
-        assert!(approx_eq(auto_interest(ym("2026-10-01"), &events), 4100.0));
-        assert!(interest_components("2026-11-01", &events).is_empty());
+        assert!(approx_eq(
+            auto_interest(ym("2026-10-01"), &events.interest),
+            4100.0
+        ));
+        assert!(interest_components("2026-11-01", &events.interest).is_empty());
     }
 
     // --- 策略 liquidity tiers (Overview J3:K7) ---

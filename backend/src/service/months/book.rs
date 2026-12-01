@@ -4,7 +4,7 @@ use chrono::Datelike;
 use sqlx::SqlitePool;
 
 use crate::calc::{
-    LiveTotals, MonthDerived, MonthItemFacts, MonthItemSums, MonthRunningAverages,
+    InterestEvents, LiveTotals, MonthDerived, MonthItemFacts, MonthItemSums, MonthRunningAverages,
     MonthYearSummary, SuggestionAiaPayment, SuggestionDeposit, SuggestionEvents, SuggestionReceipt,
     SuggestionTrade, TrailingAverages, auto_interest, month_item_sums,
 };
@@ -182,7 +182,7 @@ pub(crate) async fn stat_rows_no_live(
 fn to_stat_rows(
     stored: &[StoredMonth],
     live: Option<&LiveTotals>,
-    events: &SuggestionEvents,
+    events: &InterestEvents,
     items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>>,
 ) -> Result<Vec<crate::calc::MonthStatRow>, StoreError> {
     let live_from = live_from();
@@ -307,22 +307,12 @@ async fn load_coupon_events(
 }
 
 /// The interest-relevant events across every month: all deposits (interest by
-/// `end_date`), all received coupons, all received HK dividends. The other
-/// `SuggestionEvents` fields stay empty — `interest_components` reads only
-/// these three.
-pub(crate) async fn load_interest_events(
-    pool: &SqlitePool,
-) -> Result<SuggestionEvents, StoreError> {
-    Ok(SuggestionEvents {
+/// `end_date`), all received coupons, all received HK dividends.
+pub(crate) async fn load_interest_events(pool: &SqlitePool) -> Result<InterestEvents, StoreError> {
+    Ok(InterestEvents {
         deposits: load_deposit_events(pool, None).await?,
-        trades: Vec::new(),
         dividends: load_dividend_events(pool, None).await?,
         coupons: load_coupon_events(pool, None).await?,
-        bonds: Vec::new(),
-        aia_payments: Vec::new(),
-        ibkr_transfers: Vec::new(),
-        pool_input: 0.0,
-        usd_hkd_rate: None,
     })
 }
 
@@ -352,10 +342,12 @@ pub(crate) async fn load_events(
     let ibkr_transfers = crate::store::ibkr::transfers_in_range(pool, &first, &next, true).await?;
 
     Ok(SuggestionEvents {
-        deposits: load_deposit_events(pool, range.clone()).await?,
+        interest: InterestEvents {
+            deposits: load_deposit_events(pool, range.clone()).await?,
+            dividends: load_dividend_events(pool, range.clone()).await?,
+            coupons: load_coupon_events(pool, range.clone()).await?,
+        },
         trades,
-        dividends: load_dividend_events(pool, range.clone()).await?,
-        coupons: load_coupon_events(pool, range.clone()).await?,
         bonds: crate::store::bonds::bond_end_events(pool, range).await?,
         aia_payments,
         ibkr_transfers,
