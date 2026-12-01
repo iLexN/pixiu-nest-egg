@@ -84,7 +84,6 @@ pub async fn build_with_ctx(
         semi_liquid_target,
         locked_base: calc::forecast_locked_anchor(&events.deposits, first),
         bill_amount,
-        deposits: &events.deposits,
         events: &events,
         items: &facts,
         trades: &trades,
