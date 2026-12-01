@@ -65,20 +65,26 @@ pub async fn summary(
     })
 }
 
-/// Derive the point-in-time snapshots for a stock as of `pay_date`.
+/// Derive the point-in-time snapshots for a stock as of a pay date. The
+/// callers own the date parse — a request `pay_date` validates, a stored
+/// one is `stored_date`/`Corrupt` (ADR-0005).
 async fn derive_snapshots(
     pool: &SqlitePool,
     stock_id: i64,
-    pay_date: &str,
+    as_of: chrono::NaiveDate,
 ) -> Result<(f64, f64), ServiceError> {
-    let as_of = chrono::NaiveDate::parse_from_str(pay_date, "%Y-%m-%d").map_err(|_| {
+    let facts = dividends::dated_trade_facts(pool, stock_id).await?;
+    Ok(holdings_snapshot(&facts, as_of))
+}
+
+/// A `pay_date` supplied by the request: `YYYY-MM-DD` or a `FieldError`.
+fn request_pay_date(raw: &str) -> Result<chrono::NaiveDate, ServiceError> {
+    chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
         ServiceError::Validation(vec![FieldError::new(
             "pay_date",
             "派息日 must be a calendar date in YYYY-MM-DD form",
         )])
-    })?;
-    let facts = dividends::dated_trade_facts(pool, stock_id).await?;
-    Ok(holdings_snapshot(&facts, as_of))
+    })
 }
 
 /// Create a dividend: resolve the stock, freeze the holding/cost snapshots
@@ -93,7 +99,8 @@ pub async fn create(pool: &SqlitePool, body: &NewDividend) -> Result<Dividend, S
     let (shares_held, buy_cost) = match (body.shares_held, body.buy_cost) {
         (Some(shares), Some(cost)) => (shares, cost),
         _ => {
-            let (shares, cost) = derive_snapshots(pool, stock_id, &body.pay_date).await?;
+            let (shares, cost) =
+                derive_snapshots(pool, stock_id, request_pay_date(&body.pay_date)?).await?;
             (
                 body.shares_held.unwrap_or(shares),
                 body.buy_cost.unwrap_or(cost),
@@ -138,7 +145,14 @@ pub async fn update(
     // Snapshot fields: explicit patch values win; `refresh_snapshots`
     // re-derives from trades; otherwise the stored snapshots stay frozen.
     let (shares_held, buy_cost) = if patch.refresh_snapshots {
-        let (shares, cost) = derive_snapshots(pool, stock_id, &pay_date).await?;
+        // A patch-supplied date is request input; the stored one is
+        // `stored_date`/`Corrupt` per ADR-0005.
+        let as_of = match &patch.pay_date {
+            Some(raw) => request_pay_date(raw)?,
+            // `pay_date` is the stored `existing.pay_date` on this arm.
+            None => crate::store::stored_date("pay_date", &pay_date)?,
+        };
+        let (shares, cost) = derive_snapshots(pool, stock_id, as_of).await?;
         (Some(shares), Some(cost))
     } else {
         (
@@ -522,6 +536,44 @@ mod tests {
         assert!(matches!(
             dividends::load_one(&pool, id).await,
             Err(StoreError::NotFound(_))
+        ));
+    }
+
+    /// Snapshot refresh picks the error by provenance: a stored `pay_date`
+    /// that won't parse is `Corrupt` (409), while a malformed `pay_date` in
+    /// the request stays a `Validation` naming the field (ADR-0005).
+    #[tokio::test]
+    async fn refresh_snapshots_splits_corrupt_stored_date_from_bad_request_date() {
+        let pool = connect_memory().await.expect("memory db");
+        let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
+        let id = seed_dividend(&pool, stock_id, "garbage", Some(500.0)).await;
+
+        let err = update(
+            &pool,
+            id,
+            &DividendPatch {
+                refresh_snapshots: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("corrupt stored pay_date");
+        assert!(matches!(err, ServiceError::Store(StoreError::Corrupt(_))));
+
+        let err = update(
+            &pool,
+            id,
+            &DividendPatch {
+                refresh_snapshots: true,
+                pay_date: Some("also-garbage".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("bad request pay_date");
+        assert!(matches!(
+            err,
+            ServiceError::Validation(fields) if fields[0].field == "pay_date"
         ));
     }
 
