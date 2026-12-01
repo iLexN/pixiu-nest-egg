@@ -37,8 +37,10 @@ for zero-share rows.
 **上月 / 最高**: a market summary's last-month and all-time-max unrealized
 figure pairs, derived on read from market history, seed marks, and current.
 
-**Seed mark**: a per-market stored floor for 最高 — a workbook-era high the
-running max can never drop below.
+**Seed mark**: a stored floor for 最高 — a workbook-era high the running max
+can never drop below. Stored per market (`market.{HK,US}.seed_max_*`
+settings keys), per MPF account (`seed_max_rate`/`seed_max_gain` columns),
+and for MPF totals (`mpf.seed_max_*` keys).
 
 **Hidden stock**: a stock flagged inactive — omitted from 持倉總覽 rows but
 still counted in totals and sector rollups (display-only).
@@ -141,11 +143,11 @@ pool rate plus contributions, spent on 娛樂支出.
 **Pool rate (娛樂 rate)**: one stored rate per year (`pool_rate`); a year with
 none falls back to the latest earlier year's rate.
 
-**Pool income**: `Σ interest × pool rate` for the year — iLex's contribution
-(`ilex_input`).
+**Pool income**: `Σ interest × pool rate` for the year — iLex's
+contribution; `ilex_input` is its all-years Σ in the summary.
 
-**Pool input (Irene + 開心 Pool)**: manual contributions to the pool
-(`pool_input`, `irene_input`).
+**Pool input (Irene + 開心 Pool)**: manual contributions to the pool, stored
+per month as `pool_input`; `irene_input` is its all-years Σ in the summary.
 
 **Pool balance**: chained yearly — `prev closing + pool income −
 Σ 娛樂支出 + Σ pool_input`.
