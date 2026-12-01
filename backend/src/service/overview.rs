@@ -346,7 +346,7 @@ pub async fn build_with_ctx(
     };
 
     // J22:N27 投資目標 — a pure projection of the year-review rows.
-    let review = super::year_review::build(pool).await?;
+    let review = super::year_review::build_with_ctx(pool, ctx).await?;
     let invest_targets = crate::calc::invest_targets(&review.years, today().year());
 
     // J29:N35 Money Master — the bank challenge's stored figures plus the

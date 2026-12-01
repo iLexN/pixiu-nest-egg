@@ -18,11 +18,26 @@ pub struct YearReviewResponse {
 /// Every figure here derives from stored data on each read except the manual
 /// inputs and seeded overrides in `year_review`.
 pub async fn build(pool: &SqlitePool) -> Result<YearReviewResponse, StoreError> {
+    let ctx = super::wealth::LiveContext::open(pool).await?;
+    build_with_ctx(pool, &ctx).await
+}
+
+/// `build` on the shared read context: the book's `year_summaries`, the
+/// context's stored rate, and its live market values — the same figures the
+/// standalone loads produced, without re-opening the world.
+pub async fn build_with_ctx(
+    pool: &SqlitePool,
+    ctx: &super::wealth::LiveContext,
+) -> Result<YearReviewResponse, StoreError> {
     let now = today();
-    let summaries = super::months::MonthBook::open(pool).await?.year_summaries();
-    let hk_years = super::yearly::build(pool, Market::Hk).await?.years;
-    let us_years = super::yearly::build(pool, Market::Us).await?.years;
-    let usd_hkd_rate = crate::store::fx::usd_rate(pool).await?;
+    let summaries = ctx.book.year_summaries();
+    let hk_years = super::yearly::build_with(pool, Market::Hk, ctx.market_value(Market::Hk))
+        .await?
+        .years;
+    let us_years = super::yearly::build_with(pool, Market::Us, ctx.market_value(Market::Us))
+        .await?
+        .years;
+    let usd_hkd_rate = ctx.input.usd_hkd_rate;
     let records = crate::store::year_review::load_records(pool).await?;
     let bonds = crate::store::bonds::year_facts(pool).await?;
     let deposits = crate::store::deposits::year_facts(pool).await?;

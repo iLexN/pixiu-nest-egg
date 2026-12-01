@@ -19,13 +19,24 @@ pub struct YearlyResponse {
 /// Every figure here is derived from stored trades, dividends and snapshots
 /// on each read.
 pub async fn build(pool: &SqlitePool, market: Market) -> Result<YearlyResponse, StoreError> {
+    build_with(
+        pool,
+        market,
+        super::summary::market_value_only(pool, market).await?,
+    )
+    .await
+}
+
+/// `build` with the live market value supplied — a caller holding the read
+/// context passes its figure instead of paying `summarize_market` again.
+pub(crate) async fn build_with(
+    pool: &SqlitePool,
+    market: Market,
+    live_market_value: Option<f64>,
+) -> Result<YearlyResponse, StoreError> {
     let trades = crate::store::trades::market_dated_trade_facts(pool, market).await?;
     let dividends = crate::store::dividends::market_dividend_facts(pool, market).await?;
     let snapshots = yearly::load_snapshots(pool, market).await?;
-    let live_market_value = super::summary::build(pool, market)
-        .await?
-        .totals
-        .market_value;
 
     Ok(YearlyResponse {
         market,
@@ -146,10 +157,7 @@ pub async fn freeze(
     validate_year(year)?;
 
     let cost = yearly::buy_cost_sum(pool, market, year).await?;
-    let market_value = super::summary::build(pool, market)
-        .await?
-        .totals
-        .market_value;
+    let market_value = super::summary::market_value_only(pool, market).await?;
 
     yearly::upsert_frozen(pool, market, year, cost, market_value).await?;
 

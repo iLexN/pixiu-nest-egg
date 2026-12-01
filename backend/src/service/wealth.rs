@@ -31,19 +31,20 @@ pub(crate) async fn ibkr_reads(pool: &SqlitePool) -> Result<IbkrReads, StoreErro
 /// The components of `Overview!B1`/`H1`, resolved from the current DB — the
 /// same aggregation the later Overview endpoint reuses.
 pub async fn totals_input(pool: &SqlitePool) -> Result<LiveTotalsInput, StoreError> {
-    totals_input_with(pool, &ibkr_reads(pool).await?).await
+    let reads = ibkr_reads(pool).await?;
+    let hk = super::summary::market_value_only(pool, crate::models::Market::Hk).await?;
+    totals_input_with(pool, &reads, hk).await
 }
 
-/// `totals_input` given the already-loaded IBKR reads, so a caller holding
-/// them does not pay for the same three queries again.
+/// `totals_input` given the already-loaded IBKR reads and HK market value, so
+/// a caller holding them does not pay for the same queries again.
 pub(crate) async fn totals_input_with(
     pool: &SqlitePool,
     reads: &IbkrReads,
+    hk_market_value: Option<f64>,
 ) -> Result<LiveTotalsInput, StoreError> {
     let today = today();
-    let hk = super::summary::market_value_only(pool, crate::models::Market::Hk)
-        .await?
-        .unwrap_or(0.0);
+    let hk = hk_market_value.unwrap_or(0.0);
     let us = reads.us_market_value.unwrap_or(0.0);
     let rate = crate::store::fx::usd_rate(pool).await?;
 
@@ -111,13 +112,18 @@ pub struct LiveContext {
     pub stored: crate::store::settings::Settings,
     pub book: super::months::MonthBook,
     pub(crate) reads: IbkrReads,
+    /// The HK market's live 總市值 as loaded for `input` — kept `Option` so
+    /// consumers (yearly) see an unpriced market's `None`, not `input`'s `0.0`.
+    pub(crate) hk_market_value: Option<f64>,
 }
 
 impl LiveContext {
     /// Load the shared plan: totals input, settings, and the live-filled book.
     pub async fn open(pool: &SqlitePool) -> Result<Self, StoreError> {
         let reads = ibkr_reads(pool).await?;
-        let input = totals_input_with(pool, &reads).await?;
+        let hk_market_value =
+            super::summary::market_value_only(pool, crate::models::Market::Hk).await?;
+        let input = totals_input_with(pool, &reads, hk_market_value).await?;
         let totals = crate::calc::live_totals(&input);
         let stored = crate::store::settings::Settings::load(pool).await?;
         let book = super::months::MonthBook::open_with_live(pool, totals).await?;
@@ -127,7 +133,16 @@ impl LiveContext {
             stored,
             book,
             reads,
+            hk_market_value,
         })
+    }
+
+    /// The market's live 總市值 — `None` while the market is unpriced.
+    pub fn market_value(&self, market: crate::models::Market) -> Option<f64> {
+        match market {
+            crate::models::Market::Hk => self.hk_market_value,
+            crate::models::Market::Us => self.reads.us_market_value,
+        }
     }
 
     /// The configured 半流動資金 target share of 流動資產 — `0.25` while unset.
