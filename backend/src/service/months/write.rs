@@ -26,7 +26,7 @@ pub async fn upsert(
     match existing {
         None => {
             // Body-supplied totals win; otherwise snapshot the live values.
-            let live = crate::calc::live_totals(&crate::service::wealth::totals_input(pool).await?);
+            let live = crate::service::wealth::live_totals(pool).await?;
             let total_assets = patch.total_assets.unwrap_or(Some(live.total_assets));
             let liquid_assets = patch.liquid_assets.unwrap_or(Some(live.liquid_assets));
             let salary = match patch.salary {
