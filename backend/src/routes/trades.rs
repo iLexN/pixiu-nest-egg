@@ -3,7 +3,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 
-use super::{AppState, parse_market, parse_order, resolve_stock};
+use super::{AppState, parse_market, parse_order};
 use crate::calc::{TradeInput, validate_trade};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{NewTrade, Trade, TradePatch};
@@ -69,7 +69,7 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<NewTrade>,
 ) -> Result<(StatusCode, Json<Trade>), ApiError> {
-    let (stock_id, market) = resolve_stock(
+    let (stock_id, market) = crate::service::stocks::resolve_field(
         &state.pool,
         body.stock_id,
         body.market,

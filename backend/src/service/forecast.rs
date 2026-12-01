@@ -5,7 +5,6 @@
 //! the items' write rules (month parse, amount/return_month validation,
 //! note trim, sort order).
 
-use chrono::Datelike;
 use serde::Serialize;
 use sqlx::SqlitePool;
 use utoipa::ToSchema;
@@ -98,20 +97,9 @@ pub async fn build_with_ctx(
 }
 
 /// `:ym` accepts `YYYY-MM` or `YYYY-MM-01` and normalises to `YYYY-MM-01` —
-/// the route's `parse_ym`, at the service layer (same field and message).
+/// `calc::parse_ym` dressed in the service layer's error type.
 fn parse_ym(ym: &str) -> Result<chrono::NaiveDate, ServiceError> {
-    let invalid =
-        || ServiceError::Validation(vec![FieldError::new("ym", "month must be in YYYY-MM form")]);
-    let candidate = if ym.len() == 7 {
-        format!("{ym}-01")
-    } else {
-        ym.to_string()
-    };
-    let date = chrono::NaiveDate::parse_from_str(&candidate, "%Y-%m-%d").map_err(|_| invalid())?;
-    if date.day() != 1 {
-        return Err(invalid());
-    }
-    Ok(date)
+    calc::parse_ym(ym).map_err(|e| ServiceError::Validation(vec![e]))
 }
 
 /// `YYYY-MM`/`YYYY-MM-01` → `YYYY-MM-01`, deposit kinds only.

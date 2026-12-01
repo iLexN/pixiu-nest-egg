@@ -24,7 +24,6 @@ use utoipa::OpenApi;
 
 use crate::error::ApiError;
 use crate::models::Market;
-use chrono::Datelike;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -140,45 +139,9 @@ pub fn api_router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
     (router.with_state(state), api)
 }
 
-/// Resolve the stock a trade or dividend refers to via `service::stocks`,
-/// mapping a NotFound to a field error — `stock_id` when a stock id was
-/// supplied, else `code` when a market+code pair was.
-pub(crate) async fn resolve_stock(
-    pool: &SqlitePool,
-    stock_id: Option<i64>,
-    market: Option<Market>,
-    code: Option<&str>,
-) -> Result<(i64, Market), ApiError> {
-    crate::service::stocks::resolve(pool, stock_id, market, code)
-        .await
-        .map_err(|err| match err {
-            crate::store::StoreError::NotFound(message) => {
-                let field = if stock_id.is_some() {
-                    "stock_id"
-                } else if market.is_some() && code.is_some_and(|c| !c.trim().is_empty()) {
-                    "code"
-                } else {
-                    "stock_id"
-                };
-                ApiError::field(field, message)
-            }
-            other => ApiError::from(other),
-        })
-}
-
 /// `:ym` accepts `YYYY-MM` or `YYYY-MM-01` and normalises to `YYYY-MM-01`.
 pub(crate) fn parse_ym(ym: &str) -> Result<chrono::NaiveDate, ApiError> {
-    let candidate = if ym.len() == 7 {
-        format!("{ym}-01")
-    } else {
-        ym.to_string()
-    };
-    let date = chrono::NaiveDate::parse_from_str(&candidate, "%Y-%m-%d")
-        .map_err(|_| ApiError::field("ym", "month must be in YYYY-MM form"))?;
-    if date.day() != 1 {
-        return Err(ApiError::field("ym", "month must be in YYYY-MM form"));
-    }
-    Ok(date)
+    crate::calc::parse_ym(ym).map_err(|e| ApiError::Validation(vec![e]))
 }
 
 /// Kept next to the router so both stock and trade handlers share it.

@@ -71,6 +71,22 @@ fn parse_month(month: &str) -> Option<chrono::NaiveDate> {
     chrono::NaiveDate::parse_from_str(month, "%Y-%m-%d").ok()
 }
 
+/// `YYYY-MM` or `YYYY-MM-01` normalised to `YYYY-MM-01`; `Err` carries the
+/// shared `ym` field error each layer wraps in its own error type.
+pub fn parse_ym(ym: &str) -> Result<chrono::NaiveDate, FieldError> {
+    let invalid = || FieldError::new("ym", "month must be in YYYY-MM form");
+    let candidate = if ym.len() == 7 {
+        format!("{ym}-01")
+    } else {
+        ym.to_string()
+    };
+    let date = chrono::NaiveDate::parse_from_str(&candidate, "%Y-%m-%d").map_err(|_| invalid())?;
+    if date.day() != 1 {
+        return Err(invalid());
+    }
+    Ok(date)
+}
+
 fn in_month(date: chrono::NaiveDate, month: chrono::NaiveDate) -> bool {
     date.year() == month.year() && date.month() == month.month()
 }
