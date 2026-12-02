@@ -1,15 +1,14 @@
 use serde::Serialize;
 use sqlx::SqlitePool;
 
-use crate::calc::{
-    BondInput, CandidateKey, CouponInput, bond_end, coupon, validate_bond, validate_coupon,
-};
+use crate::calc::{BondInput, CandidateKey, CouponInput, validate_bond, validate_coupon};
 use crate::models::{
     Bond, BondCoupon, BondCouponPatch, BondPatch, BondStatus, Currency, NewBond, NewBondCoupon,
 };
 use crate::patch::{merge_num, merge_text};
+use crate::service::months::candidates;
 use crate::service::{ServiceError, cash_movement};
-use crate::store::{StoreError, bonds, months, now_timestamp, today};
+use crate::store::{StoreError, bonds, now_timestamp, today};
 
 /// 債券!B1: Σ principal over active bonds, over already-loaded rows.
 pub fn active_principal_of(bonds: &[Bond]) -> f64 {
@@ -147,13 +146,7 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
     )
     .await?;
     bonds::mark_received(&mut tx, id, &input.received_at, credit, &now).await?;
-    // The bond-end Candidate rebuilds from the stored row — same event shape
-    // the suggestion read.
-    if let Some(event) = bonds::bond_end_event(&mut tx, id).await?
-        && let Some(candidate) = bond_end(&event)
-    {
-        months::record_candidate(&mut tx, &candidate).await?;
-    }
+    candidates::record(&mut tx, &CandidateKey::BondEnd(id)).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -258,7 +251,6 @@ pub async fn update_coupon(
     // 收訖: received_amount NULL → set banks the amount into the chosen or
     // default HKD account and records the coupon:<id> month item; clearing it
     // reverses the credit and retires the item in whichever month it sits.
-    let credited_before = bonds::coupon_credit(&mut tx, id).await?;
     match (existing.received_amount, validated.received_amount) {
         (None, Some(amount)) => {
             let credit = cash_movement::credit(
@@ -271,16 +263,11 @@ pub async fn update_coupon(
             )
             .await?;
             bonds::set_coupon_credit(&mut tx, id, credit).await?;
-            if let Some(event) = bonds::coupon_event(&mut tx, id).await?
-                && let Some(candidate) = coupon(&event)
-            {
-                months::record_candidate(&mut tx, &candidate).await?;
-            }
+            candidates::record(&mut tx, &CandidateKey::Coupon(id)).await?;
         }
         (Some(_), None) => {
-            cash_movement::reverse(&mut tx, credited_before, &now).await?;
+            candidates::unrecord(&mut tx, &CandidateKey::Coupon(id), &now).await?;
             bonds::set_coupon_credit(&mut tx, id, None).await?;
-            months::retire_candidate(&mut tx, &CandidateKey::Coupon(id)).await?;
         }
         _ => {}
     }
@@ -296,9 +283,7 @@ pub async fn update_coupon(
 pub async fn delete_coupon(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
     let now = now_timestamp();
     let mut tx = pool.begin().await?;
-    let credit = bonds::coupon_credit(&mut tx, id).await?;
-    cash_movement::reverse(&mut tx, credit, &now).await?;
-    months::retire_candidate(&mut tx, &CandidateKey::Coupon(id)).await?;
+    candidates::unrecord(&mut tx, &CandidateKey::Coupon(id), &now).await?;
     bonds::delete_coupon(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
@@ -312,13 +297,9 @@ pub async fn delete_coupon(pool: &SqlitePool, id: i64) -> Result<(), StoreError>
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
     let now = now_timestamp();
     let mut tx = pool.begin().await?;
-    let bond_credit = bonds::bond_credit(&mut tx, id).await?;
-    let coupons = bonds::coupon_credits_for_bond(&mut tx, id).await?;
-    cash_movement::reverse(&mut tx, bond_credit, &now).await?;
-    months::retire_candidate(&mut tx, &CandidateKey::BondEnd(id)).await?;
-    for (coupon_id, credit) in coupons {
-        cash_movement::reverse(&mut tx, credit, &now).await?;
-        months::retire_candidate(&mut tx, &CandidateKey::Coupon(coupon_id)).await?;
+    candidates::unrecord(&mut tx, &CandidateKey::BondEnd(id), &now).await?;
+    for coupon_id in bonds::coupon_ids_for_bond(&mut tx, id).await? {
+        candidates::unrecord(&mut tx, &CandidateKey::Coupon(coupon_id), &now).await?;
     }
     bonds::delete_with_coupons(&mut tx, id).await?;
     tx.commit().await?;

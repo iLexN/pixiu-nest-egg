@@ -10,13 +10,14 @@ use sqlx::SqlitePool;
 
 use crate::calc::{
     ActiveMonthBucket, ActiveTotals, BankRollup, CandidateKey, DepositFacts, DepositInput,
-    ValidatedDeposit, YearRollup, active_month_rollup, active_totals, bank_rollup, dep_end,
-    dep_start, history_years, validate_deposit, year_rollups,
+    ValidatedDeposit, YearRollup, active_month_rollup, active_totals, bank_rollup, history_years,
+    validate_deposit, year_rollups,
 };
 use crate::models::{Currency, Deposit, DepositPatch, NewDeposit};
 use crate::patch::{merge_num, merge_text};
+use crate::service::months::candidates;
 use crate::service::{ServiceError, cash_movement};
-use crate::store::{StoreError, deposits, forecast, months, now_timestamp, today};
+use crate::store::{StoreError, deposits, forecast, now_timestamp, today};
 
 /// The shared placement write, inside the caller's transaction: the row
 /// insert, the optional 活期 debit of the principal from
@@ -54,11 +55,8 @@ async fn place(
         .await?;
         deposits::set_debit(&mut *conn, id, account.id, principal, &now).await?;
     }
-    if deposit.principal.is_some_and(|principal| principal != 0.0)
-        && let Some(event) = deposits::suggestion_event(&mut *conn, id).await?
-        && let Some(candidate) = dep_start(&event)
-    {
-        months::record_candidate(&mut *conn, &candidate).await?;
+    if deposit.principal.is_some_and(|principal| principal != 0.0) {
+        candidates::record(&mut *conn, &CandidateKey::DepStart(id)).await?;
     }
     Ok(id)
 }
@@ -206,13 +204,7 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
         &now,
     )
     .await?;
-    // The dep-end Candidate rebuilds from the stored row — same event shape
-    // the suggestion read.
-    if let Some(event) = deposits::suggestion_event(&mut tx, id).await?
-        && let Some(candidate) = dep_end(&event)
-    {
-        months::record_candidate(&mut tx, &candidate).await?;
-    }
+    candidates::record(&mut tx, &CandidateKey::DepEnd(id)).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -284,9 +276,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
     }
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
-    let debit = deposits::load_debit(&mut tx, id).await?;
-    cash_movement::refund(&mut tx, debit, &now).await?;
-    months::retire_candidate(&mut tx, &CandidateKey::DepStart(id)).await?;
+    candidates::unrecord(&mut tx, &CandidateKey::DepStart(id), &now).await?;
     deposits::delete_deposit(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())

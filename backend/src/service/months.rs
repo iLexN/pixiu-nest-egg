@@ -3,6 +3,7 @@
 //! workflows.
 
 mod book;
+pub(crate) mod candidates;
 mod read;
 mod write;
 

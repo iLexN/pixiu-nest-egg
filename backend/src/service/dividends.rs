@@ -9,13 +9,14 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::calc::{
-    CandidateKey, DividendFacts, DividendInput, DividendYearRollup, FieldError, dividend,
+    CandidateKey, DividendFacts, DividendInput, DividendYearRollup, FieldError,
     dividend_year_rollups, history_years, holdings_snapshot, net_from_gross, validate_dividend,
 };
 use crate::models::{Currency, Dividend, DividendPatch, Market, NewDividend};
 use crate::patch::{merge_num, merge_text};
+use crate::service::months::candidates;
 use crate::service::{ServiceError, cash_movement, stocks};
-use crate::store::{StoreError, dividends, months, now_timestamp, today};
+use crate::store::{StoreError, dividends, now_timestamp, today};
 
 /// The credit currency a dividend banks in: HK stocks credit HKD, US stocks
 /// land in the USD (IBKR) account.
@@ -209,7 +210,6 @@ pub async fn update(
     // records the div:<id> month item — the HK-only rule lives in the
     // loader, which returns no event for US. Clearing received_amount
     // reverses the credit and retires the item in whichever month it sits.
-    let credited_before = dividends::credit(&mut tx, id).await?;
     match (existing.received_amount, validated.received_amount) {
         (None, Some(amount)) => {
             let credit = cash_movement::credit(
@@ -222,16 +222,11 @@ pub async fn update(
             )
             .await?;
             dividends::set_credit(&mut tx, id, credit).await?;
-            if let Some(event) = dividends::suggestion_receipt(&mut tx, id).await?
-                && let Some(candidate) = dividend(&event)
-            {
-                months::record_candidate(&mut tx, &candidate).await?;
-            }
+            candidates::record(&mut tx, &CandidateKey::Div(id)).await?;
         }
         (Some(_), None) => {
-            cash_movement::reverse(&mut tx, credited_before, &now).await?;
+            candidates::unrecord(&mut tx, &CandidateKey::Div(id), &now).await?;
             dividends::set_credit(&mut tx, id, None).await?;
-            months::retire_candidate(&mut tx, &CandidateKey::Div(id)).await?;
         }
         _ => {}
     }
@@ -247,9 +242,7 @@ pub async fn update(
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
     let now = now_timestamp();
     let mut tx = pool.begin().await?;
-    let credit = dividends::credit(&mut tx, id).await?;
-    cash_movement::reverse(&mut tx, credit, &now).await?;
-    months::retire_candidate(&mut tx, &CandidateKey::Div(id)).await?;
+    candidates::unrecord(&mut tx, &CandidateKey::Div(id), &now).await?;
     dividends::delete_dividend(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())

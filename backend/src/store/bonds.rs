@@ -222,31 +222,17 @@ pub async fn bond_credit(
     })
 }
 
-/// Every child coupon's id with its stored receipt credit, ordered by id,
-/// inside the caller's transaction — the bond delete loops them for
-/// reversal and Candidate retirement.
-pub async fn coupon_credits_for_bond(
+/// Every child coupon's id, ordered by id, inside the caller's
+/// transaction — the bond delete loops them for `unrecord`.
+pub async fn coupon_ids_for_bond(
     conn: &mut sqlx::SqliteConnection,
     bond_id: i64,
-) -> Result<Vec<(i64, Option<Credit>)>, StoreError> {
-    let rows = sqlx::query(
-        "SELECT id, credited_account_id, credited_amount FROM bond_coupons \
-         WHERE bond_id = ? ORDER BY id",
-    )
-    .bind(bond_id)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut coupons = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let account_id: Option<i64> = row.try_get("credited_account_id")?;
-        let amount: Option<f64> = row.try_get("credited_amount")?;
-        let credit = match (account_id, amount) {
-            (Some(account_id), Some(amount)) => Some(Credit { account_id, amount }),
-            _ => None,
-        };
-        coupons.push((row.try_get("id")?, credit));
-    }
-    Ok(coupons)
+) -> Result<Vec<i64>, StoreError> {
+    sqlx::query_scalar("SELECT id FROM bond_coupons WHERE bond_id = ? ORDER BY id")
+        .bind(bond_id)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(StoreError::from)
 }
 
 /// Deleting a bond removes its coupons: nothing outside the bond references

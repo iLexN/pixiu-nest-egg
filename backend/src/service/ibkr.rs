@@ -6,8 +6,9 @@ use sqlx::SqlitePool;
 
 use crate::calc::{CandidateKey, FieldError};
 use crate::models::{Currency, IbkrTransfer, NewIbkrTransfer};
+use crate::service::months::candidates;
 use crate::service::{ServiceError, cash_movement};
-use crate::store::{StoreError, cash_accounts, ibkr as ibkr_store, months, now_timestamp, today};
+use crate::store::{StoreError, cash_accounts, ibkr as ibkr_store, now_timestamp, today};
 
 /// `POST /api/ibkr/transfers`: in one transaction, append the log row,
 /// debit the source HKD bank account (the `HS` row unless `from_account_id`
@@ -81,13 +82,7 @@ pub async fn create_transfer(
         Some(broker.id),
     )
     .await?;
-    // The ibkr:<id> Candidate rebuilds from the stored row — same event
-    // shape the suggestion read.
-    if let Some(event) = ibkr_store::transfer_event(&mut *tx, id).await?
-        && let Some(candidate) = crate::calc::ibkr(&event)
-    {
-        months::record_candidate(&mut tx, &candidate).await?;
-    }
+    candidates::record(&mut tx, &CandidateKey::Ibkr(id)).await?;
     tx.commit().await?;
     ibkr_store::load_transfer(pool, id)
         .await
@@ -100,16 +95,9 @@ pub async fn create_transfer(
 /// dismissals in any month, then delete the row. `Err(NotFound)` while `id`
 /// names no transfer.
 pub async fn delete_transfer(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
-    let transfer = ibkr_store::load_transfer(pool, id).await?;
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
-    for (account_id, delta) in [
-        (transfer.from_account_id, transfer.amount_hkd),
-        (transfer.broker_account_id, -transfer.amount_hkd),
-    ] {
-        cash_movement::shift(&mut tx, account_id, delta, &now).await?;
-    }
-    months::retire_candidate(&mut tx, &CandidateKey::Ibkr(id)).await?;
+    candidates::unrecord(&mut tx, &CandidateKey::Ibkr(id), &now).await?;
     ibkr_store::delete_transfer(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
