@@ -49,14 +49,14 @@ Never run experiments or seeded servers against `data/wealth.db`. Use a scratch 
 
 ## Frontend API types
 
-`src/api-types.ts` is generated from the OpenAPI doc; `src/api.ts` aliases its model interfaces to the generated schemas. After changing `models/*.rs` or a handler's `#[utoipa::path]` request/response type:
+`src/api-types.ts` is generated from the OpenAPI doc; `src/api.ts` aliases its model interfaces to the generated schemas. `src/api-paths.ts` is generated alongside it (`operationId → {path, method}`) and feeds the `call<K>` seam every `api` method uses. After changing `models/*.rs` or a handler's `#[utoipa::path]` request/response type:
 
 ```sh
-cd frontend && pnpm gen:api   # export_openapi dumps openapi.json, openapi-typescript emits api-types.ts
+cd frontend && pnpm gen:api   # export_openapi dumps openapi.json, openapi-typescript emits api-types.ts, gen-api-paths emits api-paths.ts
 pnpm build                    # vue-tsc is the drift check
 ```
 
-Never hand-edit the `components['schemas']` aliases or `api-types.ts`; the `api` object, `request()`, and frontend-only types in `api.ts` stay hand-written. Server response/body shapes in `api.ts` are always `S['…']` aliases — never re-declared interfaces; only frontend-only types (filters, convenience wrappers) stay hand-written. `frontend/openapi.json` is gitignored — regenerated from source on every run, so codegen never types a stale server.
+Never hand-edit the `components['schemas']` aliases, `api-types.ts`, or `api-paths.ts`; the `api` object, `request()`, and frontend-only types in `api.ts` stay hand-written — each `api` method is a one-line `call('operation_id', {path?, query?, body?})` wrapper. Server response/body shapes in `api.ts` are always `S['…']` aliases — never re-declared interfaces; only frontend-only types (filters, convenience wrappers) stay hand-written. `frontend/openapi.json` is gitignored — regenerated from source on every run, so codegen never types a stale server.
 
 ## Verification
 

@@ -1,4 +1,5 @@
-import type { components } from './api-types'
+import type { components, operations } from './api-types'
+import { OP_PATHS } from './api-paths'
 
 type S = components['schemas']
 
@@ -90,13 +91,16 @@ export type YearReviewRow = S['YearReviewRow']
 export type YearReviewResponse = S['YearReviewResponse']
 export type YearReviewPatch = S['YearReviewPatch']
 export type NewStock = S['NewStock']
+export type StockPatch = S['StockPatch']
 export type NewTrade = S['NewTrade']
+export type TradePatch = S['TradePatch']
 export type PriceUpdate = S['PriceUpdate']
 export type InvalidPriceEntry = S['InvalidPriceEntry']
 export type PriceReport = S['PriceReport']
 export type DepositStatus = S['DepositStatus']
 export type Deposit = S['Deposit']
 export type NewDeposit = S['NewDeposit']
+export type DepositPatch = S['DepositPatch']
 export type ActiveMonthBucket = S['ActiveMonthBucket']
 export type BankRollup = S['BankRollup']
 export type YearMonthRow = S['YearMonthRow']
@@ -116,6 +120,7 @@ export type BondStatus = S['BondStatus']
 export type CouponStatus = S['CouponStatus']
 export type Bond = S['Bond']
 export type NewBond = S['NewBond']
+export type BondPatch = S['BondPatch']
 export type BondCoupon = S['BondCoupon']
 export type NewBondCoupon = S['NewBondCoupon']
 export type BondCouponPatch = S['BondCouponPatch']
@@ -236,10 +241,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
-function queryString(filters: Record<string, string | number | undefined>): string {
+function queryString(
+  filters: Record<string, string | number | null | undefined>,
+): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(filters)) {
-    if (value !== undefined && value !== '') {
+    if (value !== undefined && value !== null && value !== '') {
       params.set(key, String(value))
     }
   }
@@ -247,99 +254,127 @@ function queryString(filters: Record<string, string | number | undefined>): stri
   return query ? `?${query}` : ''
 }
 
+type OpParam<K extends keyof operations, F extends 'path' | 'query'> =
+  operations[K]['parameters'] extends Partial<Record<F, infer P>> ? P : never
+
+type OpBody<K extends keyof operations> =
+  operations[K] extends {
+    requestBody?: { content: { 'application/json': infer B } }
+  }
+    ? B
+    : never
+
+type OpData<K extends keyof operations> =
+  operations[K] extends { responses: infer R }
+    ? R extends { 200: { content: { 'application/json': infer B } } }
+      ? B
+      : R extends { 201: { content: { 'application/json': infer B } } }
+        ? B
+        : void
+    : never
+
+/** The typed endpoint call: `key` names the OpenAPI operation, `OP_PATHS`
+ * (generated) supplies path + method, and `operations[K]` types the
+ * arguments and the returned JSON. */
+function call<K extends keyof operations>(
+  key: K,
+  args?: { path?: OpParam<K, 'path'>; query?: OpParam<K, 'query'>; body?: OpBody<K> },
+): Promise<OpData<K>> {
+  const { path, method } = OP_PATHS[key]
+  let url = path
+  for (const [name, value] of Object.entries(args?.path ?? {})) {
+    url = url.replace(`{${name}}`, encodeURIComponent(String(value)))
+  }
+  if (args?.query) {
+    url += queryString(args.query as Record<string, string | number | null | undefined>)
+  }
+  return request(url, {
+    method,
+    body: args?.body !== undefined ? JSON.stringify(args.body) : undefined,
+  })
+}
+
 export const api = {
   listStocks(market?: Market): Promise<Stock[]> {
-    return request(`/stocks${queryString({ market })}`)
+    return call('stocks_list', { query: { market } })
   },
   createStock(stock: NewStock): Promise<Stock> {
-    return request('/stocks', { method: 'POST', body: JSON.stringify(stock) })
+    return call('stocks_create', { body: stock })
   },
-  updateStock(id: number, patch: Partial<NewStock> & { is_active?: boolean }): Promise<Stock> {
-    return request(`/stocks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+  updateStock(id: number, patch: StockPatch): Promise<Stock> {
+    return call('stocks_update', { path: { id }, body: patch })
   },
   deleteStock(id: number): Promise<void> {
-    return request(`/stocks/${id}`, { method: 'DELETE' })
+    return call('stocks_remove', { path: { id } })
   },
   /** 更新現價: fetch the latest Yahoo price for every stock in the market. */
   fetchPrices(market: Market): Promise<PriceReport> {
-    return request('/stocks/prices/fetch', {
-      method: 'POST',
-      body: JSON.stringify({ market }),
-    })
+    return call('stocks_fetch_prices', { body: { market } })
   },
   reorderStocks(market: Market, stockIds: number[]): Promise<Stock[]> {
-    return request('/stocks/order', {
-      method: 'POST',
-      body: JSON.stringify({ market, stock_ids: stockIds }),
-    })
+    return call('stocks_reorder', { body: { market, stock_ids: stockIds } })
   },
   listTrades(filters: TradeFilters = {}): Promise<Trade[]> {
-    return request(`/trades${queryString({ ...filters })}`)
+    return call('trades_list', { query: { ...filters } })
   },
   createTrade(trade: NewTrade): Promise<Trade> {
-    return request('/trades', { method: 'POST', body: JSON.stringify(trade) })
+    return call('trades_create', { body: trade })
   },
-  updateTrade(id: number, patch: Partial<NewTrade>): Promise<Trade> {
-    return request(`/trades/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+  updateTrade(id: number, patch: TradePatch): Promise<Trade> {
+    return call('trades_update', { path: { id }, body: patch })
   },
   deleteTrade(id: number): Promise<void> {
-    return request(`/trades/${id}`, { method: 'DELETE' })
+    return call('trades_remove', { path: { id } })
   },
   summary(market: Market): Promise<SummaryResponse> {
-    return request(`/summary${queryString({ market })}`)
+    return call('summary_show', { query: { market } })
   },
   yearlySummary(market: Market): Promise<YearlySummary> {
-    return request(`/summary/yearly${queryString({ market })}`)
+    return call('yearly_list', { query: { market } })
   },
   updateYearly(market: Market, year: number, patch: YearlyPatch): Promise<YearSnapshotRow> {
-    return request(`/summary/yearly/${market}/${year}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    })
+    return call('yearly_update', { path: { market, year }, body: patch })
   },
   freezeYearly(market: Market, year: number): Promise<YearSnapshotRow> {
-    return request(`/summary/yearly/${market}/${year}/freeze`, { method: 'POST' })
+    return call('yearly_freeze', { path: { market, year } })
   },
   yearReview(): Promise<YearReviewResponse> {
-    return request('/year-review')
+    return call('year_review_list')
   },
   updateYearReview(year: number, patch: YearReviewPatch): Promise<YearReviewRow> {
-    return request(`/year-review/${year}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    })
+    return call('year_review_update', { path: { year }, body: patch })
   },
   listDeposits(filters: DepositFilters = {}): Promise<Deposit[]> {
-    return request(`/deposits${queryString({ ...filters })}`)
+    return call('deposits_list', { query: { ...filters } })
   },
   createDeposit(deposit: NewDeposit): Promise<Deposit> {
-    return request('/deposits', { method: 'POST', body: JSON.stringify(deposit) })
+    return call('deposits_create', { body: deposit })
   },
-  updateDeposit(id: number, patch: Partial<NewDeposit>): Promise<Deposit> {
-    return request(`/deposits/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+  updateDeposit(id: number, patch: DepositPatch): Promise<Deposit> {
+    return call('deposits_update', { path: { id }, body: patch })
   },
   deleteDeposit(id: number): Promise<void> {
-    return request(`/deposits/${id}`, { method: 'DELETE' })
+    return call('deposits_remove', { path: { id } })
   },
   /** 收訖: mark received, optionally credit principal+interest to a cash
    * manual asset, and record the month's dep-end adjustment item. */
   receiveDeposit(id: number, body: ReceiveDepositBody = {}): Promise<Deposit> {
-    return request(`/deposits/${id}/receive`, { method: 'POST', body: JSON.stringify(body) })
+    return call('deposits_receive', { path: { id }, body })
   },
   depositSummary(): Promise<DepositSummary> {
-    return request('/deposits/summary')
+    return call('deposits_summary')
   },
   listFamilyDeposits(filters: FamilyDepositFilters = {}): Promise<FamilyDeposit[]> {
-    return request(`/family/deposits${queryString({ ...filters })}`)
+    return call('family_list', { query: { ...filters } })
   },
   createFamilyDeposit(deposit: NewFamilyDeposit): Promise<FamilyDeposit> {
-    return request('/family/deposits', { method: 'POST', body: JSON.stringify(deposit) })
+    return call('family_create', { body: deposit })
   },
   updateFamilyDeposit(id: number, patch: FamilyDepositPatch): Promise<FamilyDeposit> {
-    return request(`/family/deposits/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('family_update', { path: { id }, body: patch })
   },
   deleteFamilyDeposit(id: number): Promise<void> {
-    return request(`/family/deposits/${id}`, { method: 'DELETE' })
+    return call('family_remove', { path: { id } })
   },
   /** 收訖: mark received and optionally correct the interest. Unlike 定期,
    * no cash row is credited and no month item is recorded. */
@@ -347,229 +382,211 @@ export const api = {
     id: number,
     body: ReceiveFamilyDepositBody = {},
   ): Promise<FamilyDeposit> {
-    return request(`/family/deposits/${id}/receive`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    })
+    return call('family_receive', { path: { id }, body })
   },
   familyDepositSummary(): Promise<FamilyDepositSummary> {
-    return request('/family/deposits/summary')
+    return call('family_summary')
   },
   /** The per-holder free-text note; `null`/empty clears it. */
   updateFamilyHolderNote(
     holder: string,
     note: string | null,
   ): Promise<{ holder: string; note: string | null }> {
-    return request(`/family/holders/${encodeURIComponent(holder)}/note`, {
-      method: 'PUT',
-      body: JSON.stringify({ note }),
-    })
+    return call('family_update_note', { path: { holder }, body: { note } })
   },
   listDividends(filters: DividendFilters = {}): Promise<Dividend[]> {
-    return request(`/dividends${queryString({ ...filters })}`)
+    return call('dividends_list', { query: { ...filters } })
   },
   createDividend(dividend: NewDividend): Promise<Dividend> {
-    return request('/dividends', { method: 'POST', body: JSON.stringify(dividend) })
+    return call('dividends_create', { body: dividend })
   },
   updateDividend(id: number, patch: DividendPatch): Promise<Dividend> {
-    return request(`/dividends/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('dividends_update', { path: { id }, body: patch })
   },
   deleteDividend(id: number): Promise<void> {
-    return request(`/dividends/${id}`, { method: 'DELETE' })
+    return call('dividends_remove', { path: { id } })
   },
   dividendSummary(market: Market): Promise<DividendSummary> {
-    return request(`/dividends/summary${queryString({ market })}`)
+    return call('dividends_summary', { query: { market } })
   },
   listBonds(status?: 'active' | 'matured'): Promise<Bond[]> {
-    return request(`/bonds${queryString({ status })}`)
+    return call('bonds_list', { query: { status } })
   },
   createBond(bond: NewBond): Promise<Bond> {
-    return request('/bonds', { method: 'POST', body: JSON.stringify(bond) })
+    return call('bonds_create', { body: bond })
   },
-  updateBond(id: number, patch: Partial<NewBond>): Promise<Bond> {
-    return request(`/bonds/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+  updateBond(id: number, patch: BondPatch): Promise<Bond> {
+    return call('bonds_update', { path: { id }, body: patch })
   },
   deleteBond(id: number): Promise<void> {
-    return request(`/bonds/${id}`, { method: 'DELETE' })
+    return call('bonds_remove', { path: { id } })
   },
   /** 收訖 the principal return: mark received, optionally credit the principal
    * to a cash manual asset, and record the maturity month's bond-end item. */
   receiveBond(id: number, body: ReceiveBondBody = {}): Promise<Bond> {
-    return request(`/bonds/${id}/receive`, { method: 'POST', body: JSON.stringify(body) })
+    return call('bonds_receive', { path: { id }, body })
   },
   bondSummary(): Promise<BondSummary> {
-    return request('/bonds/summary')
+    return call('bonds_summary')
   },
   listCoupons(bondId?: number): Promise<BondCoupon[]> {
-    return request(`/coupons${queryString({ bond_id: bondId })}`)
+    return call('bonds_list_coupons', { query: { bond_id: bondId } })
   },
   createCoupon(coupon: NewBondCoupon): Promise<BondCoupon> {
-    return request('/coupons', { method: 'POST', body: JSON.stringify(coupon) })
+    return call('bonds_create_coupon', { body: coupon })
   },
   updateCoupon(id: number, patch: BondCouponPatch): Promise<BondCoupon> {
-    return request(`/coupons/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('bonds_update_coupon', { path: { id }, body: patch })
   },
   deleteCoupon(id: number): Promise<void> {
-    return request(`/coupons/${id}`, { method: 'DELETE' })
+    return call('bonds_remove_coupon', { path: { id } })
   },
   mpfOverview(): Promise<MpfOverview> {
-    return request('/mpf')
+    return call('mpf_overview')
   },
   createMpfAccount(account: NewMpfAccount): Promise<MpfAccount> {
-    return request('/mpf/accounts', { method: 'POST', body: JSON.stringify(account) })
+    return call('mpf_create', { body: account })
   },
   updateMpfAccount(id: number, patch: MpfAccountPatch): Promise<MpfAccount> {
-    return request(`/mpf/accounts/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('mpf_update', { path: { id }, body: patch })
   },
   deleteMpfAccount(id: number): Promise<void> {
-    return request(`/mpf/accounts/${id}`, { method: 'DELETE' })
+    return call('mpf_remove', { path: { id } })
   },
   updateMpfNote(note: string | null): Promise<{ note: string | null }> {
-    return request('/mpf/note', { method: 'PATCH', body: JSON.stringify({ note }) })
+    return call('mpf_update_note', { body: { note } })
   },
   deleteMpfHistory(id: number): Promise<void> {
-    return request(`/mpf/history/${id}`, { method: 'DELETE' })
+    return call('mpf_remove_history', { path: { id } })
   },
   aiaSummary(): Promise<AiaSummary> {
-    return request('/aia/summary')
+    return call('aia_summary')
   },
   createAiaPolicy(policy: NewAiaPolicy): Promise<AiaPolicy> {
-    return request('/aia/policies', { method: 'POST', body: JSON.stringify(policy) })
+    return call('aia_create', { body: policy })
   },
   updateAiaPolicy(id: number, patch: AiaPolicyPatch): Promise<AiaPolicy> {
-    return request(`/aia/policies/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('aia_update', { path: { id }, body: patch })
   },
   deleteAiaPolicy(id: number): Promise<void> {
-    return request(`/aia/policies/${id}`, { method: 'DELETE' })
+    return call('aia_remove', { path: { id } })
   },
   updateAiaNote(note: string | null): Promise<{ note: string | null }> {
-    return request('/aia/note', { method: 'PATCH', body: JSON.stringify({ note }) })
+    return call('aia_update_note', { body: { note } })
   },
   listAiaEvents(policyId?: number): Promise<AiaEvent[]> {
-    return request(`/aia/events${queryString({ policy_id: policyId })}`)
+    return call('aia_list_events', { query: { policy_id: policyId } })
   },
   createAiaEvent(event: NewAiaEvent): Promise<AiaEvent> {
-    return request('/aia/events', { method: 'POST', body: JSON.stringify(event) })
+    return call('aia_create_event', { body: event })
   },
   deleteAiaEvent(id: number): Promise<void> {
-    return request(`/aia/events/${id}`, { method: 'DELETE' })
+    return call('aia_remove_event', { path: { id } })
   },
 
   listMonths(year?: number): Promise<MonthStat[]> {
-    return request(`/months${queryString({ year })}`)
+    return call('months_list', { query: { year } })
   },
   monthSummary(): Promise<MonthSummary> {
-    return request('/months/summary')
+    return call('months_summary')
   },
   monthDetail(ym: string): Promise<MonthDetail> {
-    return request(`/months/${ym}`)
+    return call('months_show', { path: { ym } })
   },
   patchMonth(ym: string, patch: MonthStatPatch): Promise<MonthStat> {
-    return request(`/months/${ym}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('months_upsert', { path: { ym }, body: patch })
   },
   deleteMonth(ym: string): Promise<void> {
-    return request(`/months/${ym}`, { method: 'DELETE' })
+    return call('months_remove', { path: { ym } })
   },
   createMonthItem(ym: string, item: NewMonthItem): Promise<MonthItem> {
-    return request(`/months/${ym}/items`, { method: 'POST', body: JSON.stringify(item) })
+    return call('months_create_item', { path: { ym }, body: item })
   },
   updateMonthItem(id: number, patch: MonthItemPatch): Promise<MonthItem> {
-    return request(`/month-items/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('months_update_item', { path: { id }, body: patch })
   },
   deleteMonthItem(id: number): Promise<void> {
-    return request(`/month-items/${id}`, { method: 'DELETE' })
+    return call('months_remove_item', { path: { id } })
   },
   dismissMonthItem(ym: string, autoKey: string): Promise<void> {
-    return request(`/months/${ym}/items/dismiss`, {
-      method: 'POST',
-      body: JSON.stringify({ auto_key: autoKey }),
-    })
+    return call('months_dismiss_item', { path: { ym }, body: { auto_key: autoKey } })
   },
   undismissMonthItem(ym: string, autoKey: string): Promise<void> {
-    return request(`/months/${ym}/items/undismiss`, {
-      method: 'POST',
-      body: JSON.stringify({ auto_key: autoKey }),
-    })
+    return call('months_undismiss_item', { path: { ym }, body: { auto_key: autoKey } })
   },
   getSettings(): Promise<AppSettings> {
-    return request('/settings')
+    return call('settings_get')
   },
   updateSettings(patch: AppSettingsPatch): Promise<AppSettings> {
-    return request('/settings', { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('settings_update', { body: patch })
   },
   listCashAccounts(): Promise<CashAccount[]> {
-    return request('/cash-accounts')
+    return call('cash_accounts_list')
   },
   createCashAccount(account: NewCashAccount): Promise<CashAccount> {
-    return request('/cash-accounts', { method: 'POST', body: JSON.stringify(account) })
+    return call('cash_accounts_create', { body: account })
   },
   updateCashAccount(id: number, patch: CashAccountPatch): Promise<CashAccount> {
-    return request(`/cash-accounts/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('cash_accounts_update', { path: { id }, body: patch })
   },
   deleteCashAccount(id: number): Promise<void> {
-    return request(`/cash-accounts/${id}`, { method: 'DELETE' })
+    return call('cash_accounts_remove', { path: { id } })
   },
   /** 活期調撥: both accounts after the move, source first. */
   cashMove(body: NewCashMove): Promise<CashAccount[]> {
-    return request('/cash-accounts/moves', { method: 'POST', body: JSON.stringify(body) })
+    return call('cash_accounts_move', { body })
   },
   listFxRates(): Promise<FxRate[]> {
-    return request('/fx-rates')
+    return call('fx_list')
   },
   /** A number stores the rate; `null` clears it so HKD totals drop out. */
   updateFxRate(currency: Currency, rate: number | null): Promise<FxRateEntry> {
-    return request(`/fx-rates/${currency}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ rate }),
-    })
+    return call('fx_update', { path: { currency }, body: { rate } })
   },
   listManualAssets(): Promise<ManualAsset[]> {
-    return request('/manual-assets')
+    return call('manual_assets_list')
   },
   createManualAsset(asset: NewManualAsset): Promise<ManualAsset> {
-    return request('/manual-assets', { method: 'POST', body: JSON.stringify(asset) })
+    return call('manual_assets_create', { body: asset })
   },
   updateManualAsset(id: number, patch: ManualAssetPatch): Promise<ManualAsset> {
-    return request(`/manual-assets/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('manual_assets_update', { path: { id }, body: patch })
   },
   deleteManualAsset(id: number): Promise<void> {
-    return request(`/manual-assets/${id}`, { method: 'DELETE' })
+    return call('manual_assets_remove', { path: { id } })
   },
   overview(): Promise<OverviewResponse> {
-    return request('/overview')
+    return call('overview_overview')
   },
   forecast(): Promise<ForecastResponse> {
-    return request('/forecast')
+    return call('forecast_forecast')
   },
   createForecastItem(ym: string, item: NewForecastItem): Promise<ForecastItem> {
-    return request(`/forecast/${ym}/items`, { method: 'POST', body: JSON.stringify(item) })
+    return call('forecast_create_item', { path: { ym }, body: item })
   },
   updateForecastItem(id: number, patch: ForecastItemPatch): Promise<ForecastItem> {
-    return request(`/forecast-items/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('forecast_update_item', { path: { id }, body: patch })
   },
   deleteForecastItem(id: number): Promise<void> {
-    return request(`/forecast-items/${id}`, { method: 'DELETE' })
+    return call('forecast_remove_item', { path: { id } })
   },
   /** 轉為定期: create the deposit and consume the plan in one transaction. */
   convertForecastItem(id: number, deposit: NewDeposit): Promise<Deposit> {
-    return request(`/forecast-items/${id}/convert`, {
-      method: 'POST',
-      body: JSON.stringify(deposit),
-    })
+    return call('forecast_convert', { path: { id }, body: deposit })
   },
   ibkr(): Promise<IbkrBlock> {
-    return request('/ibkr')
+    return call('overview_ibkr')
   },
   updateIbkr(patch: IbkrPatch): Promise<IbkrBlock> {
-    return request('/ibkr', { method: 'PATCH', body: JSON.stringify(patch) })
+    return call('overview_update_ibkr', { body: patch })
   },
   listIbkrTransfers(): Promise<IbkrTransfer[]> {
-    return request('/ibkr/transfers')
+    return call('overview_list_ibkr_transfers')
   },
   createIbkrTransfer(body: NewIbkrTransfer): Promise<IbkrTransfer> {
-    return request('/ibkr/transfers', { method: 'POST', body: JSON.stringify(body) })
+    return call('overview_create_ibkr_transfer', { body })
   },
   deleteIbkrTransfer(id: number): Promise<void> {
-    return request(`/ibkr/transfers/${id}`, { method: 'DELETE' })
+    return call('overview_delete_ibkr_transfer', { path: { id } })
   },
 }
