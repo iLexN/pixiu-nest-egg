@@ -4,7 +4,7 @@ use sqlx::SqlitePool;
 use utoipa::ToSchema;
 
 use crate::calc::{FieldError, liquidity_tiers};
-use crate::models::{CashAccount, Currency, IbkrPatch, ManualAssetLiquidity};
+use crate::models::{CashAccount, CashRole, Currency, IbkrPatch, ManualAssetLiquidity};
 use crate::service::ServiceError;
 use crate::store::{StoreError, cash_accounts, ibkr as ibkr_store, settings, today};
 
@@ -268,7 +268,7 @@ pub async fn build_with_ctx(
     let salary = stored.salary;
     let semi_target = ctx.semi_liquid_target();
     let manual = crate::store::manual_assets::load_all(pool).await?;
-    let bank_accounts = cash_accounts::load_all(pool).await?;
+    let all_accounts = cash_accounts::load_all(pool).await?;
 
     let aia_hkd = input.usd_hkd_rate.map(|rate| input.aia_value_usd * rate);
     let mut assets = vec![
@@ -304,10 +304,10 @@ pub async fn build_with_ctx(
             .map(|amount| amount / assets_sum);
     }
 
-    // The bank accounts only — broker cash lives in the IBKR block.
-    let cash_rows: Vec<CashAccount> = bank_accounts
+    // The bank and card accounts — broker cash lives in the IBKR block.
+    let cash_rows: Vec<CashAccount> = all_accounts
         .into_iter()
-        .filter(|account| account.role == crate::models::CashRole::Bank)
+        .filter(|account| matches!(account.role, CashRole::Bank | CashRole::Card))
         .collect();
     let semi_total = input.deposits_active_principal + input.cash_sum;
     let semi_liquid = SemiLiquid {
@@ -442,5 +442,39 @@ fn asset_row(key: &str, label: &str, amount: Option<f64>) -> OverviewAssetRow {
         share: None,
         manual_asset_id: None,
         note: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::connect_memory;
+
+    /// A card row lists in 半流動資金 `cash_rows` beside the bank rows, and
+    /// its negative amount nets into `cash_sum` (and so into `total`).
+    #[tokio::test]
+    async fn a_card_row_lists_in_semi_liquid_and_nets_into_cash_sum() {
+        let pool = connect_memory().await.expect("memory db");
+        sqlx::raw_sql(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES \
+             ('HS', 'HKD', 'bank', 30000.0, 1, 1, '2026-01-01T00:00:00'), \
+             ('信用卡', 'HKD', 'card', -12000.0, 0, 2, '2026-01-01T00:00:00');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let overview = build(&pool).await.expect("overview");
+
+        let labels: Vec<&str> = overview
+            .semi_liquid
+            .cash_rows
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect();
+        assert_eq!(labels, ["HS", "信用卡"]);
+        assert_eq!(overview.semi_liquid.cash_sum, 18000.0);
+        assert_eq!(overview.semi_liquid.total, 18000.0);
     }
 }

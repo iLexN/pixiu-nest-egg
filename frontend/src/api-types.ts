@@ -1704,11 +1704,12 @@ export interface components {
             normal_monthly_living_expense_hkd: number | null;
         };
         /**
-         * @description `bank` = a 活期 account (HKD only); `broker` = the IBKR cash in that
-         *     currency.
+         * @description `bank` = a 活期 deposit account (HKD only); `card` = a 活期 liability such
+         *     as 信用卡 (HKD only, negative amount = owed); `broker` = the IBKR cash in
+         *     that currency.
          * @enum {string}
          */
-        CashRole: "bank" | "broker";
+        CashRole: "bank" | "card" | "broker";
         /**
          * @description 待定 until `annual_rate`/`per_10k` are fixed, then `Pending` until
          *     `received_amount` is recorded.
@@ -3358,18 +3359,6 @@ export interface components {
             /** Format: double */
             withdrew_usd: number;
         };
-        /**
-         * @description `POST /api/cash-accounts/moves` body: a 活期調撥 of `amount` HKD from one
-         *     bank account to another.
-         */
-        NewBankMove: {
-            /** Format: double */
-            amount: number;
-            /** Format: int64 */
-            from_account_id: number;
-            /** Format: int64 */
-            to_account_id: number;
-        };
         NewBond: {
             issue_no?: string | null;
             label: string;
@@ -3399,6 +3388,18 @@ export interface components {
             is_default_receipt?: boolean | null;
             label: string;
             role: components["schemas"]["CashRole"];
+        };
+        /**
+         * @description `POST /api/cash-accounts/moves` body: a 活期調撥 of `amount` HKD from a
+         *     bank account to a bank or card account.
+         */
+        NewCashMove: {
+            /** Format: double */
+            amount: number;
+            /** Format: int64 */
+            from_account_id: number;
+            /** Format: int64 */
+            to_account_id: number;
         };
         NewDeposit: {
             bank?: string | null;
@@ -5158,7 +5159,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewBankMove"];
+                "application/json": components["schemas"]["NewCashMove"];
             };
         };
         responses: {
@@ -5171,7 +5172,7 @@ export interface operations {
                     "application/json": components["schemas"]["CashAccount"][];
                 };
             };
-            /** @description Invalid amount, non-bank or same account, or overdraft */
+            /** @description Invalid amount, non-bank source, non-bank/card destination, same account, or overdraft */
             400: {
                 headers: {
                     [name: string]: unknown;

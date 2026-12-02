@@ -67,8 +67,8 @@ DepositsView (定期 → 總覽)
       → UPDATE deposits SET received_at (+ interest correction and
         credited_account_id/credited_amount when 存入活期 is picked)
       → UPDATE cash_accounts amount += principal + (corrected) interest —
-        the chosen account_id or the HKD default receipt account (不存入
-        sends bank_in: false); the amount is fixed, not user-entered
+        the chosen HKD bank account_id or the HKD default receipt account
+        (不存入 sends bank_in: false); the amount is fixed, not user-entered
       → INSERT the dep-end:<id> adjustment month_item for the end month
         for the same amount (an already-stored keyed item is refreshed to
         the receipt amount; skipped when the month has no row)

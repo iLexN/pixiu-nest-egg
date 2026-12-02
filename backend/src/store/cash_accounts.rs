@@ -1,5 +1,5 @@
-//! The `cash_accounts` rows: 活期 bank accounts plus the IBKR broker cash per
-//! currency.
+//! The `cash_accounts` rows: 活期 bank and card accounts plus the IBKR broker
+//! cash per currency.
 
 use sqlx::Row;
 use sqlx::SqlitePool;
@@ -99,13 +99,15 @@ where
     row.as_ref().map(row_to_account).transpose()
 }
 
-/// Σ amount over the `bank` accounts — the live 活期 sum.
-pub async fn bank_sum<'e, E>(exec: E) -> Result<f64, StoreError>
+/// Σ amount over the `bank` and `card` accounts — the live 活期 sum. A
+/// negative card amount subtracts the debt; broker cash stays out.
+pub async fn demand_sum<'e, E>(exec: E) -> Result<f64, StoreError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     Ok(sqlx::query_scalar(
-        "SELECT COALESCE(SUM(amount), 0.0) FROM cash_accounts WHERE role = 'bank'",
+        "SELECT COALESCE(SUM(amount), 0.0) FROM cash_accounts \
+         WHERE role IN ('bank','card')",
     )
     .fetch_one(exec)
     .await?)
@@ -305,6 +307,31 @@ mod tests {
         let default = default_for(&pool, Currency::Hkd).await.unwrap().unwrap();
         assert_eq!(default.id, sc);
         assert!(!load_one(&pool, hs).await.unwrap().is_default_receipt);
+    }
+
+    /// `demand_sum` counts bank and card rows — a −12000 card drops the sum by
+    /// 12000; the migrated broker rows never count.
+    #[tokio::test]
+    async fn demand_sum_nets_bank_and_card_rows() {
+        let pool = connect_memory().await.expect("memory db");
+        seed_bank(&pool, "HS", true).await;
+        let before = demand_sum(&pool).await.unwrap();
+        assert_eq!(before, 100.0);
+
+        insert(
+            &pool,
+            "信用卡",
+            Currency::Hkd,
+            CashRole::Card,
+            -12000.0,
+            false,
+            next_sort_order(&pool).await.unwrap(),
+        )
+        .await
+        .unwrap();
+
+        let after = demand_sum(&pool).await.unwrap();
+        assert_eq!(after, before - 12000.0);
     }
 
     /// `bank_by_label` finds the `HS` bank row and never a broker one.

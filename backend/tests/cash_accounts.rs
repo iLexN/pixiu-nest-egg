@@ -98,7 +98,7 @@ async fn cash_account_crud_and_rules() {
 }
 
 #[tokio::test]
-async fn bank_move_round_trip() {
+async fn cash_move_between_banks() {
     let app = app().await;
     let mut ids = Vec::new();
     for (label, amount) in [("HS", 30000.0), ("渣打", 1549.01)] {
@@ -160,4 +160,88 @@ async fn bank_move_round_trip() {
     approx(&hs_row["amount"], 20000.0);
 }
 
-// --- 5.1 receipts over HTTP ---
+#[tokio::test]
+async fn cash_move_with_a_card() {
+    let app = app().await;
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/cash-accounts",
+        Some(json!({ "label": "HS", "currency": "HKD", "role": "bank",
+                     "amount": 30000.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {body}");
+    let hs = body["id"].as_i64().expect("id");
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/cash-accounts",
+        Some(
+            json!({ "label": "信用卡", "currency": "HKD", "role": "card",
+                     "amount": -12000.0 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {body}");
+    let card = body["id"].as_i64().expect("id");
+
+    // A move to a card pays the debt down.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/cash-accounts/moves",
+        Some(json!({ "from_account_id": hs, "to_account_id": card, "amount": 12000.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    assert_eq!(body[0]["id"], hs);
+    approx(&body[0]["amount"], 18000.0);
+    assert_eq!(body[1]["id"], card);
+    approx(&body[1]["amount"], 0.0);
+
+    // A card is never a move source.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/cash-accounts/moves",
+        Some(json!({ "from_account_id": card, "to_account_id": hs, "amount": 1.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body = {body}");
+    assert_eq!(body["fields"][0]["field"], "from_account_id");
+
+    // The HKD broker is not a move destination either.
+    let (status, body) = send(&app, "GET", "/api/cash-accounts", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let broker = body
+        .as_array()
+        .expect("accounts")
+        .iter()
+        .find(|a| a["role"] == "broker" && a["currency"] == "HKD")
+        .expect("HKD broker")["id"]
+        .as_i64()
+        .expect("broker id");
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/cash-accounts/moves",
+        Some(json!({ "from_account_id": hs, "to_account_id": broker, "amount": 1.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body = {body}");
+    assert_eq!(body["fields"][0]["field"], "to_account_id");
+
+    // Neither rejected move touched the source.
+    let (status, body) = send(&app, "GET", "/api/cash-accounts", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let hs_row = body
+        .as_array()
+        .expect("accounts")
+        .iter()
+        .find(|a| a["id"] == hs)
+        .expect("HS");
+    approx(&hs_row["amount"], 18000.0);
+}

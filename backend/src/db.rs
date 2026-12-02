@@ -475,6 +475,173 @@ mod tests {
         assert_eq!(kept, "2026-10-20T15:10:11.946813+08:00");
     }
 
+    /// 0037 rebuilds `cash_accounts` to widen the role CHECK — outside the
+    /// sqlx transaction (`-- no-transaction`) with `PRAGMA foreign_keys`
+    /// toggled around its own BEGIN/COMMIT, because the DROP TABLE would
+    /// otherwise fire `ON DELETE SET NULL` on every child reference.
+    #[tokio::test]
+    async fn migration_0037_rebuild_keeps_child_refs_and_the_sequence() {
+        let pool = unmigrated_memory().await;
+        apply_versions(&pool, 36, 0).await;
+
+        let hs: i64 = sqlx::query_scalar(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('HS', 'HKD', 'bank', 30000, 1, 10, \
+             '2026-01-01T00:00:00') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let broker: i64 = sqlx::query_scalar(
+            "SELECT id FROM cash_accounts WHERE role = 'broker' AND currency = 'HKD'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO deposits (label, bank, principal, interest, end_date, \
+             received_at, credited_account_id, credited_amount, debited_account_id, \
+             debited_amount, sort_order, created_at, updated_at) \
+             VALUES ('d', 'SC', 1, 0, '2026-01-01', \
+             '2026-01-01', ?, 1, ?, 1, 1, '2026-01-01T00:00:00', '2026-01-01T00:00:00')",
+        )
+        .bind(hs)
+        .bind(hs)
+        .execute(&pool)
+        .await
+        .expect("deposit fixture");
+        sqlx::query("INSERT INTO stocks (code, market, sort_order) VALUES ('0005', 'HK', 1)")
+            .execute(&pool)
+            .await
+            .expect("stock fixture");
+        sqlx::query(
+            "INSERT INTO dividends (stock_id, pay_date, received_amount, credited_amount, \
+             credited_account_id, created_at, updated_at) VALUES \
+             (1, '2026-03-01', 720.0, 720.0, ?, '2026-01-01T00:00:00', '2026-01-01T00:00:00')",
+        )
+        .bind(hs)
+        .execute(&pool)
+        .await
+        .expect("dividend fixture");
+        sqlx::query(
+            "INSERT INTO bonds (label, issue_no, principal, maturity_date, sort_order, \
+             created_at, updated_at) VALUES ('債券A', 'X1', 50000, '2027-01-01', 1, \
+             '2026-01-01T00:00:00', '2026-01-01T00:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .expect("bond fixture");
+        sqlx::query(
+            "INSERT INTO bond_coupons (bond_id, pay_date, received_amount, credited_amount, \
+             credited_account_id, created_at, updated_at) VALUES \
+             (1, '2026-07-01', 875.0, 875.0, ?, '2026-01-01T00:00:00', '2026-01-01T00:00:00')",
+        )
+        .bind(hs)
+        .execute(&pool)
+        .await
+        .expect("coupon fixture");
+        sqlx::query(
+            "INSERT INTO ibkr_transfers (transfer_date, amount_hkd, from_account_id, \
+             broker_account_id, created_at) VALUES \
+             ('2026-06-02', 131000, ?, ?, '2026-01-01T00:00:00')",
+        )
+        .bind(hs)
+        .bind(broker)
+        .execute(&pool)
+        .await
+        .expect("transfer fixture");
+        sqlx::raw_sql(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('tmp', 'HKD', 'bank', 0, 0, 99, \
+             '2026-01-01T00:00:00');
+             DELETE FROM cash_accounts WHERE label = 'tmp';",
+        )
+        .execute(&pool)
+        .await
+        .expect("tmp fixture");
+        // The deleted 'tmp' row leaves the AUTOINCREMENT mark past max(id).
+        let old_seq: i64 =
+            sqlx::query_scalar("SELECT seq FROM sqlite_sequence WHERE name = 'cash_accounts'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let max_id: i64 = sqlx::query_scalar("SELECT MAX(id) FROM cash_accounts")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(old_seq > max_id);
+
+        apply_versions(&pool, 37, 36).await;
+
+        // Every child reference survives the drop/rename — none nulled.
+        let refs: (Option<i64>, Option<i64>) = sqlx::query_as(
+            "SELECT debited_account_id, credited_account_id FROM deposits WHERE label = 'd'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(refs, (Some(hs), Some(hs)));
+        let div: Option<i64> =
+            sqlx::query_scalar("SELECT credited_account_id FROM dividends WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(div, Some(hs));
+        let coupon: Option<i64> =
+            sqlx::query_scalar("SELECT credited_account_id FROM bond_coupons WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(coupon, Some(hs));
+        let transfer: (Option<i64>, Option<i64>) =
+            sqlx::query_as("SELECT from_account_id, broker_account_id FROM ibkr_transfers")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(transfer, (Some(hs), Some(broker)));
+
+        let violations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_foreign_key_check")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(violations, 0);
+        let fk_on: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(fk_on, 1);
+
+        // The widened CHECK accepts an HKD card, still refuses a USD one.
+        sqlx::query(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('信用卡', 'HKD', 'card', -12000, 0, 11, \
+             '2026-01-01T00:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .expect("HKD card row");
+        let err = sqlx::query(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('USD card', 'USD', 'card', 0, 0, 12, \
+             '2026-01-01T00:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .expect_err("USD card refused");
+        assert!(err.to_string().contains("CHECK"));
+
+        // New ids continue past the pre-rebuild high-water mark.
+        let next_id: i64 = sqlx::query_scalar(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('next', 'HKD', 'bank', 0, 0, 13, \
+             '2026-01-01T00:00:00') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(next_id > old_seq, "{next_id} vs old seq {old_seq}");
+    }
+
     #[tokio::test]
     async fn migration_0032_leaves_fresh_db_timestamps_uniform() {
         let pool = unmigrated_memory().await;

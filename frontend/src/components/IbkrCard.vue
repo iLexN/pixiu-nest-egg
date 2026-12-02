@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type CashAccount, type IbkrBlock } from '../api'
+import { api, isHkdBankAccount, type CashAccount, type IbkrBlock } from '../api'
 import { fmtMoney, fmtPercent, signClass, todayIso } from '../format'
 import { usePage } from '../page'
 
@@ -64,9 +64,7 @@ const transferDraft = ref({
 
 /** The transfer source select offers HKD bank accounts only — the backend
  * enforces the same rule. */
-const hkdBanks = computed(() =>
-  bankAccounts.value.filter((a) => a.role === 'bank' && a.currency === 'HKD'),
-)
+const hkdBanks = computed(() => bankAccounts.value.filter(isHkdBankAccount))
 const selectedSource = computed(() =>
   hkdBanks.value.find((a) => a.id === transferDraft.value.from_account_id),
 )

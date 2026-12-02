@@ -49,8 +49,9 @@ BondsView (債券 → 總覽)
   → 收訖 on an active bond's principal → POST /api/bonds/:id/receive
       → UPDATE bonds SET received_at (+ credited_account_id/credited_amount
         when 存入活期 is picked)
-      → UPDATE cash_accounts amount += credited — the chosen account_id or
-        the HKD default receipt account (不存入 sends bank_in: false)
+      → UPDATE cash_accounts amount += credited — the chosen HKD bank
+        account_id or the HKD default receipt account (不存入 sends
+        bank_in: false)
       → INSERT the bond-end:<id> adjustment month_item for the maturity
         month at the credited amount — the principal when nothing was
         credited (不存入 or no default account) — (an already-stored keyed
@@ -90,7 +91,7 @@ Coupon receipt is per-coupon (each 付息日's `received_amount`); bond 收訖 c
 收訖 on a pending row
   → PATCH /api/coupons/:id { received_amount, account_id? }
   → status becomes RECEIVED; variance = received − expected shows
-  → banks the amount into the chosen or default HKD cash_accounts row
+  → banks the amount into the chosen or default HKD bank account row
     (不存入 sends bank_in: false) and records the coupon:<id> adjustment
     month_item for the pay month
 ```

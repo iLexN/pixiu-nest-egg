@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   api,
+  isHkdBankAccount,
   type Bond,
   type BondCoupon,
   type BondSummary,
@@ -17,10 +18,9 @@ import { usePage } from '../page'
 const summary = ref<BondSummary | null>(null)
 const accounts = ref<CashAccount[]>([])
 
-/** HKD cash accounts a bond receipt can bank into. */
-const cashAccounts = computed(() =>
-  accounts.value.filter((account) => account.currency === 'HKD'),
-)
+/** HKD bank accounts a bond receipt can bank into — cards and the IBKR HKD
+ *  broker are never 存入活期 targets. */
+const cashAccounts = computed(() => accounts.value.filter(isHkdBankAccount))
 
 /** The HKD default receipt account, or none (preselects 不存入). */
 const defaultHkdAccount = computed(() =>

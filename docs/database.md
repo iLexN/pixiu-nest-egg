@@ -256,16 +256,16 @@ The manual 資產 Overview cells as rows: `label`, `liquidity` (`short`/`long`, 
 
 ### `cash_accounts`
 
-One row per cash account: the 活期 bank rows (HS, 渣打) plus the IBKR broker cash in each currency.
+One row per cash account: the 活期 bank rows (HS, 渣打), card liabilities such as 信用卡, plus the IBKR broker cash in each currency. Migration 0037 widened the `role` CHECK via a rebuild that ran outside sqlx's per-migration transaction (`-- no-transaction`, `PRAGMA foreign_keys` toggled around its own transaction) so the DROP TABLE could not fire `ON DELETE SET NULL` on the deposits/coupon/dividend/transfer references.
 
 | Column | Meaning |
 |---|---|
 | `id` | Internal account ID; the cash `manual_assets` rows kept their ids on migration |
 | `label` | Display name, unique |
 | `currency` | `HKD` or `USD` |
-| `role` | `bank` (活期) or `broker` (IBKR cash); bank accounts are HKD-only |
+| `role` | `bank` (活期), `card` (活期 liability, e.g. 信用卡 — may hold a negative amount) or `broker` (IBKR cash); bank and card accounts are HKD-only |
 | `amount` | Current balance in the account's currency |
-| `is_default_receipt` | `1` marks the bank-in target for the currency — at most one default per currency |
+| `is_default_receipt` | `1` marks the bank-in target for the currency — at most one default per currency, and the HKD default must be a `bank` account |
 | `sort_order` | Display order |
 | `updated_at` | Last write timestamp |
 

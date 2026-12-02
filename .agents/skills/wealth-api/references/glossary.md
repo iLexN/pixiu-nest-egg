@@ -11,8 +11,9 @@ Canonical meanings for terms in API responses. Chinese labels are canonical; the
 | 定期 | Time deposit; active until principal 收訖. Status `active|ended`. |
 | 債券 | Bond; active until principal 收訖, not maturity date. Status `active|matured`. |
 | Coupon | A bond's scheduled interest with `pay_date`; 待定 until its rate is fixed. |
-| 活期 | Demand money — only `bank` cash accounts (HS, 渣打, HKD). IBKR broker cash is NOT 活期. |
-| Cash account | Stored balance — role `bank` (活期) or `broker` (IBKR HKD/USD). |
+| 活期 | Demand money — the non-broker HKD cash accounts netted: `bank` deposits (HS, 渣打) plus `card` liabilities (信用卡); a negative card balance subtracts what is owed. IBKR broker cash is NOT 活期. |
+| Cash account | Stored balance — role `bank` (活期), `card` (活期 liability) or `broker` (IBKR HKD/USD). |
+| 信用卡 | Card liability cash account — balance entered negative (minus = owed). Never a default-receipt or bank-in target (HKD receipts bank into `bank` accounts only) and never a 調撥 source; paid down by 調撥 into it. Paid in full after payday, so ~0 at 月初 measurements — 月結 unaffected. |
 | 轉入 | IBKR transfer — moves HKD bank → IBKR broker account. |
 | 派息 | Dividend — `estimated_amount` while pending, `received_amount` once paid (net of US withholding tax). US dividends stay inside IBKR, never count as month 利息. |
 | 總買入成本 | Σ BUY totals for a stock; SELLs never reduce it. |

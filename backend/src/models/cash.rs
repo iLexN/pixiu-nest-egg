@@ -27,12 +27,14 @@ impl Currency {
     }
 }
 
-/// `bank` = a 活期 account (HKD only); `broker` = the IBKR cash in that
-/// currency.
+/// `bank` = a 活期 deposit account (HKD only); `card` = a 活期 liability such
+/// as 信用卡 (HKD only, negative amount = owed); `broker` = the IBKR cash in
+/// that currency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CashRole {
     Bank,
+    Card,
     Broker,
 }
 
@@ -40,6 +42,7 @@ impl CashRole {
     pub fn as_str(self) -> &'static str {
         match self {
             CashRole::Bank => "bank",
+            CashRole::Card => "card",
             CashRole::Broker => "broker",
         }
     }
@@ -47,6 +50,7 @@ impl CashRole {
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "bank" => Some(CashRole::Bank),
+            "card" => Some(CashRole::Card),
             "broker" => Some(CashRole::Broker),
             _ => None,
         }
@@ -105,10 +109,10 @@ pub struct NewCashAccount {
     pub is_default_receipt: Option<bool>,
 }
 
-/// `POST /api/cash-accounts/moves` body: a 活期調撥 of `amount` HKD from one
-/// bank account to another.
+/// `POST /api/cash-accounts/moves` body: a 活期調撥 of `amount` HKD from a
+/// bank account to a bank or card account.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct NewBankMove {
+pub struct NewCashMove {
     pub from_account_id: i64,
     pub to_account_id: i64,
     pub amount: f64,

@@ -32,7 +32,7 @@ Append `| python3 -m json.tool` only when you want pretty output — compact JSO
 | Open-ended ("how am I doing") | `GET /api/export/analysis` — the snapshot built for AI consumption; start here |
 | Headline wealth, allocation, targets | `GET /api/overview` |
 | Holdings / unrealized P·L | `GET /api/summary?market=HK` and `?market=US` (per-stock rows, sector rollup, totals, `excluded_codes`); `GET /api/stocks?market=` raw list; `GET /api/summary/yearly` yearly sheet; `GET /api/trades` trade history |
-| Cash | `GET /api/cash-accounts` (`bank` = 活期; `broker` = IBKR); `GET /api/ibkr` IBKR block; `GET /api/ibkr/transfers` transfer log |
+| Cash | `GET /api/cash-accounts` (`bank`/`card` = 活期; `broker` = IBKR); `GET /api/ibkr` IBKR block; `GET /api/ibkr/transfers` transfer log |
 | Upcoming & pending money | `GET /api/deposits?status=active` + `/api/deposits/summary`; `GET /api/bonds?status=active` + `/api/bonds/summary`; `GET /api/coupons`; `GET /api/dividends?status=pending` + `/api/dividends/summary`; `GET /api/aia/summary` |
 | Spending / a month / savings | `GET /api/months?year=YYYY`, `GET /api/months/{ym}` (e.g. `2025-11`), `GET /api/months/summary` |
 | Cash forecast | `GET /api/forecast` |

@@ -68,7 +68,7 @@ pub(crate) async fn totals_input_with(
     let mpf_balance = mpf_totals(&mpf_facts, today, None, None).now;
 
     let manual_assets_sum = crate::store::manual_assets::sum(pool).await?;
-    let cash_sum = crate::store::cash_accounts::bank_sum(pool).await?;
+    let cash_sum = crate::store::cash_accounts::demand_sum(pool).await?;
 
     // The 開心Pool chain reads stored figures only — no live fill (which is
     // what this very function is computing).

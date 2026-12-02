@@ -6,7 +6,7 @@ use sqlx::SqlitePool;
 
 use crate::calc::FieldError;
 use crate::models::{
-    CashAccount, CashAccountPatch, CashRole, Currency, NewBankMove, NewCashAccount,
+    CashAccount, CashAccountPatch, CashRole, Currency, NewCashAccount, NewCashMove,
 };
 use crate::service::{ServiceError, cash_movement};
 use crate::store::{StoreError, cash_accounts, now_timestamp};
@@ -16,20 +16,32 @@ fn validate(
     currency: Currency,
     role: CashRole,
     amount: f64,
+    is_default_receipt: bool,
 ) -> Result<String, ServiceError> {
     let mut errors = Vec::new();
     let label = label.trim();
     if label.is_empty() {
         errors.push(FieldError::new("label", "label is required"));
     }
-    if !amount.is_finite() || amount < 0.0 {
+    if !amount.is_finite() {
+        errors.push(FieldError::new("amount", "amount must be a finite number"));
+    } else if amount < 0.0 && role != CashRole::Card {
         errors.push(FieldError::new(
             "amount",
             "amount must be a non-negative number",
         ));
     }
-    if role == CashRole::Bank && currency != Currency::Hkd {
-        errors.push(FieldError::new("currency", "bank accounts must be HKD"));
+    if role != CashRole::Broker && currency != Currency::Hkd {
+        errors.push(FieldError::new(
+            "currency",
+            "bank and card accounts must be HKD",
+        ));
+    }
+    if is_default_receipt && currency == Currency::Hkd && role != CashRole::Bank {
+        errors.push(FieldError::new(
+            "is_default_receipt",
+            "the HKD default receipt account must be a bank account",
+        ));
     }
     if errors.is_empty() {
         Ok(label.to_string())
@@ -40,7 +52,13 @@ fn validate(
 
 pub async fn create(pool: &SqlitePool, body: &NewCashAccount) -> Result<CashAccount, ServiceError> {
     let amount = body.amount.unwrap_or(0.0);
-    let label = validate(&body.label, body.currency, body.role, amount)?;
+    let label = validate(
+        &body.label,
+        body.currency,
+        body.role,
+        amount,
+        body.is_default_receipt.unwrap_or(false),
+    )?;
     let sort_order = cash_accounts::next_sort_order(pool).await?;
     let id = cash_accounts::insert(
         pool,
@@ -65,11 +83,15 @@ pub async fn update(
     let currency = patch.currency.unwrap_or(existing.currency);
     let role = patch.role.unwrap_or(existing.role);
     let amount = patch.amount.unwrap_or(existing.amount);
+    let is_default_receipt = patch
+        .is_default_receipt
+        .unwrap_or(existing.is_default_receipt);
     let label = validate(
         patch.label.as_deref().unwrap_or(&existing.label),
         currency,
         role,
         amount,
+        is_default_receipt,
     )?;
     cash_accounts::update(
         pool,
@@ -78,9 +100,7 @@ pub async fn update(
         currency,
         role,
         amount,
-        patch
-            .is_default_receipt
-            .unwrap_or(existing.is_default_receipt),
+        is_default_receipt,
         existing.sort_order,
     )
     .await?;
@@ -93,12 +113,13 @@ pub async fn remove(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
     Ok(())
 }
 
-/// 活期調撥: move `amount` from one HKD bank account to another in one
-/// transaction and return both, source first. Records nothing — the 活期
-/// total is unchanged, and the undo is a move the other way.
-pub async fn bank_move(
+/// 活期調撥: move `amount` from an HKD bank account to an HKD bank or card
+/// account in one transaction and return both, source first — a move to a
+/// card pays the debt down. Records nothing — the 活期 total is unchanged,
+/// and the undo is a move the other way.
+pub async fn cash_move(
     pool: &SqlitePool,
-    body: &NewBankMove,
+    body: &NewCashMove,
 ) -> Result<Vec<CashAccount>, ServiceError> {
     let mut errors = Vec::new();
     if !body.amount.is_finite() || body.amount <= 0.0 {
@@ -118,6 +139,8 @@ pub async fn bank_move(
     }
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
+    let to = cash_accounts::load_one(&mut *tx, body.to_account_id).await?;
+    cash_movement::require_hkd_bank_or_card(&to, "to_account_id")?;
     let from = cash_movement::debit_bank(
         &mut tx,
         body.from_account_id,
@@ -127,8 +150,6 @@ pub async fn bank_move(
         &now,
     )
     .await?;
-    let to = cash_accounts::load_one(&mut *tx, body.to_account_id).await?;
-    cash_movement::require_hkd_bank(&to, "to_account_id")?;
     cash_accounts::add_amount(&mut tx, to.id, body.amount, &now).await?;
     let accounts = vec![
         cash_accounts::load_one(&mut *tx, from.id).await?,
@@ -160,12 +181,28 @@ mod tests {
         .id
     }
 
+    async fn card(pool: &SqlitePool, label: &str, amount: f64) -> i64 {
+        create(
+            pool,
+            &NewCashAccount {
+                label: label.to_string(),
+                currency: Currency::Hkd,
+                role: CashRole::Card,
+                amount: Some(amount),
+                is_default_receipt: None,
+            },
+        )
+        .await
+        .expect("seed card")
+        .id
+    }
+
     async fn balance(pool: &SqlitePool, id: i64) -> f64 {
         cash_accounts::load_one(pool, id).await.unwrap().amount
     }
 
-    fn mv(from: i64, to: i64, amount: f64) -> NewBankMove {
-        NewBankMove {
+    fn mv(from: i64, to: i64, amount: f64) -> NewCashMove {
+        NewCashMove {
             from_account_id: from,
             to_account_id: to,
             amount,
@@ -194,7 +231,7 @@ mod tests {
         let hs = bank(&pool, "HS", 30000.0).await;
         let sc = bank(&pool, "渣打", 1549.01).await;
 
-        let accounts = bank_move(&pool, &mv(hs, sc, 10000.0)).await.unwrap();
+        let accounts = cash_move(&pool, &mv(hs, sc, 10000.0)).await.unwrap();
 
         let ids: Vec<i64> = accounts.iter().map(|a| a.id).collect();
         assert_eq!(ids, [hs, sc]);
@@ -210,8 +247,8 @@ mod tests {
         let hs = bank(&pool, "HS", 30000.0).await;
         let sc = bank(&pool, "渣打", 1549.01).await;
 
-        bank_move(&pool, &mv(hs, sc, 10000.0)).await.unwrap();
-        bank_move(&pool, &mv(sc, hs, 10000.0)).await.unwrap();
+        cash_move(&pool, &mv(hs, sc, 10000.0)).await.unwrap();
+        cash_move(&pool, &mv(sc, hs, 10000.0)).await.unwrap();
 
         // Stored REAL is never rounded, so 1549.01 + 10000 − 10000 may
         // differ in the last bit.
@@ -225,7 +262,7 @@ mod tests {
         let hs = bank(&pool, "HS", 5000.0).await;
         let sc = bank(&pool, "渣打", 100.0).await;
 
-        let err = bank_move(&pool, &mv(hs, sc, 8000.0)).await.unwrap_err();
+        let err = cash_move(&pool, &mv(hs, sc, 8000.0)).await.unwrap_err();
 
         assert_eq!(fields(err), ["amount"]);
         assert_eq!(balance(&pool, hs).await, 5000.0);
@@ -239,7 +276,7 @@ mod tests {
         let broker = hkd_broker(&pool).await;
         let broker_before = balance(&pool, broker).await;
 
-        let err = bank_move(&pool, &mv(hs, broker, 1000.0)).await.unwrap_err();
+        let err = cash_move(&pool, &mv(hs, broker, 1000.0)).await.unwrap_err();
 
         assert_eq!(fields(err), ["to_account_id"]);
         assert_eq!(balance(&pool, hs).await, 5000.0);
@@ -252,7 +289,7 @@ mod tests {
         let hs = bank(&pool, "HS", 5000.0).await;
         let broker = hkd_broker(&pool).await;
 
-        let err = bank_move(&pool, &mv(broker, hs, 1000.0)).await.unwrap_err();
+        let err = cash_move(&pool, &mv(broker, hs, 1000.0)).await.unwrap_err();
 
         assert_eq!(fields(err), ["from_account_id"]);
         assert_eq!(balance(&pool, hs).await, 5000.0);
@@ -263,7 +300,7 @@ mod tests {
         let pool = connect_memory().await.unwrap();
         let hs = bank(&pool, "HS", 5000.0).await;
 
-        let err = bank_move(&pool, &mv(hs, hs, 1000.0)).await.unwrap_err();
+        let err = cash_move(&pool, &mv(hs, hs, 1000.0)).await.unwrap_err();
 
         assert_eq!(fields(err), ["to_account_id"]);
         assert_eq!(balance(&pool, hs).await, 5000.0);
@@ -276,7 +313,7 @@ mod tests {
         let sc = bank(&pool, "渣打", 100.0).await;
 
         for amount in [0.0, -1.0, f64::NAN] {
-            let err = bank_move(&pool, &mv(hs, sc, amount)).await.unwrap_err();
+            let err = cash_move(&pool, &mv(hs, sc, amount)).await.unwrap_err();
             assert_eq!(fields(err), ["amount"], "amount = {amount}");
         }
         assert_eq!(balance(&pool, hs).await, 5000.0);
@@ -288,13 +325,218 @@ mod tests {
         let pool = connect_memory().await.unwrap();
         let hs = bank(&pool, "HS", 5000.0).await;
 
-        let err = bank_move(&pool, &mv(hs, 9999, 1000.0)).await.unwrap_err();
+        let err = cash_move(&pool, &mv(hs, 9999, 1000.0)).await.unwrap_err();
 
         assert!(
             matches!(err, ServiceError::Store(StoreError::NotFound(_))),
             "got {err:?}"
         );
         assert_eq!(balance(&pool, hs).await, 5000.0);
+    }
+
+    /// A card may hold a negative amount on create and patch; bank and broker
+    /// user-entered amounts stay non-negative.
+    #[tokio::test]
+    async fn negative_amount_is_accepted_for_a_card_only() {
+        let pool = connect_memory().await.unwrap();
+        let card_id = card(&pool, "信用卡", -12000.0).await;
+        assert_eq!(balance(&pool, card_id).await, -12000.0);
+
+        update(
+            &pool,
+            card_id,
+            &CashAccountPatch {
+                amount: Some(-11500.0),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(balance(&pool, card_id).await, -11500.0);
+
+        let err = create(
+            &pool,
+            &NewCashAccount {
+                label: "渣打".to_string(),
+                currency: Currency::Hkd,
+                role: CashRole::Bank,
+                amount: Some(-5.0),
+                is_default_receipt: None,
+            },
+        )
+        .await
+        .expect_err("negative bank");
+        assert_eq!(fields(err), ["amount"]);
+        assert!(
+            cash_accounts::load_all(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .all(|a| a.label != "渣打")
+        );
+
+        let broker = hkd_broker(&pool).await;
+        let broker_before = balance(&pool, broker).await;
+        let err = update(
+            &pool,
+            broker,
+            &CashAccountPatch {
+                amount: Some(-1.0),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("negative broker");
+        assert_eq!(fields(err), ["amount"]);
+        assert_eq!(balance(&pool, broker).await, broker_before);
+    }
+
+    /// Bank and card accounts are HKD-only — a USD card is refused like a USD
+    /// bank.
+    #[tokio::test]
+    async fn a_usd_card_is_rejected_on_currency() {
+        let pool = connect_memory().await.unwrap();
+
+        let err = create(
+            &pool,
+            &NewCashAccount {
+                label: "card".to_string(),
+                currency: Currency::Usd,
+                role: CashRole::Card,
+                amount: Some(-100.0),
+                is_default_receipt: None,
+            },
+        )
+        .await
+        .expect_err("USD card");
+
+        assert_eq!(fields(err), ["currency"]);
+        assert!(
+            cash_accounts::load_all(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .all(|a| a.label != "card")
+        );
+    }
+
+    /// `is_default_receipt` on an HKD non-bank account is refused — a card on
+    /// create and patch, and the IBKR HKD broker on patch; nothing changes.
+    #[tokio::test]
+    async fn a_card_can_never_be_the_default_receipt() {
+        let pool = connect_memory().await.unwrap();
+
+        let err = create(
+            &pool,
+            &NewCashAccount {
+                label: "信用卡".to_string(),
+                currency: Currency::Hkd,
+                role: CashRole::Card,
+                amount: Some(-12000.0),
+                is_default_receipt: Some(true),
+            },
+        )
+        .await
+        .expect_err("default card");
+        assert_eq!(fields(err), ["is_default_receipt"]);
+        assert!(
+            cash_accounts::load_all(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .all(|a| a.role != CashRole::Card)
+        );
+
+        let card_id = card(&pool, "信用卡", -12000.0).await;
+        let err = update(
+            &pool,
+            card_id,
+            &CashAccountPatch {
+                is_default_receipt: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("patch default card");
+        assert_eq!(fields(err), ["is_default_receipt"]);
+        let after = cash_accounts::load_one(&pool, card_id).await.unwrap();
+        assert!(!after.is_default_receipt);
+        assert_eq!(after.amount, -12000.0);
+    }
+
+    /// The IBKR HKD broker can never be the HKD default receipt account; the
+    /// USD broker stays flaggable (it is the USD default from the migration).
+    #[tokio::test]
+    async fn an_hkd_broker_can_never_be_the_default_receipt() {
+        let pool = connect_memory().await.unwrap();
+        let broker = hkd_broker(&pool).await;
+        let before = cash_accounts::load_one(&pool, broker).await.unwrap();
+
+        let err = update(
+            &pool,
+            broker,
+            &CashAccountPatch {
+                is_default_receipt: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("patch default broker");
+        assert_eq!(fields(err), ["is_default_receipt"]);
+        let after = cash_accounts::load_one(&pool, broker).await.unwrap();
+        assert!(!after.is_default_receipt);
+        assert_eq!(after.amount, before.amount);
+
+        let usd_broker = cash_accounts::broker(&pool, Currency::Usd)
+            .await
+            .unwrap()
+            .expect("migrated IBKR USD row")
+            .id;
+        update(
+            &pool,
+            usd_broker,
+            &CashAccountPatch {
+                is_default_receipt: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("USD broker may stay the USD default");
+    }
+
+    /// A move to a card pays the debt down: source and destination shift by
+    /// the amount, the 活期 sum is unchanged.
+    #[tokio::test]
+    async fn a_move_to_a_card_pays_the_debt_down() {
+        let pool = connect_memory().await.unwrap();
+        let hs = bank(&pool, "HS", 30000.0).await;
+        let card_id = card(&pool, "信用卡", -12000.0).await;
+        let sum_before = cash_accounts::demand_sum(&pool).await.unwrap();
+
+        let accounts = cash_move(&pool, &mv(hs, card_id, 12000.0)).await.unwrap();
+
+        let ids: Vec<i64> = accounts.iter().map(|a| a.id).collect();
+        assert_eq!(ids, [hs, card_id]);
+        assert_eq!(accounts[0].amount, 18000.0);
+        assert_eq!(accounts[1].amount, 0.0);
+        assert_eq!(cash_accounts::demand_sum(&pool).await.unwrap(), sum_before);
+    }
+
+    /// A card is never a move source — the request fails on `from_account_id`
+    /// and no balance changes.
+    #[tokio::test]
+    async fn a_card_source_is_rejected_on_from_account_id() {
+        let pool = connect_memory().await.unwrap();
+        let hs = bank(&pool, "HS", 5000.0).await;
+        let card_id = card(&pool, "信用卡", -12000.0).await;
+
+        let err = cash_move(&pool, &mv(card_id, hs, 1000.0))
+            .await
+            .unwrap_err();
+
+        assert_eq!(fields(err), ["from_account_id"]);
+        assert_eq!(balance(&pool, hs).await, 5000.0);
+        assert_eq!(balance(&pool, card_id).await, -12000.0);
     }
 
     /// Candidates are `month_items` rows too, so one count covers both.
@@ -321,7 +563,7 @@ mod tests {
         };
         let before = count().await;
 
-        bank_move(&pool, &mv(hs, sc, 10000.0)).await.unwrap();
+        cash_move(&pool, &mv(hs, sc, 10000.0)).await.unwrap();
 
         assert_eq!(count().await, before);
     }

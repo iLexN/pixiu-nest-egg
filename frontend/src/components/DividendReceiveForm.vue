@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { api, type CashAccount, type Dividend } from '../api'
+import { api, isHkdBankAccount, type CashAccount, type Dividend } from '../api'
 import FieldError from './FieldError.vue'
 import { fmtMoney } from '../format'
 import { usePage } from '../page'
@@ -36,10 +36,13 @@ const { error, busy, reload, run } = usePage(async () => {
     receiptAccounts.value.find((account) => account.is_default_receipt)?.id ?? null
 })
 
-/** Accounts of the dividend's currency: HKD for HK, USD for US. */
+/** Accounts of the dividend's currency: bank-only for HK (HKD receipts bank
+ *  into a bank account); any USD account for US (the IBKR USD broker). */
 const receiptAccounts = computed(() => {
-  const currency = props.dividend.market === 'US' ? 'USD' : 'HKD'
-  return accounts.value.filter((account) => account.currency === currency)
+  if (props.dividend.market === 'US') {
+    return accounts.value.filter((account) => account.currency === 'USD')
+  }
+  return accounts.value.filter(isHkdBankAccount)
 })
 
 watch(

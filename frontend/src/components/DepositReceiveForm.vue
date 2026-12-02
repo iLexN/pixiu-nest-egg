@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { api, type CashAccount, type Deposit } from '../api'
+import { api, isHkdBankAccount, type CashAccount, type Deposit } from '../api'
 import { fmtMoney, todayIso } from '../format'
 import { numOrNull } from '../parse'
 import InlineForm from './InlineForm.vue'
@@ -13,10 +13,9 @@ const props = defineProps<{
 
 const emit = defineEmits<{ saved: [Deposit]; cancelled: [] }>()
 
-/** HKD cash accounts a deposit can bank into. */
-const cashAccounts = computed(() =>
-  props.accounts.filter((account) => account.currency === 'HKD'),
-)
+/** HKD bank accounts a deposit can bank into — cards and the IBKR HKD
+ *  broker are never 存入活期 targets. */
+const cashAccounts = computed(() => props.accounts.filter(isHkdBankAccount))
 
 /** Bank code → the cash account label it deposits into. */
 const BANK_ASSET_LABELS: Record<string, string> = { SC: '渣打', HS: 'HS' }

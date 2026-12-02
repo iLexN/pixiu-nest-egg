@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   api,
   type AppSettings,
@@ -299,13 +299,27 @@ const accountDraft = ref<{
   is_default_receipt: false,
 })
 
-// Bank accounts are HKD-only; snap the currency back when the role flips.
+// Bank and card accounts are HKD-only; snap the currency back when the role
+// flips. The HKD 預設收款 must be a bank account — unflag it while the draft
+// is an HKD non-bank (a card, or the broker in HKD).
+const hkdNonBankDraft = computed(
+  () => accountDraft.value.currency === 'HKD' && accountDraft.value.role !== 'bank',
+)
 watch(
   () => accountDraft.value.role,
   (role) => {
-    if (role === 'bank') accountDraft.value.currency = 'HKD'
+    if (role === 'bank' || role === 'card') accountDraft.value.currency = 'HKD'
   },
 )
+watch(hkdNonBankDraft, (invalid) => {
+  if (invalid) accountDraft.value.is_default_receipt = false
+})
+
+const accountRoleLabels: Record<CashRole, string> = {
+  bank: '銀行',
+  card: '信用卡',
+  broker: '券商',
+}
 
 function startAccountEdit(account: CashAccount | 'new') {
   editingAccount.value = account
@@ -377,7 +391,7 @@ onMounted(reload)
           <tr v-for="account in accounts" :key="account.id">
             <td>{{ account.label }}</td>
             <td>{{ account.currency }}</td>
-            <td>{{ account.role === 'bank' ? '銀行' : '券商' }}</td>
+            <td>{{ accountRoleLabels[account.role] }}</td>
             <td class="num">{{ fmtMoney(account.amount) }}</td>
             <td>{{ account.is_default_receipt ? '✓' : '' }}</td>
             <td class="row-actions">
@@ -413,13 +427,19 @@ onMounted(reload)
           幣別
           <select v-model="accountDraft.currency">
             <option value="HKD">HKD</option>
-            <option value="USD" :disabled="accountDraft.role === 'bank'">USD</option>
+            <option
+              value="USD"
+              :disabled="accountDraft.role === 'bank' || accountDraft.role === 'card'"
+            >
+              USD
+            </option>
           </select>
         </label>
         <label>
           類型
           <select v-model="accountDraft.role">
             <option value="bank">銀行</option>
+            <option value="card">信用卡</option>
             <option value="broker">券商</option>
           </select>
         </label>
@@ -432,9 +452,14 @@ onMounted(reload)
             inputmode="decimal"
             required
           />
+          <small v-if="accountDraft.role === 'card'" class="muted">卡數以負數輸入</small>
         </label>
         <label class="checkbox">
-          <input v-model="accountDraft.is_default_receipt" type="checkbox" />
+          <input
+            v-model="accountDraft.is_default_receipt"
+            type="checkbox"
+            :disabled="hkdNonBankDraft"
+          />
           預設收款
         </label>
       </InlineForm>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { api, type CashAccount, type Deposit, type ForecastItem } from '../api'
+import { api, isHkdBankAccount, type CashAccount, type Deposit, type ForecastItem } from '../api'
 import FieldError from './FieldError.vue'
 import DateInput from './DateInput.vue'
 import { fmtMoney, todayIso } from '../format'
@@ -50,9 +50,7 @@ const debitTouched = ref(false)
 
 // A form instance: the loader fetches the 扣自 accounts; `busy` gates submit.
 const { error, busy, reload, run } = usePage(async () => {
-  debitAccounts.value = (await api.listCashAccounts()).filter(
-    (account) => account.currency === 'HKD' && account.role === 'bank',
-  )
+  debitAccounts.value = (await api.listCashAccounts()).filter(isHkdBankAccount)
   if (!debitTouched.value) debitAccountId.value = defaultDebitAccount()
 })
 

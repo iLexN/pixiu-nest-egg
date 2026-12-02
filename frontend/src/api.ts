@@ -71,7 +71,7 @@ export type FxRate = S['FxRate']
 export type FxRateEntry = S['FxRateEntry']
 export type NewCashAccount = S['NewCashAccount']
 export type CashAccountPatch = S['CashAccountPatch']
-export type NewBankMove = S['NewBankMove']
+export type NewCashMove = S['NewCashMove']
 export type FieldError = S['FieldError']
 export type Stock = S['Stock']
 export type Trade = S['Trade']
@@ -200,6 +200,12 @@ export function toApiError(err: unknown): ApiError {
   return err instanceof ApiError
     ? err
     : new ApiError(0, (err as Error).message ?? 'request failed', [])
+}
+
+/** HKD `bank` accounts — the only 存入活期 targets and the only 扣自 / 轉入 /
+ *  調撥 sources; cards and the IBKR HKD broker never qualify. */
+export function isHkdBankAccount(account: CashAccount): boolean {
+  return account.currency === 'HKD' && account.role === 'bank'
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -504,7 +510,7 @@ export const api = {
     return request(`/cash-accounts/${id}`, { method: 'DELETE' })
   },
   /** 活期調撥: both accounts after the move, source first. */
-  bankMove(body: NewBankMove): Promise<CashAccount[]> {
+  cashMove(body: NewCashMove): Promise<CashAccount[]> {
     return request('/cash-accounts/moves', { method: 'POST', body: JSON.stringify(body) })
   },
   listFxRates(): Promise<FxRate[]> {

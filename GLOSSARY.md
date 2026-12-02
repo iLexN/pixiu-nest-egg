@@ -71,10 +71,10 @@ _Avoid_: pending, unknown
 differences; individual transactions are never logged.
 _Avoid_: monthly statement, transaction log
 
-**月初 (start_cash)**: 月初出糧後 — the 活期 bank total measured right after
+**月初 (start_cash)**: 月初出糧後 — the 活期 total measured right after
 payday salary lands.
 
-**月尾 (end_cash)**: 月尾出糧前 — the bank total just before the next payday;
+**月尾 (end_cash)**: 月尾出糧前 — the 活期 total just before the next payday;
 derived as next month's 月初 − this month's salary unless `end_cash_override`
 is stored.
 
@@ -196,13 +196,20 @@ month-item side effects.
 
 ## Cash & accounts
 
-**活期**: demand-account money — only the `bank` cash accounts (HS, 渣打)
-behind 月初 (HKD-only); IBKR broker cash is not 活期.
+**活期**: demand-account money — the non-broker HKD cash accounts netted:
+`bank` deposits (HS, 渣打) plus `card` liabilities (信用卡); a negative card
+balance subtracts what is owed. IBKR broker cash is not 活期.
 _Avoid_: checking, savings
 
-**Cash account**: a stored money balance — role `bank` (HKD, e.g. HS/渣打) or
-`broker` (IBKR HKD/USD); the umbrella term covering 活期 and IBKR broker
-cash.
+**Cash account**: a stored money balance — role `bank` (HKD, e.g. HS/渣打),
+`card` (HKD liability, e.g. 信用卡) or `broker` (IBKR HKD/USD); the umbrella
+term covering 活期 and IBKR broker cash.
+
+**信用卡**: a card liability cash account — the balance is entered negative
+(minus = 欠款 owed). Never a 預設收款 or 存入活期 target — a refund is
+entered by editing the balance — and never a 調撥 source; paying it down is
+a 調撥 into it. Paid in full right after payday, so it reads ~0 at every
+月初 measurement and the 月結 is unaffected.
 
 **Cash movement**: a recorded change to a Cash account caused by a money
 event — a 收訖 credit, a 定期 placement debit, an IBKR 轉入, or a US trade
@@ -218,10 +225,11 @@ broker account atomically; log-only rows (no `from_account_id`) never suggest
 month items.
 _Avoid_: deposit, funding
 
-**活期調撥**: a move of HKD between two 活期 bank accounts (e.g. HS → 渣打);
-the source loses exactly what the destination gains, and a move larger than
-the source balance is refused. The 活期 total is unchanged, so nothing is
-recorded and no month item is suggested; the undo is a 調撥 back.
+**活期調撥**: a move of HKD out of a 活期 bank account into another bank or
+card account (e.g. HS → 渣打, HS → 信用卡); the source loses exactly what the
+destination gains, and a move larger than the source balance is refused.
+The 活期 total is unchanged, so nothing is recorded and no month item is
+suggested; the undo is a 調撥 back.
 _Avoid_: transfer, 轉入
 
 **Manual asset (資產)**: a non-cash stored balance (e.g. Irene, HS人壽) with

@@ -11,7 +11,10 @@ use crate::store::{Credit, StoreError};
 
 /// Pick the account a receipt banks into: the caller's explicit choice first,
 /// else the currency's default-receipt account. `bank_in == false` and no
-/// default both mean no credit.
+/// default both mean no credit. An explicit `account_id` must name an account
+/// in the receipt's currency. The credited account — explicit or default —
+/// must be a `bank` for HKD: a card or the IBKR HKD broker is never a 存入活期
+/// target.
 async fn choose(
     conn: &mut sqlx::SqliteConnection,
     currency: Currency,
@@ -38,14 +41,21 @@ async fn choose(
             None => return Ok(None),
         },
     };
+    if currency == Currency::Hkd && account.role != CashRole::Bank {
+        return Err(ServiceError::Validation(vec![FieldError::new(
+            "account_id",
+            "HKD receipts must bank into a bank account",
+        )]));
+    }
     Ok(Some(Credit {
         account_id: account.id,
         amount,
     }))
 }
 
-/// Apply a receipt's credit: choose the account per [`choose`], add the
-/// amount there, and return the `Credit` for the caller to record.
+/// Apply a receipt's credit: choose the account per [`choose`] — an explicit
+/// HKD target must be a `bank` account — add the amount there, and return the
+/// `Credit` for the caller to record.
 pub async fn credit(
     conn: &mut sqlx::SqliteConnection,
     currency: Currency,
@@ -114,17 +124,44 @@ pub async fn shift(
     }
 }
 
-/// The 活期 rule every bank leg shares: `Err(Validation)` on `field` unless
-/// the account is a `bank` in HKD.
-pub fn require_hkd_bank(account: &CashAccount, field: &str) -> Result<(), ServiceError> {
-    if account.role == CashRole::Bank && account.currency == Currency::Hkd {
+/// `Err(Validation)` on `field` unless the account's role is in `roles` and
+/// its currency is HKD — the shared body of the 活期 leg checks.
+fn require_hkd_roles(
+    account: &CashAccount,
+    roles: &[CashRole],
+    field: &str,
+    message: &str,
+) -> Result<(), ServiceError> {
+    if roles.contains(&account.role) && account.currency == Currency::Hkd {
         Ok(())
     } else {
         Err(ServiceError::Validation(vec![FieldError::new(
-            field,
-            "must be an HKD bank account",
+            field, message,
         )]))
     }
+}
+
+/// The 活期 rule every bank leg shares: `Err(Validation)` on `field` unless
+/// the account is a `bank` in HKD.
+pub fn require_hkd_bank(account: &CashAccount, field: &str) -> Result<(), ServiceError> {
+    require_hkd_roles(
+        account,
+        &[CashRole::Bank],
+        field,
+        "must be an HKD bank account",
+    )
+}
+
+/// The 調撥 destination's wider rule: `Err(Validation)` on `field` unless the
+/// account is a `bank` or `card` in HKD — a move to a card pays the debt
+/// down.
+pub fn require_hkd_bank_or_card(account: &CashAccount, field: &str) -> Result<(), ServiceError> {
+    require_hkd_roles(
+        account,
+        &[CashRole::Bank, CashRole::Card],
+        field,
+        "must be an HKD bank or card account",
+    )
 }
 
 /// Debit an HKD bank account for a placement or 轉入 source: the account must
@@ -328,6 +365,106 @@ mod tests {
         reverse(&mut conn, credit, NOW).await.unwrap();
         drop(conn);
         assert_eq!(amount(&pool, sc).await, 0.0);
+    }
+
+    /// HKD 存入活期 is bank-only: an explicit `account_id` naming a card or
+    /// the IBKR HKD broker is rejected on `account_id` with no balance
+    /// change.
+    #[tokio::test]
+    async fn hkd_credit_rejects_card_and_broker_targets() {
+        let pool = connect_memory().await.expect("memory db");
+        let sort: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM cash_accounts")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let card: i64 = sqlx::query_scalar(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('信用卡', 'HKD', 'card', -12000.0, 0, ?, ?) \
+             RETURNING id",
+        )
+        .bind(sort)
+        .bind(NOW)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let hkd_broker: i64 = sqlx::query_scalar(
+            "SELECT id FROM cash_accounts WHERE role = 'broker' AND currency = 'HKD'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let broker_before = amount(&pool, hkd_broker).await;
+        let mut conn = pool.acquire().await.unwrap();
+
+        for target in [card, hkd_broker] {
+            let err = credit(&mut conn, Currency::Hkd, 500.0, true, Some(target), NOW)
+                .await
+                .expect_err("non-bank target rejected");
+            let ServiceError::Validation(errors) = err else {
+                panic!("expected Validation, got {err:?}")
+            };
+            assert_eq!(errors[0].field, "account_id");
+        }
+        drop(conn);
+        assert_eq!(amount(&pool, card).await, -12000.0);
+        assert_eq!(amount(&pool, hkd_broker).await, broker_before);
+    }
+
+    /// The bank-only rule holds for the currency default too: a corrupt row
+    /// flagging a card as the HKD default still fails on `account_id` and
+    /// credits nothing.
+    #[tokio::test]
+    async fn hkd_credit_rejects_a_non_bank_default() {
+        let pool = connect_memory().await.expect("memory db");
+        let sort: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM cash_accounts")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let card: i64 = sqlx::query_scalar(
+            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
+             sort_order, updated_at) VALUES ('信用卡', 'HKD', 'card', -12000.0, 1, ?, ?) \
+             RETURNING id",
+        )
+        .bind(sort)
+        .bind(NOW)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+
+        let err = credit(&mut conn, Currency::Hkd, 500.0, true, None, NOW)
+            .await
+            .expect_err("non-bank default rejected");
+        let ServiceError::Validation(errors) = err else {
+            panic!("expected Validation, got {err:?}")
+        };
+        assert_eq!(errors[0].field, "account_id");
+        drop(conn);
+        assert_eq!(amount(&pool, card).await, -12000.0);
+    }
+
+    /// USD receipts keep the currency-only rule — a US dividend may name the
+    /// IBKR USD broker account.
+    #[tokio::test]
+    async fn usd_credit_may_name_the_usd_broker() {
+        let pool = connect_memory().await.expect("memory db");
+        let usd_broker: i64 = sqlx::query_scalar(
+            "SELECT id FROM cash_accounts WHERE role = 'broker' AND currency = 'USD'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let broker_before = amount(&pool, usd_broker).await;
+        let mut conn = pool.acquire().await.unwrap();
+
+        let credit = credit(&mut conn, Currency::Usd, 50.0, true, Some(usd_broker), NOW)
+            .await
+            .unwrap();
+        assert_eq!(credit.map(|c| c.account_id), Some(usd_broker));
+        drop(conn);
+        assert_eq!(amount(&pool, usd_broker).await, broker_before + 50.0);
     }
 
     /// `bank_in = false` never credits.

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { api, type ForecastResponse, type OverviewResponse } from '../api'
+import { api, isHkdBankAccount, type ForecastResponse, type OverviewResponse } from '../api'
 import EditableAmountCell from '../components/EditableAmountCell.vue'
 import ForecastGrid from '../components/ForecastGrid.vue'
 import IbkrCard from '../components/IbkrCard.vue'
@@ -48,23 +48,27 @@ const moveTo = ref<number | null>(null)
 const moveAmount = ref<number | ''>('')
 
 const cashRows = computed(() => data.value?.semi_liquid.cash_rows ?? [])
+/** A 調撥 source must be a bank row — cards are pay-down destinations only. */
+const sourceRows = computed(() => cashRows.value.filter(isHkdBankAccount))
 
 function openMove() {
   const rows = cashRows.value
-  moveFrom.value = rows[0]?.id ?? null
-  moveTo.value = rows.length === 2 ? rows[1].id : null
+  moveFrom.value = sourceRows.value[0]?.id ?? null
+  moveTo.value =
+    rows.length === 2 ? (rows.find((row) => row.id !== moveFrom.value)?.id ?? null) : null
   moveAmount.value = ''
   moveOpen.value = true
 }
 
-/** With exactly two bank rows, picking one side sets the other. */
+/** With exactly two cash rows, picking one side sets the other — the
+ *  auto-picked 調出 only counts while it is a bank row. */
 function pairMove(side: 'from' | 'to') {
   const rows = cashRows.value
   if (rows.length !== 2) return
   const picked = side === 'from' ? moveFrom.value : moveTo.value
-  const other = picked === null ? null : (rows.find((row) => row.id !== picked)?.id ?? null)
-  if (side === 'from') moveTo.value = other
-  else moveFrom.value = other
+  const other = picked === null ? null : (rows.find((row) => row.id !== picked) ?? null)
+  if (side === 'from') moveTo.value = other?.id ?? null
+  else moveFrom.value = other && isHkdBankAccount(other) ? other.id : null
 }
 
 function saveMove() {
@@ -79,7 +83,7 @@ function saveMove() {
     if (moveFrom.value === moveTo.value) {
       throw new Error('調出及調入戶口不可相同')
     }
-    await api.bankMove({
+    await api.cashMove({
       from_account_id: moveFrom.value,
       to_account_id: moveTo.value,
       amount,
@@ -305,7 +309,7 @@ onMounted(reload)
             <td class="num">{{ fmtMoney(data.semi_liquid.cash_sum) || '—' }}</td>
             <td>
               <button
-                v-if="!moveOpen && cashRows.length >= 2"
+                v-if="!moveOpen && sourceRows.length >= 1 && cashRows.length >= 2"
                 type="button"
                 class="link"
                 @click="openMove"
@@ -338,7 +342,7 @@ onMounted(reload)
         <label>
           調出
           <select v-model="moveFrom" required @change="pairMove('from')">
-            <option v-for="row in cashRows" :key="row.id" :value="row.id">{{ row.label }}</option>
+            <option v-for="row in sourceRows" :key="row.id" :value="row.id">{{ row.label }}</option>
           </select>
         </label>
         <label>
