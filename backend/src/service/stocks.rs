@@ -239,6 +239,7 @@ pub async fn remove(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
 mod tests {
     use super::*;
     use crate::db::connect_memory;
+    use crate::test_support::*;
 
     fn new_stock(market: Market, code: &str) -> NewStock {
         NewStock {
@@ -256,44 +257,6 @@ mod tests {
         }
     }
 
-    /// A stock row seeded straight into SQL, bypassing the service so no
-    /// `market_history` row is recorded.
-    async fn seed_stock(pool: &SqlitePool, market: Market, code: &str) -> i64 {
-        sqlx::query_scalar("INSERT INTO stocks (market, code) VALUES (?, ?) RETURNING id")
-            .bind(market.as_str())
-            .bind(code)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
-
-    async fn seed_priced_stock(pool: &SqlitePool, market: Market, code: &str, price: f64) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO stocks (market, code, manual_price) VALUES (?, ?, ?) RETURNING id",
-        )
-        .bind(market.as_str())
-        .bind(code)
-        .bind(price)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
-    async fn add_buy(pool: &SqlitePool, stock_id: i64, shares: f64, total: f64) {
-        sqlx::query(
-            "INSERT INTO trades (stock_id, trade_type, trade_date, shares, unit_price, fee, \
-             total, input_mode, created_at, updated_at) \
-             VALUES (?, 'BUY', '2026-01-01', ?, ?, 0.0, ?, 'US_FEE', 'x', 'x')",
-        )
-        .bind(stock_id)
-        .bind(shares)
-        .bind(total / shares)
-        .bind(total)
-        .execute(pool)
-        .await
-        .expect("insert trade");
-    }
-
     async fn add_dividend(pool: &SqlitePool, stock_id: i64) {
         sqlx::query(
             "INSERT INTO dividends (stock_id, pay_date, created_at, updated_at) \
@@ -303,31 +266,6 @@ mod tests {
         .execute(pool)
         .await
         .expect("insert dividend");
-    }
-
-    async fn history_rows(pool: &SqlitePool, market: Market) -> Vec<(f64, f64)> {
-        sqlx::query_as(
-            "SELECT buy_cost_priced, market_value FROM market_history WHERE market = ? \
-             ORDER BY recorded_on, id",
-        )
-        .bind(market.as_str())
-        .fetch_all(pool)
-        .await
-        .expect("history")
-    }
-
-    fn assert_validation(err: &ServiceError, field: &str) {
-        match err {
-            ServiceError::Validation(fields) => assert_eq!(fields[0].field, field),
-            other => panic!("expected validation on {field}, got {other}"),
-        }
-    }
-
-    fn assert_not_found(err: &ServiceError) {
-        assert!(
-            matches!(err, ServiceError::Store(StoreError::NotFound(_))),
-            "expected NotFound, got {err}"
-        );
     }
 
     #[tokio::test]
@@ -416,15 +354,18 @@ mod tests {
     #[tokio::test]
     async fn create_records_market_history() {
         let pool = connect_memory().await.expect("memory db");
-        let priced = seed_priced_stock(&pool, Market::Hk, "中國銀行", 10.0).await;
+        let priced = seed_priced_stock(&pool, "HK", "中國銀行", 10.0).await;
         add_buy(&pool, priced, 100.0, 900.0).await;
 
         create(&pool, &new_stock(Market::Hk, "港燈"))
             .await
             .expect("created");
 
-        assert_eq!(history_rows(&pool, Market::Hk).await, vec![(900.0, 1000.0)]);
-        assert!(history_rows(&pool, Market::Us).await.is_empty());
+        assert_eq!(
+            market_history_rows(&pool, "HK").await,
+            vec![(crate::store::today().to_string(), 900.0, 1000.0)]
+        );
+        assert!(market_history_rows(&pool, "US").await.is_empty());
     }
 
     #[tokio::test]
@@ -627,9 +568,9 @@ mod tests {
     #[tokio::test]
     async fn update_records_market_history() {
         let pool = connect_memory().await.expect("memory db");
-        let priced = seed_priced_stock(&pool, Market::Hk, "中國銀行", 10.0).await;
+        let priced = seed_priced_stock(&pool, "HK", "中國銀行", 10.0).await;
         add_buy(&pool, priced, 100.0, 900.0).await;
-        assert!(history_rows(&pool, Market::Hk).await.is_empty());
+        assert!(market_history_rows(&pool, "HK").await.is_empty());
 
         update(
             &pool,
@@ -642,7 +583,10 @@ mod tests {
         .await
         .expect("patched");
 
-        assert_eq!(history_rows(&pool, Market::Hk).await, vec![(900.0, 1000.0)]);
+        assert_eq!(
+            market_history_rows(&pool, "HK").await,
+            vec![(crate::store::today().to_string(), 900.0, 1000.0)]
+        );
     }
 
     #[tokio::test]
@@ -703,22 +647,22 @@ mod tests {
     #[tokio::test]
     async fn reorder_writes_no_market_history() {
         let pool = connect_memory().await.expect("memory db");
-        let priced = seed_priced_stock(&pool, Market::Hk, "中國銀行", 10.0).await;
-        let other = seed_stock(&pool, Market::Hk, "港燈").await;
+        let priced = seed_priced_stock(&pool, "HK", "中國銀行", 10.0).await;
+        let other = seed_stock(&pool, "HK", "港燈").await;
         add_buy(&pool, priced, 100.0, 900.0).await;
 
         reorder(&pool, Market::Hk, &[other, priced])
             .await
             .expect("reordered");
 
-        assert!(history_rows(&pool, Market::Hk).await.is_empty());
+        assert!(market_history_rows(&pool, "HK").await.is_empty());
     }
 
     #[tokio::test]
     async fn remove_deletes_and_records_market_history() {
         let pool = connect_memory().await.expect("memory db");
-        let priced = seed_priced_stock(&pool, Market::Hk, "中國銀行", 10.0).await;
-        let other = seed_stock(&pool, Market::Hk, "港燈").await;
+        let priced = seed_priced_stock(&pool, "HK", "中國銀行", 10.0).await;
+        let other = seed_stock(&pool, "HK", "港燈").await;
         add_buy(&pool, priced, 100.0, 900.0).await;
 
         remove(&pool, other).await.expect("removed");
@@ -727,7 +671,10 @@ mod tests {
             store::load_one(&pool, other).await,
             Err(StoreError::NotFound(_))
         ));
-        assert_eq!(history_rows(&pool, Market::Hk).await, vec![(900.0, 1000.0)]);
+        assert_eq!(
+            market_history_rows(&pool, "HK").await,
+            vec![(crate::store::today().to_string(), 900.0, 1000.0)]
+        );
     }
 
     #[tokio::test]

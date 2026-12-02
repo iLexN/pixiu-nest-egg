@@ -266,21 +266,7 @@ pub async fn remove_coupon(
 mod tests {
     use super::*;
     use crate::db::connect_memory;
-    use sqlx::SqlitePool;
-
-    /// A matured bond inserted straight into the table stays unreceived —
-    /// `insert_bond` would auto-receive the past maturity_date.
-    async fn seed_matured_unreceived(pool: &SqlitePool) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO bonds (label, issue_no, principal, maturity_date, sort_order, \
-             created_at, updated_at) \
-             VALUES ('silver bond', '03GB2710R', 50000, '2020-01-01', 1, \
-             '2026-01-01T00:00:00', '2026-01-01T00:00:00') RETURNING id",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
+    use crate::test_support::*;
 
     #[tokio::test]
     async fn early_received_bond_is_matured() {
@@ -303,7 +289,7 @@ mod tests {
     #[tokio::test]
     async fn unreceived_matured_bond_counts_in_live_totals() {
         let pool = connect_memory().await.expect("memory db");
-        let id = seed_matured_unreceived(&pool).await;
+        let id = seed_matured_bond(&pool).await;
 
         // The live totals read active bond principal — it counts until 收訖.
         assert_eq!(
@@ -343,7 +329,7 @@ mod tests {
     #[tokio::test]
     async fn received_bond_banked_into_hs_leaves_liquid_unchanged() {
         let pool = connect_memory().await.expect("memory db");
-        let id = seed_matured_unreceived(&pool).await;
+        let id = seed_matured_bond(&pool).await;
         let hs_id: i64 = sqlx::query_scalar(
             "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
              sort_order, updated_at) \

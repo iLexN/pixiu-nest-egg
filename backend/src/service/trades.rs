@@ -138,35 +138,7 @@ mod tests {
     use super::*;
     use crate::db::connect_memory;
     use crate::models::InputMode;
-    use crate::store::cash_accounts;
-
-    async fn seed_stock(pool: &SqlitePool, market: Market, code: &str) -> i64 {
-        sqlx::query_scalar("INSERT INTO stocks (market, code) VALUES (?, ?) RETURNING id")
-            .bind(market.as_str())
-            .bind(code)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
-
-    async fn set_cash(pool: &SqlitePool, currency: Currency, amount: f64) {
-        let account = cash_accounts::broker(pool, currency)
-            .await
-            .unwrap()
-            .expect("broker account");
-        let mut conn = pool.acquire().await.unwrap();
-        cash_accounts::set_amount(&mut conn, account.id, amount, "2026-01-01T00:00:00")
-            .await
-            .unwrap();
-    }
-
-    async fn amount(pool: &SqlitePool, currency: Currency) -> f64 {
-        cash_accounts::broker(pool, currency)
-            .await
-            .unwrap()
-            .expect("broker account")
-            .amount
-    }
+    use crate::test_support::*;
 
     fn validated(
         trade_type: TradeType,
@@ -202,13 +174,13 @@ mod tests {
     #[tokio::test]
     async fn create_us_buy_debits_usd_cash() {
         let pool = connect_memory().await.expect("memory db");
-        let voo = seed_stock(&pool, Market::Us, "VOO").await;
-        set_cash(&pool, Currency::Usd, 5000.0).await;
+        let voo = seed_stock(&pool, "US", "VOO").await;
+        set_broker_cash(&pool, Currency::Usd, 5000.0).await;
         let trade = validated(TradeType::Buy, 3.0, 696.04, 2089.12);
 
         create(&pool, voo, Market::Us, &trade, None).await.unwrap();
 
-        assert!((amount(&pool, Currency::Usd).await - 2910.88).abs() < 1e-6);
+        assert!((broker_cash_amount(&pool, Currency::Usd).await - 2910.88).abs() < 1e-6);
         assert_eq!(
             store::settled_amount(&pool, 1).await.unwrap(),
             Some(-2089.12)
@@ -218,8 +190,8 @@ mod tests {
     #[tokio::test]
     async fn create_us_sell_credits_usd_cash() {
         let pool = connect_memory().await.expect("memory db");
-        let voo = seed_stock(&pool, Market::Us, "VOO").await;
-        set_cash(&pool, Currency::Usd, 500.0).await;
+        let voo = seed_stock(&pool, "US", "VOO").await;
+        set_broker_cash(&pool, Currency::Usd, 500.0).await;
 
         create(
             &pool,
@@ -231,14 +203,14 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(amount(&pool, Currency::Usd).await, 1700.0);
+        assert_eq!(broker_cash_amount(&pool, Currency::Usd).await, 1700.0);
     }
 
     #[tokio::test]
     async fn create_allows_negative_usd_cash() {
         let pool = connect_memory().await.expect("memory db");
-        let voo = seed_stock(&pool, Market::Us, "VOO").await;
-        set_cash(&pool, Currency::Usd, 1200.0).await;
+        let voo = seed_stock(&pool, "US", "VOO").await;
+        set_broker_cash(&pool, Currency::Usd, 1200.0).await;
 
         create(
             &pool,
@@ -250,16 +222,16 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(amount(&pool, Currency::Usd).await, -3800.0);
+        assert_eq!(broker_cash_amount(&pool, Currency::Usd).await, -3800.0);
     }
 
     #[tokio::test]
     async fn hk_trade_and_zero_share_move_no_cash() {
         let pool = connect_memory().await.expect("memory db");
-        let hk = seed_stock(&pool, Market::Hk, "0005").await;
-        let voo = seed_stock(&pool, Market::Us, "VOO").await;
-        set_cash(&pool, Currency::Usd, 100.0).await;
-        set_cash(&pool, Currency::Hkd, 765.42).await;
+        let hk = seed_stock(&pool, "HK", "0005").await;
+        let voo = seed_stock(&pool, "US", "VOO").await;
+        set_broker_cash(&pool, Currency::Usd, 100.0).await;
+        set_broker_cash(&pool, Currency::Hkd, 765.42).await;
 
         create(
             &pool,
@@ -281,16 +253,16 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(amount(&pool, Currency::Usd).await, 100.0);
-        assert_eq!(amount(&pool, Currency::Hkd).await, 765.42);
+        assert_eq!(broker_cash_amount(&pool, Currency::Usd).await, 100.0);
+        assert_eq!(broker_cash_amount(&pool, Currency::Hkd).await, 765.42);
         assert_eq!(store::settled_amount(&pool, 2).await.unwrap(), None);
     }
 
     #[tokio::test]
     async fn update_reverses_recorded_then_applies_new() {
         let pool = connect_memory().await.expect("memory db");
-        let voo = seed_stock(&pool, Market::Us, "VOO").await;
-        set_cash(&pool, Currency::Usd, 5000.0).await;
+        let voo = seed_stock(&pool, "US", "VOO").await;
+        set_broker_cash(&pool, Currency::Usd, 5000.0).await;
         let id = create(
             &pool,
             voo,
@@ -312,7 +284,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(amount(&pool, Currency::Usd).await, 2900.0);
+        assert_eq!(broker_cash_amount(&pool, Currency::Usd).await, 2900.0);
         assert_eq!(
             store::settled_amount(&pool, id).await.unwrap(),
             Some(-2100.0)
@@ -322,8 +294,8 @@ mod tests {
     #[tokio::test]
     async fn update_to_zero_shares_unwinds_settlement() {
         let pool = connect_memory().await.expect("memory db");
-        let voo = seed_stock(&pool, Market::Us, "VOO").await;
-        set_cash(&pool, Currency::Usd, 5000.0).await;
+        let voo = seed_stock(&pool, "US", "VOO").await;
+        set_broker_cash(&pool, Currency::Usd, 5000.0).await;
         let id = create(
             &pool,
             voo,
@@ -348,15 +320,15 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(amount(&pool, Currency::Usd).await, 5000.0);
+        assert_eq!(broker_cash_amount(&pool, Currency::Usd).await, 5000.0);
         assert_eq!(store::settled_amount(&pool, id).await.unwrap(), None);
     }
 
     #[tokio::test]
     async fn unsettled_trade_stays_inert_on_update_and_delete() {
         let pool = connect_memory().await.expect("memory db");
-        let voo = seed_stock(&pool, Market::Us, "VOO").await;
-        set_cash(&pool, Currency::Usd, 5000.0).await;
+        let voo = seed_stock(&pool, "US", "VOO").await;
+        set_broker_cash(&pool, Currency::Usd, 5000.0).await;
         let id = seed_legacy_trade(&pool, voo).await;
 
         update(
@@ -372,11 +344,11 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(amount(&pool, Currency::Usd).await, 5000.0);
+        assert_eq!(broker_cash_amount(&pool, Currency::Usd).await, 5000.0);
         assert_eq!(store::settled_amount(&pool, id).await.unwrap(), None);
 
         remove(&pool, id).await.unwrap();
-        assert_eq!(amount(&pool, Currency::Usd).await, 5000.0);
+        assert_eq!(broker_cash_amount(&pool, Currency::Usd).await, 5000.0);
         let err = remove(&pool, id).await.expect_err("already deleted");
         assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
     }
@@ -384,8 +356,8 @@ mod tests {
     #[tokio::test]
     async fn delete_reverses_the_recorded_amount() {
         let pool = connect_memory().await.expect("memory db");
-        let voo = seed_stock(&pool, Market::Us, "VOO").await;
-        set_cash(&pool, Currency::Usd, 5000.0).await;
+        let voo = seed_stock(&pool, "US", "VOO").await;
+        set_broker_cash(&pool, Currency::Usd, 5000.0).await;
         let id = create(
             &pool,
             voo,
@@ -398,18 +370,7 @@ mod tests {
 
         remove(&pool, id).await.unwrap();
 
-        assert!((amount(&pool, Currency::Usd).await - 5000.0).abs() < 1e-6);
-    }
-
-    async fn history_rows(pool: &SqlitePool, market: Market) -> Vec<(f64, f64)> {
-        sqlx::query_as(
-            "SELECT buy_cost_priced, market_value FROM market_history WHERE market = ? \
-             ORDER BY recorded_on, id",
-        )
-        .bind(market.as_str())
-        .fetch_all(pool)
-        .await
-        .expect("history")
+        assert!((broker_cash_amount(&pool, Currency::Usd).await - 5000.0).abs() < 1e-6);
     }
 
     /// Each write path records today's market totals post-commit — priced
@@ -435,8 +396,8 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            history_rows(&pool, Market::Us).await,
-            vec![(2000.0, 2100.0)]
+            market_history_rows(&pool, "US").await,
+            vec![(crate::store::today().to_string(), 2000.0, 2100.0)]
         );
 
         let second = create(
@@ -449,8 +410,8 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            history_rows(&pool, Market::Us).await,
-            vec![(4800.0, 4900.0)]
+            market_history_rows(&pool, "US").await,
+            vec![(crate::store::today().to_string(), 4800.0, 4900.0)]
         );
 
         update(
@@ -464,14 +425,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            history_rows(&pool, Market::Us).await,
-            vec![(4900.0, 4900.0)]
+            market_history_rows(&pool, "US").await,
+            vec![(crate::store::today().to_string(), 4900.0, 4900.0)]
         );
 
         remove(&pool, second).await.unwrap();
         assert_eq!(
-            history_rows(&pool, Market::Us).await,
-            vec![(2100.0, 2100.0)]
+            market_history_rows(&pool, "US").await,
+            vec![(crate::store::today().to_string(), 2100.0, 2100.0)]
         );
     }
 
@@ -488,9 +449,9 @@ mod tests {
     #[tokio::test]
     async fn update_guards_market_immutability() {
         let pool = connect_memory().await.expect("memory db");
-        let voo = seed_stock(&pool, Market::Us, "VOO").await;
-        let qqq = seed_stock(&pool, Market::Us, "QQQ").await;
-        let hsbc = seed_stock(&pool, Market::Hk, "0005").await;
+        let voo = seed_stock(&pool, "US", "VOO").await;
+        let qqq = seed_stock(&pool, "US", "QQQ").await;
+        let hsbc = seed_stock(&pool, "HK", "0005").await;
         let id = create(
             &pool,
             voo,
@@ -544,7 +505,7 @@ mod tests {
     #[tokio::test]
     async fn update_rederives_the_modes_authoritative_figure() {
         let pool = connect_memory().await.expect("memory db");
-        let hk = seed_stock(&pool, Market::Hk, "0005").await;
+        let hk = seed_stock(&pool, "HK", "0005").await;
         let hk_total = ValidatedTrade {
             input_mode: InputMode::HkTotal,
             ..validated(TradeType::Buy, 30000.0, 3.2, 96523.15)

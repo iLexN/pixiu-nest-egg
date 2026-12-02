@@ -6,7 +6,6 @@ mod book;
 mod read;
 mod write;
 
-#[cfg(test)]
 pub(crate) use book::load_events;
 pub use book::{MonthBook, live_from};
 pub(crate) use book::{load_interest_events, stat_rows_no_live};

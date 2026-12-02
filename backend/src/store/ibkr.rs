@@ -178,27 +178,7 @@ mod tests {
     use super::*;
     use crate::db::connect_memory;
     use crate::models::Currency;
-    use crate::store::cash_accounts;
-
-    async fn seed_bank(pool: &sqlx::SqlitePool) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO cash_accounts (label, currency, role, amount, \
-             is_default_receipt, sort_order, updated_at) \
-             VALUES ('HS', 'HKD', 'bank', 1000.0, 1, 100, '2026-01-01T00:00:00') \
-             RETURNING id",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
-    async fn broker_id(pool: &sqlx::SqlitePool) -> i64 {
-        cash_accounts::broker(pool, Currency::Hkd)
-            .await
-            .unwrap()
-            .expect("broker account")
-            .id
-    }
+    use crate::test_support::*;
 
     /// Newest `transfer_date` then newest id first; account-less rows (the
     /// legacy shape) read NULL account fields and no label.
@@ -213,8 +193,8 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let hs = seed_bank(&pool).await;
-        let broker = broker_id(&pool).await;
+        let hs = seed_bank(&pool, "HS", 1000.0, true).await;
+        let broker = broker_id(&pool, Currency::Hkd).await;
         let older = insert_transfer(&pool, "2026-11-03", 10000.0, Some(hs), Some(broker))
             .await
             .unwrap();
@@ -270,8 +250,8 @@ mod tests {
     #[tokio::test]
     async fn transfers_in_range_filters_dates_and_cash_moving() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool).await;
-        let broker = broker_id(&pool).await;
+        let hs = seed_bank(&pool, "HS", 1000.0, true).await;
+        let broker = broker_id(&pool, Currency::Hkd).await;
         let cash = insert_transfer(&pool, "2026-10-03", 50000.0, Some(hs), Some(broker))
             .await
             .unwrap();

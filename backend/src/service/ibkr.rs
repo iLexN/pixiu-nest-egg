@@ -120,60 +120,8 @@ mod tests {
     use super::*;
     use crate::calc::build_suggestions;
     use crate::db::connect_memory;
+    use crate::test_support::*;
     use std::collections::HashSet;
-
-    async fn seed_bank(pool: &SqlitePool, label: &str, amount: f64) -> i64 {
-        let sort: i64 =
-            sqlx::query_scalar("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM cash_accounts")
-                .fetch_one(pool)
-                .await
-                .unwrap();
-        sqlx::query_scalar(
-            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
-             sort_order, updated_at) VALUES (?, 'HKD', 'bank', ?, 0, ?, \
-             '2026-01-01T00:00:00') RETURNING id",
-        )
-        .bind(label)
-        .bind(amount)
-        .bind(sort)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
-    async fn seed_month(pool: &SqlitePool, month: &str) {
-        sqlx::query("INSERT INTO month_stats (month, created_at, updated_at) VALUES (?, ?, ?)")
-            .bind(month)
-            .bind("2026-01-01T00:00:00")
-            .bind("2026-01-01T00:00:00")
-            .execute(pool)
-            .await
-            .unwrap();
-    }
-
-    async fn amount(pool: &SqlitePool, id: i64) -> f64 {
-        sqlx::query_scalar("SELECT amount FROM cash_accounts WHERE id = ?")
-            .bind(id)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
-
-    async fn broker_id(pool: &SqlitePool, currency: Currency) -> i64 {
-        cash_accounts::broker(pool, currency)
-            .await
-            .unwrap()
-            .expect("broker account")
-            .id
-    }
-
-    async fn item_count(pool: &SqlitePool, auto_key: &str) -> i64 {
-        sqlx::query_scalar("SELECT COUNT(*) FROM month_items WHERE auto_key = ?")
-            .bind(auto_key)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
 
     fn body(amount: f64) -> NewIbkrTransfer {
         NewIbkrTransfer {
@@ -188,8 +136,8 @@ mod tests {
     #[tokio::test]
     async fn create_debits_hs_credits_the_broker_and_records_the_item() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 65608.15).await;
-        let sc = seed_bank(&pool, "渣打", 500.0).await;
+        let hs = seed_bank(&pool, "HS", 65608.15, false).await;
+        let sc = seed_bank(&pool, "渣打", 500.0, false).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let month = format!("{}-01", &today().to_string()[..7]);
         seed_month(&pool, &month).await;
@@ -208,9 +156,12 @@ mod tests {
         assert_eq!(transfer.from_account_id, Some(hs));
         assert_eq!(transfer.broker_account_id, Some(broker));
         assert_eq!(transfer.from_account_label.as_deref(), Some("HS"));
-        assert!(crate::calc::approx_eq(amount(&pool, hs).await, 15608.15));
-        assert_eq!(amount(&pool, broker).await, 50000.0);
-        assert_eq!(amount(&pool, sc).await, 500.0);
+        assert!(crate::calc::approx_eq(
+            account_amount(&pool, hs).await,
+            15608.15
+        ));
+        assert_eq!(account_amount(&pool, broker).await, 50000.0);
+        assert_eq!(account_amount(&pool, sc).await, 500.0);
 
         let (label, item_amount): (String, f64) = sqlx::query_as(
             "SELECT label, amount FROM month_items WHERE month = ? AND auto_key = ?",
@@ -227,8 +178,8 @@ mod tests {
     #[tokio::test]
     async fn create_honours_an_explicit_source() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 65608.15).await;
-        let sc = seed_bank(&pool, "渣打", 800.0).await;
+        let hs = seed_bank(&pool, "HS", 65608.15, false).await;
+        let sc = seed_bank(&pool, "渣打", 800.0, false).await;
 
         let transfer = create_transfer(
             &pool,
@@ -241,15 +192,15 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(transfer.from_account_label.as_deref(), Some("渣打"));
-        assert_eq!(amount(&pool, sc).await, 500.0);
-        assert_eq!(amount(&pool, hs).await, 65608.15);
+        assert_eq!(account_amount(&pool, sc).await, 500.0);
+        assert_eq!(account_amount(&pool, hs).await, 65608.15);
     }
 
     /// No HS account while `from_account_id` is omitted → 400.
     #[tokio::test]
     async fn create_without_hs_or_an_explicit_source_is_a_validation_error() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "渣打", 800.0).await;
+        seed_bank(&pool, "渣打", 800.0, false).await;
         let err = create_transfer(&pool, &body(100.0))
             .await
             .expect_err("no HS");
@@ -272,14 +223,14 @@ mod tests {
         .await
         .expect_err("broker source");
         assert!(matches!(err, ServiceError::Validation(_)));
-        assert_eq!(amount(&pool, broker).await, 0.0);
+        assert_eq!(account_amount(&pool, broker).await, 0.0);
     }
 
     /// An unknown `from_account_id` maps to NotFound.
     #[tokio::test]
     async fn create_with_an_unknown_source_is_not_found() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 1000.0).await;
+        seed_bank(&pool, "HS", 1000.0, false).await;
         let err = create_transfer(
             &pool,
             &NewIbkrTransfer {
@@ -298,7 +249,7 @@ mod tests {
     #[tokio::test]
     async fn create_rejects_non_positive_amounts() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 1000.0).await;
+        seed_bank(&pool, "HS", 1000.0, false).await;
         for amount in [0.0, -5.0, f64::NAN, f64::INFINITY] {
             let err = create_transfer(&pool, &body(amount))
                 .await
@@ -316,7 +267,7 @@ mod tests {
     #[tokio::test]
     async fn create_rejects_bad_and_future_dates() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 1000.0).await;
+        seed_bank(&pool, "HS", 1000.0, false).await;
         let future = (today() + chrono::Days::new(1)).to_string();
         for date in ["not-a-date", "2026-13-40", future.as_str()] {
             let err = create_transfer(
@@ -338,7 +289,7 @@ mod tests {
     #[tokio::test]
     async fn create_rejects_an_overdraft_and_changes_nothing() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 1000.0).await;
+        let hs = seed_bank(&pool, "HS", 1000.0, false).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let month = format!("{}-01", &today().to_string()[..7]);
         seed_month(&pool, &month).await;
@@ -351,8 +302,8 @@ mod tests {
         };
         assert_eq!(fields[0].field, "amount_hkd");
         assert!(fields[0].message.contains("HS"), "{}", fields[0].message);
-        assert_eq!(amount(&pool, hs).await, 1000.0);
-        assert_eq!(amount(&pool, broker).await, 0.0);
+        assert_eq!(account_amount(&pool, hs).await, 1000.0);
+        assert_eq!(account_amount(&pool, broker).await, 0.0);
         let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ibkr_transfers")
             .fetch_one(&pool)
             .await
@@ -372,7 +323,7 @@ mod tests {
     async fn parity_ibkr() {
         use crate::models::MonthItemCategory;
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 200000.0).await;
+        seed_bank(&pool, "HS", 200000.0, false).await;
         let first = format!("{}-01", &today().to_string()[..7]);
 
         let created = create_transfer(&pool, &body(50000.0)).await.unwrap();
@@ -416,7 +367,7 @@ mod tests {
     #[tokio::test]
     async fn missing_month_row_falls_back_to_a_suggestion() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 200000.0).await;
+        seed_bank(&pool, "HS", 200000.0, false).await;
         let first = format!("{}-01", &today().to_string()[..7]);
 
         let created = create_transfer(&pool, &body(50000.0)).await.unwrap();
@@ -457,15 +408,18 @@ mod tests {
     #[tokio::test]
     async fn delete_reverses_the_movement_and_removes_the_item() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 65608.15).await;
+        let hs = seed_bank(&pool, "HS", 65608.15, false).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let month = format!("{}-01", &today().to_string()[..7]);
         seed_month(&pool, &month).await;
 
         let transfer = create_transfer(&pool, &body(50000.0)).await.unwrap();
         delete_transfer(&pool, transfer.id).await.unwrap();
-        assert!(crate::calc::approx_eq(amount(&pool, hs).await, 65608.15));
-        assert_eq!(amount(&pool, broker).await, 0.0);
+        assert!(crate::calc::approx_eq(
+            account_amount(&pool, hs).await,
+            65608.15
+        ));
+        assert_eq!(account_amount(&pool, broker).await, 0.0);
         assert_eq!(item_count(&pool, &format!("ibkr:{}", transfer.id)).await, 0);
         assert!(matches!(
             ibkr_store::load_transfer(&pool, transfer.id).await,
@@ -477,22 +431,22 @@ mod tests {
     #[tokio::test]
     async fn delete_a_log_only_row_moves_no_cash() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 1000.0).await;
+        let hs = seed_bank(&pool, "HS", 1000.0, false).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let id = ibkr_store::insert_transfer(&pool, "2026-06-02", 131000.0, None, None)
             .await
             .unwrap();
 
         delete_transfer(&pool, id).await.unwrap();
-        assert_eq!(amount(&pool, hs).await, 1000.0);
-        assert_eq!(amount(&pool, broker).await, 0.0);
+        assert_eq!(account_amount(&pool, hs).await, 1000.0);
+        assert_eq!(account_amount(&pool, broker).await, 0.0);
     }
 
     /// With the source account gone, only the broker side reverses.
     #[tokio::test]
     async fn delete_with_a_deleted_source_reverses_only_the_broker() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 1000.0).await;
+        let hs = seed_bank(&pool, "HS", 1000.0, false).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let transfer = create_transfer(
             &pool,
@@ -507,7 +461,7 @@ mod tests {
         cash_accounts::delete(&pool, hs).await.unwrap();
 
         delete_transfer(&pool, transfer.id).await.unwrap();
-        assert_eq!(amount(&pool, broker).await, 0.0);
+        assert_eq!(account_amount(&pool, broker).await, 0.0);
         assert!(matches!(
             ibkr_store::load_transfer(&pool, transfer.id).await,
             Err(StoreError::NotFound(_))

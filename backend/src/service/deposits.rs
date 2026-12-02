@@ -296,34 +296,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
 mod tests {
     use super::*;
     use crate::store::cash_accounts;
-    use chrono::Datelike;
-    use std::collections::HashSet;
-
-    fn this_month() -> chrono::NaiveDate {
-        let today = today();
-        chrono::NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
-    }
-
-    /// The suggestion the month read shows for one key.
-    async fn suggestion_of(
-        pool: &SqlitePool,
-        month: chrono::NaiveDate,
-        auto_key: &str,
-    ) -> crate::models::MonthSuggestion {
-        let events = crate::service::months::load_events(pool, month)
-            .await
-            .unwrap();
-        let suggestions = crate::calc::build_suggestions(
-            &month.to_string(),
-            &events,
-            &HashSet::new(),
-            &HashSet::new(),
-        );
-        suggestions
-            .into_iter()
-            .find(|suggestion| suggestion.auto_key == auto_key)
-            .unwrap_or_else(|| panic!("no suggestion {auto_key}"))
-    }
+    use crate::test_support::*;
 
     /// A deposit created while its start-month row is missing suggests
     /// `dep-start:<id>`; one created while it exists stores the item — same
@@ -442,26 +415,6 @@ mod tests {
         }
     }
 
-    async fn seed_months(pool: &SqlitePool, months: &[&str]) {
-        for month in months {
-            sqlx::query("INSERT INTO month_stats (month, created_at, updated_at) VALUES (?, ?, ?)")
-                .bind(month)
-                .bind("2026-01-01T00:00:00")
-                .bind("2026-01-01T00:00:00")
-                .execute(pool)
-                .await
-                .unwrap();
-        }
-    }
-
-    async fn item_count(pool: &SqlitePool, auto_key: &str) -> i64 {
-        sqlx::query_scalar("SELECT COUNT(*) FROM month_items WHERE auto_key = ?")
-            .bind(auto_key)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
-
     async fn dep_start_amount(pool: &SqlitePool, id: i64) -> Option<f64> {
         sqlx::query_scalar(
             "SELECT amount FROM month_items WHERE month = '2099-10-01' AND auto_key = ?",
@@ -474,22 +427,10 @@ mod tests {
 
     /// A matured deposit inserted straight into the table stays unreceived —
     /// `insert_deposit` would auto-receive the past end_date.
-    async fn seed_matured_unreceived(pool: &SqlitePool) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO deposits (label, bank, principal, interest, end_date, \
-             sort_order, created_at, updated_at) \
-             VALUES ('SC-9999', 'SC', 110000, 993, '2020-01-01', 1, \
-             '2026-01-01T00:00:00', '2026-01-01T00:00:00') RETURNING id",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
     #[tokio::test]
     async fn matured_unreceived_deposit_counts_until_received() {
         let pool = crate::db::connect_memory().await.expect("memory db");
-        let id = seed_matured_unreceived(&pool).await;
+        let id = seed_matured_deposit(&pool).await;
 
         let response = summary(&pool).await.expect("summary");
         assert_eq!(response.active_totals.principal, 110000.0);
@@ -741,34 +682,6 @@ mod tests {
         let pool = crate::db::connect_memory().await.expect("memory db");
         let err = delete(&pool, 9999).await.expect_err("unknown id");
         assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
-    }
-
-    async fn seed_bank(pool: &SqlitePool, label: &str, amount: f64, default: bool) -> i64 {
-        let sort: i64 =
-            sqlx::query_scalar("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM cash_accounts")
-                .fetch_one(pool)
-                .await
-                .unwrap();
-        sqlx::query_scalar(
-            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
-             sort_order, updated_at) VALUES (?, 'HKD', 'bank', ?, ?, ?, \
-             '2026-01-01T00:00:00') RETURNING id",
-        )
-        .bind(label)
-        .bind(amount)
-        .bind(default as i64)
-        .bind(sort)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
-    async fn account_amount(pool: &SqlitePool, id: i64) -> f64 {
-        sqlx::query_scalar("SELECT amount FROM cash_accounts WHERE id = ?")
-            .bind(id)
-            .fetch_one(pool)
-            .await
-            .unwrap()
     }
 
     async fn stored_debit(pool: &SqlitePool, id: i64) -> (Option<i64>, Option<f64>) {

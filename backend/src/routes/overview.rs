@@ -128,6 +128,7 @@ mod tests {
     use crate::db::connect_memory;
     use crate::models::Currency;
     use crate::service::overview::ibkr_block;
+    use crate::test_support::*;
 
     #[tokio::test]
     async fn overview_uses_the_configured_semi_liquid_target() {
@@ -201,8 +202,8 @@ mod tests {
         .await
         .unwrap();
         drop(conn);
-        seed_broker(&pool, Currency::Hkd, 765.419).await;
-        seed_broker(&pool, Currency::Usd, 1200.25).await;
+        set_broker_cash(&pool, Currency::Hkd, 765.419).await;
+        set_broker_cash(&pool, Currency::Usd, 1200.25).await;
         crate::store::fx::set(&pool, Currency::Usd, 7.845135, "2026-01-05T00:00:00")
             .await
             .unwrap();
@@ -215,28 +216,10 @@ mod tests {
         assert!(block.vs_now_value.unwrap() < 0.0);
     }
 
-    /// A broker cash_accounts row set to `amount` — the group-2 migration
-    /// seeds them on every DB, so `set_amount` on the broker row suffices.
-    async fn seed_broker(pool: &sqlx::SqlitePool, currency: Currency, amount: f64) {
-        let account = crate::store::cash_accounts::broker(pool, currency)
-            .await
-            .unwrap()
-            .expect("broker account");
-        let mut conn = pool.acquire().await.unwrap();
-        crate::store::cash_accounts::set_amount(
-            &mut conn,
-            account.id,
-            amount,
-            "2026-01-05T00:00:00",
-        )
-        .await
-        .unwrap();
-    }
-
     #[tokio::test]
     async fn ibkr_block_is_rate_dependent() {
         let pool = connect_memory().await.expect("memory db");
-        seed_broker(&pool, Currency::Hkd, 765.42).await;
+        set_broker_cash(&pool, Currency::Hkd, 765.42).await;
         let block = ibkr_block(&pool).await.unwrap();
         assert!(block.computed_total_hkd.is_none());
         assert!(block.net.is_none());
@@ -280,7 +263,7 @@ mod tests {
         .expect_err("negative rejected");
         assert!(matches!(err, ApiError::Validation(_)));
 
-        seed_broker(&pool, Currency::Hkd, 100.0).await;
+        set_broker_cash(&pool, Currency::Hkd, 100.0).await;
         let _ = update_ibkr(
             State(state),
             Json(IbkrPatch {

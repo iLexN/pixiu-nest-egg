@@ -494,16 +494,7 @@ mod tests {
     use super::*;
     use crate::calc::{Candidate, CandidateKey};
     use crate::db::connect_memory;
-
-    async fn seed_month(pool: &SqlitePool, month: &str) {
-        sqlx::query("INSERT INTO month_stats (month, created_at, updated_at) VALUES (?, ?, ?)")
-            .bind(month)
-            .bind("2026-01-01T00:00:00")
-            .bind("2026-01-01T00:00:00")
-            .execute(pool)
-            .await
-            .unwrap();
-    }
+    use crate::test_support::*;
 
     fn candidate(month: &str, key: CandidateKey, amount: f64) -> Candidate {
         Candidate {

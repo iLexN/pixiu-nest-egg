@@ -210,53 +210,16 @@ pub async fn apply_to_broker(
 mod tests {
     use super::*;
     use crate::db::connect_memory;
-    use sqlx::SqlitePool;
+    use crate::test_support::*;
 
     const NOW: &str = "2026-10-20T00:00:00";
-
-    /// A bank account; `default` marks it the receipt default for its
-    /// currency. Returns its id.
-    async fn seed_account(
-        pool: &SqlitePool,
-        label: &str,
-        currency: Currency,
-        amount: f64,
-        default: bool,
-    ) -> i64 {
-        let sort: i64 =
-            sqlx::query_scalar("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM cash_accounts")
-                .fetch_one(pool)
-                .await
-                .unwrap();
-        sqlx::query_scalar(
-            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
-             sort_order, updated_at) VALUES (?, ?, 'bank', ?, ?, ?, ?) RETURNING id",
-        )
-        .bind(label)
-        .bind(currency.as_str())
-        .bind(amount)
-        .bind(default as i64)
-        .bind(sort)
-        .bind(NOW)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
-    async fn amount(pool: &SqlitePool, id: i64) -> f64 {
-        sqlx::query_scalar("SELECT amount FROM cash_accounts WHERE id = ?")
-            .bind(id)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
 
     /// 1. bank_in with no explicit account banks into the currency default.
     #[tokio::test]
     async fn credit_uses_the_default_account() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_account(&pool, "HS", Currency::Hkd, 100.0, true).await;
-        let sc = seed_account(&pool, "渣打", Currency::Hkd, 0.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
         let mut conn = pool.acquire().await.unwrap();
 
         let credit = credit(&mut conn, Currency::Hkd, 50.0, true, None, NOW)
@@ -264,16 +227,16 @@ mod tests {
             .unwrap();
         assert_eq!(credit.map(|c| (c.account_id, c.amount)), Some((hs, 50.0)));
         drop(conn);
-        assert_eq!(amount(&pool, hs).await, 150.0);
-        assert_eq!(amount(&pool, sc).await, 0.0);
+        assert_eq!(account_amount(&pool, hs).await, 150.0);
+        assert_eq!(account_amount(&pool, sc).await, 0.0);
     }
 
     /// 2. An explicit account wins over the default.
     #[tokio::test]
     async fn credit_honours_an_explicit_account() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_account(&pool, "HS", Currency::Hkd, 100.0, true).await;
-        let sc = seed_account(&pool, "渣打", Currency::Hkd, 0.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
         let mut conn = pool.acquire().await.unwrap();
 
         let credit = credit(&mut conn, Currency::Hkd, 50.0, true, Some(sc), NOW)
@@ -281,8 +244,8 @@ mod tests {
             .unwrap();
         assert_eq!(credit.unwrap().account_id, sc);
         drop(conn);
-        assert_eq!(amount(&pool, hs).await, 100.0);
-        assert_eq!(amount(&pool, sc).await, 50.0);
+        assert_eq!(account_amount(&pool, hs).await, 100.0);
+        assert_eq!(account_amount(&pool, sc).await, 50.0);
     }
 
     /// 3. An explicit account in the wrong currency is a validation error.
@@ -309,7 +272,7 @@ mod tests {
     #[tokio::test]
     async fn credit_is_a_no_op_without_a_default() {
         let pool = connect_memory().await.expect("memory db");
-        let sc = seed_account(&pool, "渣打", Currency::Hkd, 0.0, false).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
         let mut conn = pool.acquire().await.unwrap();
 
         let credit = credit(&mut conn, Currency::Hkd, 50.0, true, None, NOW)
@@ -317,7 +280,7 @@ mod tests {
             .unwrap();
         assert!(credit.is_none());
         drop(conn);
-        assert_eq!(amount(&pool, sc).await, 0.0);
+        assert_eq!(account_amount(&pool, sc).await, 0.0);
     }
 
     /// 5. Reversal subtracts from the recorded account even after the
@@ -325,8 +288,8 @@ mod tests {
     #[tokio::test]
     async fn reversal_follows_the_recorded_account() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_account(&pool, "HS", Currency::Hkd, 100.0, true).await;
-        let sc = seed_account(&pool, "渣打", Currency::Hkd, 0.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
         let mut conn = pool.acquire().await.unwrap();
 
         let credit = credit(&mut conn, Currency::Hkd, 50.0, true, None, NOW)
@@ -345,16 +308,16 @@ mod tests {
         .unwrap();
         reverse(&mut conn, Some(credit), NOW).await.unwrap();
         drop(conn);
-        assert_eq!(amount(&pool, hs).await, 100.0);
-        assert_eq!(amount(&pool, sc).await, 0.0);
+        assert_eq!(account_amount(&pool, hs).await, 100.0);
+        assert_eq!(account_amount(&pool, sc).await, 0.0);
     }
 
     /// 6. Reversal after the recorded account was deleted changes nothing.
     #[tokio::test]
     async fn reversal_after_account_deletion_is_a_no_op() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_account(&pool, "HS", Currency::Hkd, 100.0, true).await;
-        let sc = seed_account(&pool, "渣打", Currency::Hkd, 0.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
         let mut conn = pool.acquire().await.unwrap();
         let credit = credit(&mut conn, Currency::Hkd, 50.0, true, Some(hs), NOW)
             .await
@@ -364,7 +327,7 @@ mod tests {
         let mut conn = pool.acquire().await.unwrap();
         reverse(&mut conn, credit, NOW).await.unwrap();
         drop(conn);
-        assert_eq!(amount(&pool, sc).await, 0.0);
+        assert_eq!(account_amount(&pool, sc).await, 0.0);
     }
 
     /// HKD 存入活期 is bank-only: an explicit `account_id` naming a card or
@@ -394,7 +357,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        let broker_before = amount(&pool, hkd_broker).await;
+        let broker_before = account_amount(&pool, hkd_broker).await;
         let mut conn = pool.acquire().await.unwrap();
 
         for target in [card, hkd_broker] {
@@ -407,8 +370,8 @@ mod tests {
             assert_eq!(errors[0].field, "account_id");
         }
         drop(conn);
-        assert_eq!(amount(&pool, card).await, -12000.0);
-        assert_eq!(amount(&pool, hkd_broker).await, broker_before);
+        assert_eq!(account_amount(&pool, card).await, -12000.0);
+        assert_eq!(account_amount(&pool, hkd_broker).await, broker_before);
     }
 
     /// The bank-only rule holds for the currency default too: a corrupt row
@@ -442,7 +405,7 @@ mod tests {
         };
         assert_eq!(errors[0].field, "account_id");
         drop(conn);
-        assert_eq!(amount(&pool, card).await, -12000.0);
+        assert_eq!(account_amount(&pool, card).await, -12000.0);
     }
 
     /// USD receipts keep the currency-only rule — a US dividend may name the
@@ -456,7 +419,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        let broker_before = amount(&pool, usd_broker).await;
+        let broker_before = account_amount(&pool, usd_broker).await;
         let mut conn = pool.acquire().await.unwrap();
 
         let credit = credit(&mut conn, Currency::Usd, 50.0, true, Some(usd_broker), NOW)
@@ -464,28 +427,31 @@ mod tests {
             .unwrap();
         assert_eq!(credit.map(|c| c.account_id), Some(usd_broker));
         drop(conn);
-        assert_eq!(amount(&pool, usd_broker).await, broker_before + 50.0);
+        assert_eq!(
+            account_amount(&pool, usd_broker).await,
+            broker_before + 50.0
+        );
     }
 
     /// `bank_in = false` never credits.
     #[tokio::test]
     async fn bank_in_false_credits_nothing() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_account(&pool, "HS", Currency::Hkd, 100.0, true).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
         let mut conn = pool.acquire().await.unwrap();
         let credit = credit(&mut conn, Currency::Hkd, 50.0, false, Some(hs), NOW)
             .await
             .unwrap();
         assert!(credit.is_none());
         drop(conn);
-        assert_eq!(amount(&pool, hs).await, 100.0);
+        assert_eq!(account_amount(&pool, hs).await, 100.0);
     }
 
     /// A placement debit subtracts and returns the account for the record.
     #[tokio::test]
     async fn debit_bank_debits_and_returns_the_account() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_account(&pool, "HS", Currency::Hkd, 100.0, true).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
         let mut conn = pool.acquire().await.unwrap();
 
         let account = debit_bank(
@@ -500,7 +466,7 @@ mod tests {
         .unwrap();
         assert_eq!(account.id, hs);
         drop(conn);
-        assert_eq!(amount(&pool, hs).await, 40.0);
+        assert_eq!(account_amount(&pool, hs).await, 40.0);
     }
 
     /// A broker account and an overdraft both `Err(Validation)`; the balance
@@ -508,7 +474,7 @@ mod tests {
     #[tokio::test]
     async fn debit_bank_validates_role_and_balance() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_account(&pool, "HS", Currency::Hkd, 100.0, true).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
         let broker: i64 = sqlx::query_scalar(
             "SELECT id FROM cash_accounts WHERE role = 'broker' AND currency = 'HKD'",
         )
@@ -533,7 +499,7 @@ mod tests {
             .expect_err("overdraft rejected");
         assert!(matches!(err, ServiceError::Validation(_)));
         drop(conn);
-        assert_eq!(amount(&pool, hs).await, 100.0);
+        assert_eq!(account_amount(&pool, hs).await, 100.0);
     }
 
     /// `shift` applies the delta while the account exists and skips a `None`
@@ -541,8 +507,8 @@ mod tests {
     #[tokio::test]
     async fn shift_applies_or_skips() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_account(&pool, "HS", Currency::Hkd, 100.0, true).await;
-        let sc = seed_account(&pool, "渣打", Currency::Hkd, 0.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
         let mut conn = pool.acquire().await.unwrap();
 
         shift(&mut conn, Some(hs), -30.0, NOW).await.unwrap();
@@ -553,7 +519,7 @@ mod tests {
         let mut conn = pool.acquire().await.unwrap();
         shift(&mut conn, Some(sc), -30.0, NOW).await.unwrap();
         drop(conn);
-        assert_eq!(amount(&pool, hs).await, 70.0);
+        assert_eq!(account_amount(&pool, hs).await, 70.0);
     }
 
     /// `apply_to_broker` moves the currency's broker cash and returns the
@@ -574,6 +540,6 @@ mod tests {
             .unwrap();
         assert_eq!(broker.id, usd);
         drop(conn);
-        assert_eq!(amount(&pool, usd).await, -42.0);
+        assert_eq!(account_amount(&pool, usd).await, -42.0);
     }
 }

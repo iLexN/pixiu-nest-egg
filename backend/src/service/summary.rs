@@ -159,101 +159,38 @@ pub async fn market_value_only(
 mod tests {
     use super::*;
     use crate::db::connect_memory;
-    use chrono::Datelike;
-
-    async fn add_stock(pool: &SqlitePool, market: &str, code: &str, price: Option<f64>) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO stocks (market, code, manual_price, is_active, sort_order) \
-             VALUES (?, ?, ?, 1, 1) RETURNING id",
-        )
-        .bind(market)
-        .bind(code)
-        .bind(price)
-        .fetch_one(pool)
-        .await
-        .expect("insert stock")
-    }
-
-    async fn add_buy(pool: &SqlitePool, stock_id: i64, shares: f64, total: f64) {
-        sqlx::query(
-            "INSERT INTO trades (stock_id, trade_type, trade_date, shares, unit_price, fee, \
-             total, input_mode, created_at, updated_at) \
-             VALUES (?, 'BUY', '2026-01-01', ?, ?, 0.0, ?, 'US_FEE', 'x', 'x')",
-        )
-        .bind(stock_id)
-        .bind(shares)
-        .bind(total / shares)
-        .bind(total)
-        .execute(pool)
-        .await
-        .expect("insert trade");
-    }
-
-    async fn seed_history(pool: &SqlitePool, recorded_on: &str, cost: f64, value: f64) {
-        sqlx::query(
-            "INSERT INTO market_history \
-             (market, recorded_on, buy_cost_priced, market_value, synthetic) \
-             VALUES ('HK', ?, ?, ?, 0)",
-        )
-        .bind(recorded_on)
-        .bind(cost)
-        .bind(value)
-        .execute(pool)
-        .await
-        .expect("seed history");
-    }
-
-    /// The last day of the calendar month before today.
-    fn previous_month_end() -> String {
-        let today = crate::store::today();
-        let first = chrono::NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
-        (first - chrono::Days::new(1)).to_string()
-    }
-
-    fn near(a: f64, b: f64) -> bool {
-        (a - b).abs() < 1e-6
-    }
-
-    async fn history_rows(pool: &SqlitePool) -> Vec<(String, f64, f64)> {
-        sqlx::query_as(
-            "SELECT recorded_on, buy_cost_priced, market_value FROM market_history \
-             WHERE market = 'HK' ORDER BY recorded_on",
-        )
-        .fetch_all(pool)
-        .await
-        .expect("history")
-    }
+    use crate::test_support::*;
 
     #[tokio::test]
     async fn build_writes_no_history() {
         let pool = connect_memory().await.unwrap();
-        let id = add_stock(&pool, "HK", "中國銀行", Some(10.0)).await;
+        let id = seed_priced_stock(&pool, "HK", "中國銀行", 10.0).await;
         add_buy(&pool, id, 100.0, 900.0).await;
 
         build(&pool, Market::Hk).await.expect("build");
 
-        assert!(history_rows(&pool).await.is_empty());
+        assert!(market_history_rows(&pool, "HK").await.is_empty());
     }
 
     #[tokio::test]
     async fn record_market_records_todays_totals() {
         let pool = connect_memory().await.unwrap();
-        let id = add_stock(&pool, "HK", "中國銀行", Some(10.0)).await;
+        let id = seed_priced_stock(&pool, "HK", "中國銀行", 10.0).await;
         add_buy(&pool, id, 100.0, 900.0).await;
 
         record_market(&pool, Market::Hk).await.expect("record");
 
         let today = crate::store::today().to_string();
-        let rows = history_rows(&pool).await;
+        let rows = market_history_rows(&pool, "HK").await;
         assert_eq!(rows, vec![(today, 900.0, 1000.0)]);
     }
 
     #[tokio::test]
     async fn previous_month_row_yields_last_month() {
         let pool = connect_memory().await.unwrap();
-        let id = add_stock(&pool, "HK", "中國銀行", Some(10.0)).await;
+        let id = seed_priced_stock(&pool, "HK", "中國銀行", 10.0).await;
         add_buy(&pool, id, 100.0, 900.0).await;
-        seed_history(&pool, &previous_month_end(), 500.0, 600.0).await;
+        seed_market_history(&pool, "HK", &previous_month_end(), 500.0, 600.0).await;
 
         let response = build(&pool, Market::Hk).await.expect("build");
 
@@ -265,10 +202,10 @@ mod tests {
     #[tokio::test]
     async fn max_rises_when_current_sets_a_new_high() {
         let pool = connect_memory().await.unwrap();
-        let id = add_stock(&pool, "HK", "中國銀行", Some(10.0)).await;
+        let id = seed_priced_stock(&pool, "HK", "中國銀行", 10.0).await;
         add_buy(&pool, id, 100.0, 900.0).await;
         // History peaked at 10%; current is ~11.1% — max must track the live value.
-        seed_history(&pool, &previous_month_end(), 500.0, 550.0).await;
+        seed_market_history(&pool, "HK", &previous_month_end(), 500.0, 550.0).await;
 
         let response = build(&pool, Market::Hk).await.expect("build");
 
@@ -280,7 +217,7 @@ mod tests {
     #[tokio::test]
     async fn seeded_max_marks_floor_the_reported_max() {
         let pool = connect_memory().await.unwrap();
-        let id = add_stock(&pool, "HK", "中國銀行", Some(10.0)).await;
+        let id = seed_priced_stock(&pool, "HK", "中國銀行", 10.0).await;
         add_buy(&pool, id, 100.0, 900.0).await;
         // Marks above anything history or the current values could produce.
         sqlx::query(
@@ -302,13 +239,13 @@ mod tests {
     #[tokio::test]
     async fn unpriced_market_records_nothing() {
         let pool = connect_memory().await.unwrap();
-        let id = add_stock(&pool, "HK", "中國銀行", None).await;
+        let id = seed_stock(&pool, "HK", "中國銀行").await;
         add_buy(&pool, id, 100.0, 900.0).await;
 
         record_market(&pool, Market::Hk).await.expect("record");
         let response = build(&pool, Market::Hk).await.expect("build");
 
-        assert!(history_rows(&pool).await.is_empty());
+        assert!(market_history_rows(&pool, "HK").await.is_empty());
         assert!(response.last_month.is_none());
         assert!(response.max.is_none());
     }

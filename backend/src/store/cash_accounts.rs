@@ -269,28 +269,15 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
 mod tests {
     use super::*;
     use crate::db::connect_memory;
-
-    async fn seed_bank(pool: &SqlitePool, label: &str, default: bool) -> i64 {
-        insert(
-            pool,
-            label,
-            Currency::Hkd,
-            CashRole::Bank,
-            100.0,
-            default,
-            next_sort_order(pool).await.unwrap(),
-        )
-        .await
-        .unwrap()
-    }
+    use crate::test_support::*;
 
     /// The partial unique index allows one default per currency: marking a
     /// second account default clears the first in the same transaction.
     #[tokio::test]
     async fn setting_a_new_default_clears_the_old_one() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", true).await;
-        let sc = seed_bank(&pool, "渣打", false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let sc = seed_bank(&pool, "渣打", 100.0, false).await;
 
         update(
             &pool,
@@ -314,7 +301,7 @@ mod tests {
     #[tokio::test]
     async fn demand_sum_nets_bank_and_card_rows() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", true).await;
+        seed_bank(&pool, "HS", 100.0, true).await;
         let before = demand_sum(&pool).await.unwrap();
         assert_eq!(before, 100.0);
 
@@ -338,7 +325,7 @@ mod tests {
     #[tokio::test]
     async fn bank_by_label_matches_bank_rows_only() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", true).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
         assert_eq!(
             bank_by_label(&pool, "HS").await.unwrap().map(|a| a.id),
             Some(hs)
@@ -359,7 +346,7 @@ mod tests {
         let err = delete(&pool, broker.id).await.expect_err("broker refused");
         assert!(matches!(err, StoreError::Conflict(_)));
 
-        let hs = seed_bank(&pool, "HS", true).await;
+        let hs = seed_bank(&pool, "HS", 100.0, true).await;
         sqlx::query(
             "INSERT INTO deposits (label, bank, principal, interest, end_date, \
              received_at, credited_account_id, credited_amount, debited_account_id, \

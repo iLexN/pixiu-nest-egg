@@ -260,31 +260,8 @@ mod tests {
     use super::*;
     use crate::db::connect_memory;
     use crate::models::MonthItemCategory;
+    use crate::test_support::*;
     use std::collections::HashSet;
-
-    fn this_month() -> chrono::NaiveDate {
-        let today = today();
-        chrono::NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
-    }
-
-    async fn seed_month(pool: &SqlitePool, month: chrono::NaiveDate) {
-        sqlx::query("INSERT INTO month_stats (month, created_at, updated_at) VALUES (?, ?, ?)")
-            .bind(month.to_string())
-            .bind("2026-01-01T00:00:00")
-            .bind("2026-01-01T00:00:00")
-            .execute(pool)
-            .await
-            .unwrap();
-    }
-
-    async fn seed_stock(pool: &SqlitePool, market: &str, code: &str) -> i64 {
-        sqlx::query_scalar("INSERT INTO stocks (market, code) VALUES (?, ?) RETURNING id")
-            .bind(market)
-            .bind(code)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
 
     async fn seed_dividend(
         pool: &SqlitePool,
@@ -310,7 +287,7 @@ mod tests {
     async fn parity_div() {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
-        seed_month(&pool, month).await;
+        seed_month(&pool, &month.to_string()).await;
         let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
         let pay_date = format!("{}-05", &month.to_string()[..7]);
         let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
@@ -370,8 +347,8 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
         let next = month + chrono::Months::new(1);
-        seed_month(&pool, month).await;
-        seed_month(&pool, next).await;
+        seed_month(&pool, &month.to_string()).await;
+        seed_month(&pool, &next.to_string()).await;
         let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
         let pay_date = format!("{}-05", &month.to_string()[..7]);
         let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
@@ -435,67 +412,6 @@ mod tests {
         assert_eq!(count, 0);
     }
 
-    /// The HS HKD bank row, flagged the receipt default.
-    async fn seed_bank(pool: &SqlitePool) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
-             sort_order, updated_at) VALUES ('HS', 'HKD', 'bank', 0.0, 1, 1, \
-             '2026-01-01T00:00:00') RETURNING id",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
-    async fn account_amount(pool: &SqlitePool, id: i64) -> f64 {
-        sqlx::query_scalar("SELECT amount FROM cash_accounts WHERE id = ?")
-            .bind(id)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
-
-    /// (month_items, dismissals) row counts for one auto_key.
-    async fn key_rows(pool: &SqlitePool, auto_key: &str) -> (i64, i64) {
-        let items: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM month_items WHERE auto_key = ?")
-            .bind(auto_key)
-            .fetch_one(pool)
-            .await
-            .unwrap();
-        let dismissals: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM month_item_dismissals WHERE auto_key = ?")
-                .bind(auto_key)
-                .fetch_one(pool)
-                .await
-                .unwrap();
-        (items, dismissals)
-    }
-
-    async fn seed_dismissal(pool: &SqlitePool, month: &str, auto_key: &str) {
-        sqlx::query(
-            "INSERT INTO month_item_dismissals (month, auto_key, created_at) \
-             VALUES (?, ?, '2026-01-01T00:00:00')",
-        )
-        .bind(month)
-        .bind(auto_key)
-        .execute(pool)
-        .await
-        .unwrap();
-    }
-
-    /// A stored month_items row as if the key's suggestion was accepted.
-    async fn seed_item(pool: &SqlitePool, month: &str, auto_key: &str) {
-        sqlx::query(
-            "INSERT INTO month_items (month, category, label, amount, auto_key, created_at) \
-             VALUES (?, 'adjustment', 'seeded', 1.0, ?, '2026-01-01T00:00:00')",
-        )
-        .bind(month)
-        .bind(auto_key)
-        .execute(pool)
-        .await
-        .unwrap();
-    }
-
     /// 收訖 `amount` on the seeded dividend, banking into the default
     /// account (`bank_in` defaults on).
     async fn receive_dividend(pool: &SqlitePool, id: i64, amount: f64) {
@@ -517,8 +433,8 @@ mod tests {
     async fn delete_a_received_dividend_reverses_and_retires() {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
-        seed_month(&pool, month).await;
-        let hs = seed_bank(&pool).await;
+        seed_month(&pool, &month.to_string()).await;
+        let hs = seed_bank(&pool, "HS", 0.0, true).await;
         let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
         let pay_date = format!("{}-05", &month.to_string()[..7]);
         let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
@@ -609,8 +525,8 @@ mod tests {
     async fn delete_an_unreceived_dividend_retires_the_key() {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
-        seed_month(&pool, month).await;
-        let hs = seed_bank(&pool).await;
+        seed_month(&pool, &month.to_string()).await;
+        let hs = seed_bank(&pool, "HS", 0.0, true).await;
         let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
         let pay_date = format!("{}-05", &month.to_string()[..7]);
         let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
@@ -634,8 +550,8 @@ mod tests {
     async fn delete_after_the_credited_account_was_removed() {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
-        seed_month(&pool, month).await;
-        let hs = seed_bank(&pool).await;
+        seed_month(&pool, &month.to_string()).await;
+        let hs = seed_bank(&pool, "HS", 0.0, true).await;
         let sc: i64 = sqlx::query_scalar(
             "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
              sort_order, updated_at) VALUES ('渣打', 'HKD', 'bank', 42.0, 0, 2, \
@@ -671,22 +587,6 @@ mod tests {
         assert!(matches!(err, StoreError::NotFound(_)));
     }
 
-    async fn seed_trade(pool: &SqlitePool, stock_id: i64, date: &str, shares: f64, total: f64) {
-        sqlx::query(
-            "INSERT INTO trades (stock_id, trade_type, trade_date, shares, unit_price, fee, \
-             total, input_mode, created_at, updated_at) \
-             VALUES (?, 'BUY', ?, ?, ?, 0.0, ?, 'HK_TOTAL', 'x', 'x')",
-        )
-        .bind(stock_id)
-        .bind(date)
-        .bind(shares)
-        .bind(total / shares)
-        .bind(total)
-        .execute(pool)
-        .await
-        .expect("insert trade");
-    }
-
     fn new_dividend(stock_id: i64, pay_date: &str) -> NewDividend {
         NewDividend {
             stock_id: Some(stock_id),
@@ -707,8 +607,8 @@ mod tests {
     async fn create_derives_snapshots_and_explicit_values_win() {
         let pool = connect_memory().await.expect("memory db");
         let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
-        seed_trade(&pool, stock_id, "2026-01-01", 1000.0, 3000.0).await;
-        seed_trade(&pool, stock_id, "2026-03-01", 500.0, 1600.0).await;
+        add_hk_buy(&pool, stock_id, "2026-01-01", 1000.0, 3000.0).await;
+        add_hk_buy(&pool, stock_id, "2026-03-01", 500.0, 1600.0).await;
 
         let derived = create(&pool, &new_dividend(stock_id, "2026-02-01"))
             .await
@@ -751,7 +651,7 @@ mod tests {
     async fn update_refresh_rederives_and_absent_fields_freeze() {
         let pool = connect_memory().await.expect("memory db");
         let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
-        seed_trade(&pool, stock_id, "2026-01-01", 1000.0, 3000.0).await;
+        add_hk_buy(&pool, stock_id, "2026-01-01", 1000.0, 3000.0).await;
         let id = seed_dividend(&pool, stock_id, "2026-02-01", Some(500.0)).await;
         sqlx::query("UPDATE dividends SET shares_held = 42.0, buy_cost = 7.0 WHERE id = ?")
             .bind(id)
@@ -774,7 +674,7 @@ mod tests {
         assert_eq!(frozen.buy_cost, Some(7.0));
 
         // refresh wins over explicit patch values.
-        seed_trade(&pool, stock_id, "2026-01-15", 500.0, 1600.0).await;
+        add_hk_buy(&pool, stock_id, "2026-01-15", 500.0, 1600.0).await;
         let refreshed = update(
             &pool,
             id,

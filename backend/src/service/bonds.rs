@@ -329,34 +329,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
 mod tests {
     use super::*;
     use crate::db::connect_memory;
-    use chrono::Datelike;
-    use std::collections::HashSet;
-
-    fn this_month() -> chrono::NaiveDate {
-        let today = today();
-        chrono::NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
-    }
-
-    /// The suggestion the month read shows for one key.
-    async fn suggestion_of(
-        pool: &SqlitePool,
-        month: chrono::NaiveDate,
-        auto_key: &str,
-    ) -> crate::models::MonthSuggestion {
-        let events = crate::service::months::load_events(pool, month)
-            .await
-            .unwrap();
-        let suggestions = crate::calc::build_suggestions(
-            &month.to_string(),
-            &events,
-            &HashSet::new(),
-            &HashSet::new(),
-        );
-        suggestions
-            .into_iter()
-            .find(|suggestion| suggestion.auto_key == auto_key)
-            .unwrap_or_else(|| panic!("no suggestion {auto_key}"))
-    }
+    use crate::test_support::*;
 
     /// A maturing bond suggests `bond-end:<id>` at its principal; 收訖 at the
     /// same figure stores the identical item.
@@ -475,20 +448,6 @@ mod tests {
         );
     }
 
-    /// A matured bond inserted straight into the table stays unreceived —
-    /// `insert_bond` would auto-receive the past maturity_date.
-    async fn seed_matured_unreceived(pool: &SqlitePool) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO bonds (label, issue_no, principal, maturity_date, sort_order, \
-             created_at, updated_at) \
-             VALUES ('silver bond', '03GB2710R', 50000, '2020-01-01', 1, \
-             '2026-01-01T00:00:00', '2026-01-01T00:00:00') RETURNING id",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
     /// One unpaid coupon on the bond — it stays in upcoming_coupons while the
     /// bond is active.
     async fn seed_unpaid_coupon(pool: &SqlitePool, bond_id: i64) {
@@ -502,27 +461,6 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
-    }
-
-    async fn seed_month(pool: &SqlitePool, month: &str) {
-        sqlx::query("INSERT INTO month_stats (month, created_at, updated_at) VALUES (?, ?, ?)")
-            .bind(month)
-            .bind("2026-01-01T00:00:00")
-            .bind("2026-01-01T00:00:00")
-            .execute(pool)
-            .await
-            .unwrap();
-    }
-
-    async fn seed_bank(pool: &SqlitePool) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
-             sort_order, updated_at) VALUES ('HS', 'HKD', 'bank', 0.0, 1, 1, \
-             '2026-01-01T00:00:00') RETURNING id",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap()
     }
 
     async fn seed_bond(pool: &SqlitePool, label: &str, principal: f64, maturity: &str) -> i64 {
@@ -554,7 +492,7 @@ mod tests {
     async fn receive_records_bond_end_at_the_credited_amount() {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
-        seed_bank(&pool).await;
+        seed_bank(&pool, "HS", 0.0, true).await;
         let id = seed_bond(&pool, "silver bond", 100000.0, "2099-10-15").await;
 
         receive(
@@ -656,7 +594,7 @@ mod tests {
     #[tokio::test]
     async fn matured_unreceived_bond_counts_until_received() {
         let pool = connect_memory().await.expect("memory db");
-        let id = seed_matured_unreceived(&pool).await;
+        let id = seed_matured_bond(&pool).await;
         seed_unpaid_coupon(&pool, id).await;
 
         // Past maturity but unreceived: still active everywhere.
@@ -728,55 +666,6 @@ mod tests {
         .unwrap()
     }
 
-    async fn account_amount(pool: &SqlitePool, id: i64) -> f64 {
-        sqlx::query_scalar("SELECT amount FROM cash_accounts WHERE id = ?")
-            .bind(id)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
-
-    /// (month_items, dismissals) row counts for one auto_key.
-    async fn key_rows(pool: &SqlitePool, auto_key: &str) -> (i64, i64) {
-        let items: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM month_items WHERE auto_key = ?")
-            .bind(auto_key)
-            .fetch_one(pool)
-            .await
-            .unwrap();
-        let dismissals: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM month_item_dismissals WHERE auto_key = ?")
-                .bind(auto_key)
-                .fetch_one(pool)
-                .await
-                .unwrap();
-        (items, dismissals)
-    }
-
-    async fn seed_dismissal(pool: &SqlitePool, month: &str, auto_key: &str) {
-        sqlx::query(
-            "INSERT INTO month_item_dismissals (month, auto_key, created_at) \
-             VALUES (?, ?, '2026-01-01T00:00:00')",
-        )
-        .bind(month)
-        .bind(auto_key)
-        .execute(pool)
-        .await
-        .unwrap();
-    }
-
-    /// A stored month_items row as if the key's suggestion was accepted.
-    async fn seed_item(pool: &SqlitePool, month: &str, auto_key: &str) {
-        sqlx::query(
-            "INSERT INTO month_items (month, category, label, amount, auto_key, created_at) \
-             VALUES (?, 'adjustment', 'seeded', 1.0, ?, '2026-01-01T00:00:00')",
-        )
-        .bind(month)
-        .bind(auto_key)
-        .execute(pool)
-        .await
-        .unwrap();
-    }
-
     async fn receive_coupon(pool: &SqlitePool, _bond_id: i64, coupon_id: i64, amount: f64) {
         update_coupon(
             pool,
@@ -796,7 +685,7 @@ mod tests {
     async fn delete_a_received_coupon_reverses_and_retires() {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
-        let hs = seed_bank(&pool).await;
+        let hs = seed_bank(&pool, "HS", 0.0, true).await;
         let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2100-01-15").await;
         let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
 
@@ -822,7 +711,7 @@ mod tests {
     async fn delete_an_unreceived_coupon_retires_the_key() {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
-        let hs = seed_bank(&pool).await;
+        let hs = seed_bank(&pool, "HS", 0.0, true).await;
         let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2100-01-15").await;
         let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
         let key = format!("coupon:{coupon_id}");
@@ -845,7 +734,7 @@ mod tests {
     async fn delete_a_coupon_after_the_credited_account_was_removed() {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
-        let hs = seed_bank(&pool).await;
+        let hs = seed_bank(&pool, "HS", 0.0, true).await;
         let sc: i64 = sqlx::query_scalar(
             "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
              sort_order, updated_at) VALUES ('渣打', 'HKD', 'bank', 42.0, 0, 2, \
@@ -884,7 +773,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
         seed_month(&pool, "2099-12-01").await;
-        let hs = seed_bank(&pool).await;
+        let hs = seed_bank(&pool, "HS", 0.0, true).await;
         let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2099-12-23").await;
         let received_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
         let pending_id = seed_coupon(&pool, bond_id, "2099-12-15").await;
@@ -936,7 +825,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
         seed_month(&pool, "2099-12-01").await;
-        let hs = seed_bank(&pool).await;
+        let hs = seed_bank(&pool, "HS", 0.0, true).await;
         let sc: i64 = sqlx::query_scalar(
             "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
              sort_order, updated_at) VALUES ('渣打', 'HKD', 'bank', 42.0, 0, 2, \

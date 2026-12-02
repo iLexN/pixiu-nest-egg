@@ -7,3 +7,5 @@ pub mod prices;
 pub mod routes;
 pub mod service;
 pub mod store;
+#[doc(hidden)]
+pub mod test_support;

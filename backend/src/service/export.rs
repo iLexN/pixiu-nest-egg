@@ -273,6 +273,7 @@ fn month_label(month: &str) -> String {
 mod tests {
     use super::*;
     use crate::db::connect_memory;
+    use crate::test_support::*;
 
     #[tokio::test]
     async fn liquid_summary_matches_the_overview_figures() {
@@ -412,26 +413,6 @@ mod tests {
         );
     }
 
-    async fn add_stock(
-        pool: &SqlitePool,
-        market: &str,
-        code: &str,
-        price: Option<f64>,
-        active: i64,
-    ) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO stocks (market, code, manual_price, is_active, sort_order) \
-             VALUES (?, ?, ?, ?, 1) RETURNING id",
-        )
-        .bind(market)
-        .bind(code)
-        .bind(price)
-        .bind(active)
-        .fetch_one(pool)
-        .await
-        .expect("insert stock")
-    }
-
     async fn insert_plan_item(
         pool: &SqlitePool,
         month: &str,
@@ -444,21 +425,6 @@ mod tests {
             .unwrap();
     }
 
-    async fn add_buy(pool: &SqlitePool, stock_id: i64, shares: f64, total: f64) {
-        sqlx::query(
-            "INSERT INTO trades (stock_id, trade_type, trade_date, shares, unit_price, fee, \
-             total, input_mode, created_at, updated_at) \
-             VALUES (?, 'BUY', '2026-01-01', ?, ?, 0.0, ?, 'HK_TOTAL', 'x', 'x')",
-        )
-        .bind(stock_id)
-        .bind(shares)
-        .bind(total / shares)
-        .bind(total)
-        .execute(pool)
-        .await
-        .expect("insert trade");
-    }
-
     #[tokio::test]
     async fn equity_holdings_list_active_stocks_with_yields() {
         let pool = connect_memory().await.expect("memory db");
@@ -469,8 +435,8 @@ mod tests {
         .await
         .unwrap();
 
-        let hk = add_stock(&pool, "HK", "03988", Some(12.0), 1).await;
-        add_buy(&pool, hk, 1000.0, 10030.0).await;
+        let hk = seed_priced_stock(&pool, "HK", "03988", 12.0).await;
+        add_hk_buy(&pool, hk, "2026-01-01", 1000.0, 10030.0).await;
         sqlx::query(
             "INSERT INTO dividends (stock_id, pay_date, received_amount, created_at, \
              updated_at) VALUES (?, '2026-08-01', 500.0, 'x', 'x')",
@@ -480,14 +446,14 @@ mod tests {
         .await
         .unwrap();
 
-        let inactive = add_stock(&pool, "HK", "99999", None, 0).await;
-        add_buy(&pool, inactive, 100.0, 1000.0).await;
+        let inactive = seed_inactive_stock(&pool, "HK", "99999").await;
+        add_hk_buy(&pool, inactive, "2026-01-01", 100.0, 1000.0).await;
 
-        let us = add_stock(&pool, "US", "VOO", Some(600.0), 1).await;
-        add_buy(&pool, us, 10.0, 5000.0).await;
+        let us = seed_priced_stock(&pool, "US", "VOO", 600.0).await;
+        add_hk_buy(&pool, us, "2026-01-01", 10.0, 5000.0).await;
 
         // A stock with no recorded buy cost yields `null`.
-        add_stock(&pool, "US", "GOOG", None, 1).await;
+        seed_stock(&pool, "US", "GOOG").await;
 
         let export = build(&pool).await.expect("export");
 

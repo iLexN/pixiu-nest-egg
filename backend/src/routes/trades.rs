@@ -150,16 +150,8 @@ pub async fn remove(
 mod tests {
     use super::*;
     use crate::db::connect_memory;
+    use crate::test_support::*;
     use sqlx::SqlitePool;
-
-    async fn seed_stock(pool: &SqlitePool, market: &str, code: &str) -> i64 {
-        sqlx::query_scalar("INSERT INTO stocks (market, code) VALUES (?, ?) RETURNING id")
-            .bind(market)
-            .bind(code)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
 
     async fn seed_trade(pool: &SqlitePool, stock_id: i64) -> i64 {
         sqlx::query_scalar(

@@ -232,34 +232,7 @@ fn round_price(market: Market, price: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::db;
-
-    async fn add_stock(pool: &SqlitePool, market: &str, code: &str, ticker: Option<&str>) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO stocks (market, code, ticker, is_active, sort_order) \
-             VALUES (?, ?, ?, 1, 1) RETURNING id",
-        )
-        .bind(market)
-        .bind(code)
-        .bind(ticker)
-        .fetch_one(pool)
-        .await
-        .expect("insert stock")
-    }
-
-    async fn add_buy(pool: &SqlitePool, stock_id: i64, shares: f64, total: f64) {
-        sqlx::query(
-            "INSERT INTO trades (stock_id, trade_type, trade_date, shares, unit_price, fee, \
-             total, input_mode, created_at, updated_at) \
-             VALUES (?, 'BUY', '2026-01-01', ?, ?, 0.0, ?, 'US_FEE', 'x', 'x')",
-        )
-        .bind(stock_id)
-        .bind(shares)
-        .bind(total / shares)
-        .bind(total)
-        .execute(pool)
-        .await
-        .expect("insert trade");
-    }
+    use crate::test_support::*;
 
     fn stock(market: Market, code: &str, ticker: Option<&str>) -> Stock {
         Stock {
@@ -331,10 +304,10 @@ mod tests {
     #[tokio::test]
     async fn fetch_inner_reports_failures_and_scopes_not_updated() {
         let pool = db::connect_memory().await.expect("memory db");
-        add_stock(&pool, "HK", "中國銀行", Some("3988")).await;
-        add_stock(&pool, "HK", "港燈", Some("2638")).await;
-        add_stock(&pool, "HK", "無代碼", None).await;
-        add_stock(&pool, "US", "VOO", Some("VOO")).await;
+        seed_tickered_stock(&pool, "HK", "中國銀行", "3988").await;
+        seed_tickered_stock(&pool, "HK", "港燈", "2638").await;
+        seed_stock(&pool, "HK", "無代碼").await;
+        seed_tickered_stock(&pool, "US", "VOO", "VOO").await;
 
         let report = fetch_market_inner(&pool, Market::Hk, |symbol| async move {
             match symbol.as_str() {
@@ -358,7 +331,7 @@ mod tests {
     #[tokio::test]
     async fn fetch_inner_stores_the_usd_rate_unrounded() {
         let pool = db::connect_memory().await.expect("memory db");
-        add_stock(&pool, "US", "VOO", Some("VOO")).await;
+        seed_tickered_stock(&pool, "US", "VOO", "VOO").await;
 
         let report = fetch_market_inner(&pool, Market::Us, |symbol| async move {
             match symbol.as_str() {
@@ -378,7 +351,7 @@ mod tests {
     #[tokio::test]
     async fn fetch_inner_leaves_the_rate_when_fx_fetch_fails() {
         let pool = db::connect_memory().await.expect("memory db");
-        add_stock(&pool, "US", "VOO", Some("VOO")).await;
+        seed_tickered_stock(&pool, "US", "VOO", "VOO").await;
         crate::store::fx::set(&pool, Currency::Usd, 7.8, "before")
             .await
             .expect("seed rate");
@@ -404,10 +377,10 @@ mod tests {
     #[tokio::test]
     async fn fetch_inner_writes_prices_and_reports_every_outcome() {
         let pool = db::connect_memory().await.expect("memory db");
-        add_stock(&pool, "HK", "中國銀行", Some("3988")).await;
-        add_stock(&pool, "HK", "ＦＧ恆生紅利", Some("3031")).await;
-        add_stock(&pool, "HK", "零價", Some("9999")).await;
-        add_stock(&pool, "US", "VOO", Some("VOO")).await;
+        seed_tickered_stock(&pool, "HK", "中國銀行", "3988").await;
+        seed_tickered_stock(&pool, "HK", "ＦＧ恆生紅利", "3031").await;
+        seed_tickered_stock(&pool, "HK", "零價", "9999").await;
+        seed_tickered_stock(&pool, "US", "VOO", "VOO").await;
 
         let report = fetch_market_inner(&pool, Market::Hk, |symbol| async move {
             match symbol.as_str() {
@@ -446,8 +419,8 @@ mod tests {
     #[tokio::test]
     async fn fetch_inner_records_history_for_the_fetched_market() {
         let pool = db::connect_memory().await.expect("memory db");
-        let hk_id = add_stock(&pool, "HK", "中國銀行", Some("3988")).await;
-        let us_id = add_stock(&pool, "US", "VOO", Some("VOO")).await;
+        let hk_id = seed_tickered_stock(&pool, "HK", "中國銀行", "3988").await;
+        let us_id = seed_tickered_stock(&pool, "US", "VOO", "VOO").await;
         add_buy(&pool, hk_id, 100.0, 500.0).await;
         add_buy(&pool, us_id, 10.0, 5000.0).await;
 

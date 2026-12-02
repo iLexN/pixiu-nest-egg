@@ -122,30 +122,7 @@ mod tests {
     use crate::db::connect_memory;
     use crate::store::StoreError;
     use crate::store::forecast as store;
-    use sqlx::SqlitePool;
-
-    async fn seed_bank(pool: &SqlitePool, label: &str, amount: f64) -> i64 {
-        sqlx::query_scalar(
-            "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
-             sort_order, updated_at) VALUES (?, 'HKD', 'bank', ?, 1, 1, \
-             '2026-01-01T00:00:00') RETURNING id",
-        )
-        .bind(label)
-        .bind(amount)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
-    async fn seed_month(pool: &SqlitePool, month: &str) {
-        sqlx::query("INSERT INTO month_stats (month, created_at, updated_at) VALUES (?, ?, ?)")
-            .bind(month)
-            .bind("2026-01-01T00:00:00")
-            .bind("2026-01-01T00:00:00")
-            .execute(pool)
-            .await
-            .unwrap();
-    }
+    use crate::test_support::*;
 
     /// The minimal convert body: bank/principal default from the plan.
     fn deposit_body() -> NewDeposit {
@@ -212,7 +189,7 @@ mod tests {
     #[tokio::test]
     async fn convert_debits_the_chosen_account() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 200000.0).await;
+        let hs = seed_bank(&pool, "HS", 200000.0, true).await;
         let item = store::insert_item(
             &pool,
             "2099-10-01",
@@ -250,7 +227,7 @@ mod tests {
     #[tokio::test]
     async fn convert_with_an_overdraft_keeps_the_plan() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 50000.0).await;
+        let hs = seed_bank(&pool, "HS", 50000.0, true).await;
         let item = store::insert_item(
             &pool,
             "2099-10-01",

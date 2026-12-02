@@ -220,9 +220,9 @@ async fn deposit_placement_debits_the_account_and_delete_restores_it() {
     let id = deposit["id"].as_i64().expect("id");
     assert_eq!(deposit["debited_account_id"], hs);
     approx(&deposit["debited_amount"], 130000.0);
-    approx(&cash_amount(&pool, hs).await.into(), 70000.0);
+    approx(&account_amount(&pool, hs).await.into(), 70000.0);
 
     let (status, _) = send(&app, "DELETE", &format!("/api/deposits/{id}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    approx(&cash_amount(&pool, hs).await.into(), 200000.0);
+    approx(&account_amount(&pool, hs).await.into(), 200000.0);
 }

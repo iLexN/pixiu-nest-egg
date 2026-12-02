@@ -46,7 +46,7 @@ async fn deposit_receive_credits_cash_and_records_the_month_item() {
     assert_eq!(body["status"], "END");
     assert!(body["received_at"].is_string());
 
-    approx(&cash_amount(&pool, asset_id).await.into(), 111993.0);
+    approx(&account_amount(&pool, asset_id).await.into(), 111993.0);
     // The exact account credited is recorded for reversal.
     let credited_account: i64 =
         sqlx::query_scalar("SELECT credited_account_id FROM deposits WHERE id = ?")
@@ -114,7 +114,7 @@ async fn bond_receive_credits_principal_and_records_the_month_item() {
     assert_eq!(status, StatusCode::OK, "body = {body}");
     assert!(body["received_at"].is_string());
 
-    approx(&cash_amount(&pool, asset_id).await.into(), 100500.0);
+    approx(&account_amount(&pool, asset_id).await.into(), 100500.0);
     let bond_end_key = format!("bond-end:{id}");
     let (_, detail) = send(&app, "GET", "/api/months/2099-12", None).await;
     let item = detail["items"]
@@ -175,7 +175,7 @@ async fn coupon_and_dividend_receive_banks_in_and_records_the_item() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
 
-    approx(&cash_amount(&pool, hs_id).await.into(), 1100.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 1100.0);
     let coupon_key = format!("coupon:{coupon_id}");
     let (_, detail) = send(&app, "GET", "/api/months/2099-10", None).await;
     let item = detail["items"]
@@ -195,7 +195,7 @@ async fn coupon_and_dividend_receive_banks_in_and_records_the_item() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    approx(&cash_amount(&pool, hs_id).await.into(), 100.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 100.0);
     let (_, detail) = send(&app, "GET", "/api/months/2099-10", None).await;
     assert!(
         detail["items"]
@@ -227,7 +227,7 @@ async fn coupon_and_dividend_receive_banks_in_and_records_the_item() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    approx(&cash_amount(&pool, hs_id).await.into(), 600.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 600.0);
     let div_key = format!("div:{div_id}");
     let (_, detail) = send(&app, "GET", "/api/months/2099-11", None).await;
     assert!(
@@ -258,7 +258,7 @@ async fn coupon_and_dividend_receive_banks_in_and_records_the_item() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    approx(&cash_amount(&pool, hs_id).await.into(), 600.0); // HS untouched
+    approx(&account_amount(&pool, hs_id).await.into(), 600.0); // HS untouched
     let (_, overview) = send(&app, "GET", "/api/overview", None).await;
     approx(&overview["ibkr"]["usd_cash"], 200.0);
     // The recorded credit points at the IBKR USD broker account.
@@ -341,7 +341,7 @@ async fn coupon_reversal_follows_the_recorded_account_after_default_moves() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    approx(&cash_amount(&pool, hs_id).await.into(), 1100.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 1100.0);
     let credited_account: i64 =
         sqlx::query_scalar("SELECT credited_account_id FROM bond_coupons WHERE id = ?")
             .bind(coupon_id)
@@ -371,8 +371,8 @@ async fn coupon_reversal_follows_the_recorded_account_after_default_moves() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    approx(&cash_amount(&pool, hs_id).await.into(), 100.0);
-    approx(&cash_amount(&pool, sc_id).await.into(), 0.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 100.0);
+    approx(&account_amount(&pool, sc_id).await.into(), 0.0);
 }
 
 // --- 5.1 fx rates ---
@@ -429,7 +429,7 @@ async fn deposit_receive_without_bank_in_changes_no_account() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
     assert!(body["credited_account_id"].is_null());
-    approx(&cash_amount(&pool, hs_id).await.into(), 1000.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 1000.0);
 }
 
 #[tokio::test]
@@ -461,7 +461,7 @@ async fn hk_dividend_receive_into_a_chosen_account_credits_it() {
     assert_eq!(status, StatusCode::OK, "body = {body}");
     assert_eq!(body["credited_account_id"], sc_id);
     approx(&body["credited_amount"], 500.0);
-    approx(&cash_amount(&pool, sc_id).await.into(), 1000.0);
+    approx(&account_amount(&pool, sc_id).await.into(), 1000.0);
 }
 
 // --- delete reverses the receipt ---
@@ -499,7 +499,7 @@ async fn dividend_delete_reverses_the_credit_and_retires_the_item() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    approx(&cash_amount(&pool, hs_id).await.into(), 600.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 600.0);
     let div_key = format!("div:{div_id}");
     let (_, detail) = send(&app, "GET", "/api/months/2099-11", None).await;
     assert!(
@@ -512,7 +512,7 @@ async fn dividend_delete_reverses_the_credit_and_retires_the_item() {
 
     let (status, _) = send(&app, "DELETE", &format!("/api/dividends/{div_id}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    approx(&cash_amount(&pool, hs_id).await.into(), 100.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 100.0);
     let (_, detail) = send(&app, "GET", "/api/months/2099-11", None).await;
     assert!(
         detail["items"]
@@ -570,7 +570,7 @@ async fn coupon_delete_reverses_the_credit_and_retires_the_item() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    approx(&cash_amount(&pool, hs_id).await.into(), 1100.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 1100.0);
     let coupon_key = format!("coupon:{coupon_id}");
     let (_, detail) = send(&app, "GET", "/api/months/2099-10", None).await;
     assert!(
@@ -583,7 +583,7 @@ async fn coupon_delete_reverses_the_credit_and_retires_the_item() {
 
     let (status, _) = send(&app, "DELETE", &format!("/api/coupons/{coupon_id}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    approx(&cash_amount(&pool, hs_id).await.into(), 100.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 100.0);
     let (_, detail) = send(&app, "GET", "/api/months/2099-10", None).await;
     assert!(
         detail["items"]
@@ -651,7 +651,7 @@ async fn bond_delete_reverses_every_credit_and_retires_every_item() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    approx(&cash_amount(&pool, hs_id).await.into(), 101100.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 101100.0);
     let bond_end_key = format!("bond-end:{bond_id}");
     let coupon_key = format!("coupon:{coupon_id}");
     let (_, detail) = send(&app, "GET", "/api/months/2099-12", None).await;
@@ -665,7 +665,7 @@ async fn bond_delete_reverses_every_credit_and_retires_every_item() {
 
     let (status, _) = send(&app, "DELETE", &format!("/api/bonds/{bond_id}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    approx(&cash_amount(&pool, hs_id).await.into(), 100.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 100.0);
     for (ym, key) in [("2099-10", &coupon_key), ("2099-12", &bond_end_key)] {
         let (_, detail) = send(&app, "GET", &format!("/api/months/{ym}"), None).await;
         assert!(
