@@ -237,23 +237,32 @@ pub async fn next_sort_order(pool: &SqlitePool) -> Result<i64, StoreError> {
     )
 }
 
+/// The field values 收訖 stamps on a deposit row.
+pub struct MarkReceived<'a> {
+    pub received_at: &'a str,
+    pub interest: Option<f64>,
+    pub credit: Option<Credit>,
+    pub end_date: &'a str,
+    pub note1: Option<&'a str>,
+    pub now: &'a str,
+}
+
 pub async fn mark_received(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
-    received_at: &str,
-    interest: Option<f64>,
-    credit: Option<Credit>,
-    now: &str,
+    input: MarkReceived<'_>,
 ) -> Result<(), StoreError> {
     sqlx::query(
         "UPDATE deposits SET received_at = ?, interest = ?, credited_account_id = ?, \
-         credited_amount = ?, updated_at = ? WHERE id = ?",
+         credited_amount = ?, end_date = ?, note1 = ?, updated_at = ? WHERE id = ?",
     )
-    .bind(received_at)
-    .bind(interest)
-    .bind(credit.map(|c| c.account_id))
-    .bind(credit.map(|c| c.amount))
-    .bind(now)
+    .bind(input.received_at)
+    .bind(input.interest)
+    .bind(input.credit.map(|c| c.account_id))
+    .bind(input.credit.map(|c| c.amount))
+    .bind(input.end_date)
+    .bind(input.note1)
+    .bind(input.now)
     .bind(id)
     .execute(&mut *conn)
     .await?;

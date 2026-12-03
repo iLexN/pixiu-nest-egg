@@ -39,7 +39,7 @@ async fn deposit_receive_credits_cash_and_records_the_month_item() {
         &app,
         "POST",
         &format!("/api/deposits/{id}/receive"),
-        Some(json!({ "account_id": asset_id })),
+        Some(json!({ "account_id": asset_id, "received_at": "2099-10-12" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
@@ -424,11 +424,14 @@ async fn deposit_receive_without_bank_in_changes_no_account() {
         &app,
         "POST",
         &format!("/api/deposits/{id}/receive"),
-        Some(json!({ "bank_in": false })),
+        Some(json!({ "bank_in": false, "received_at": "2099-10-12" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
     assert!(body["credited_account_id"].is_null());
+    // On-time 收訖: end_date and note1 stay untouched.
+    assert_eq!(body["end_date"], "2099-10-12");
+    assert!(body["note1"].is_null());
     approx(&account_amount(&pool, hs_id).await.into(), 1000.0);
 }
 

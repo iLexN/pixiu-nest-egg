@@ -6,7 +6,8 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::calc::{
-    DepositFacts, DepositInput, FieldError, active_totals, history_years, validate_deposit,
+    DepositFacts, DepositInput, FieldError, active_totals, early_redemption, history_years,
+    validate_deposit,
 };
 use crate::models::{FamilyDeposit, FamilyDepositPatch, NewFamilyDeposit};
 use crate::patch::{merge_num, merge_text};
@@ -116,12 +117,29 @@ pub async fn remove(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
 /// 收訖: mark the deposit received — record-only, no cash credit and no
 /// month item. `Err(NotFound)` while `id` names no deposit, `Err(Conflict)`
 /// when it was already received (both from the store's atomic op).
+/// 提早贖回 applies the 定期 rule to `note`.
 pub async fn mark_received(
     pool: &SqlitePool,
     id: i64,
     input: &ReceiveInput,
 ) -> Result<FamilyDeposit, ServiceError> {
-    family::mark_received(pool, id, &input.received_at, input.interest).await?;
+    let deposit = family::load_one(pool, id).await?;
+    let (end_date, note) = early_redemption(
+        &deposit.end_date,
+        &input.received_at,
+        deposit.note.as_deref(),
+    );
+    family::mark_received(
+        pool,
+        id,
+        family::MarkReceived {
+            received_at: &input.received_at,
+            interest: input.interest,
+            end_date: &end_date,
+            note: note.as_deref(),
+        },
+    )
+    .await?;
     Ok(family::load_one(pool, id).await?)
 }
 
@@ -317,6 +335,70 @@ mod tests {
         .await
         .expect_err("already received");
         assert!(matches!(err, ServiceError::Store(StoreError::Conflict(_))));
+    }
+
+    /// 提早贖回: a 收訖日 before the contract `end_date` shortens it to the
+    /// 收訖日 and `note` keeps the original maturity (annotation alone when
+    /// `note` was empty); a 收訖日 at or after `end_date` changes neither.
+    #[tokio::test]
+    async fn mark_received_early_shortens_end_date_and_annotates_note() {
+        let pool = connect_memory().await.expect("memory db");
+        let mut scheduled = new_deposit("爸爸", "2099-01-01");
+        scheduled.note = Some("schedule".to_string());
+        let created = create(&pool, &scheduled).await.expect("create");
+
+        let received = mark_received(
+            &pool,
+            created.id,
+            &ReceiveInput {
+                received_at: "2098-06-15".to_string(),
+                interest: Some(500.0),
+            },
+        )
+        .await
+        .expect("receive");
+        assert_eq!(received.end_date, "2098-06-15");
+        assert_eq!(
+            received.note.as_deref(),
+            Some("schedule\n提早贖回，原到期 2099-01-01")
+        );
+
+        // An empty note gains the annotation alone.
+        let bare = create(&pool, &new_deposit("媽媽", "2099-01-01"))
+            .await
+            .expect("create");
+        let received = mark_received(
+            &pool,
+            bare.id,
+            &ReceiveInput {
+                received_at: "2098-06-15".to_string(),
+                interest: None,
+            },
+        )
+        .await
+        .expect("receive");
+        assert_eq!(received.end_date, "2098-06-15");
+        assert_eq!(
+            received.note.as_deref(),
+            Some("提早贖回，原到期 2099-01-01")
+        );
+
+        // On time and late leave end_date and note untouched.
+        for received_at in ["2099-01-01", "2099-02-10"] {
+            let on_time = create(&pool, &scheduled).await.expect("create");
+            let received = mark_received(
+                &pool,
+                on_time.id,
+                &ReceiveInput {
+                    received_at: received_at.to_string(),
+                    interest: None,
+                },
+            )
+            .await
+            .expect("receive");
+            assert_eq!(received.end_date, "2099-01-01");
+            assert_eq!(received.note.as_deref(), Some("schedule"));
+        }
     }
 
     /// The holder note round-trips trimmed, and a blank clears it; a blank

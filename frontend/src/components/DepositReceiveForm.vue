@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { api, isHkdBankAccount, type CashAccount, type Deposit } from '../api'
 import { fmtMoney, todayIso } from '../format'
 import { numOrNull } from '../parse'
+import DateInput from './DateInput.vue'
+import EarlyRedemptionHint from './EarlyRedemptionHint.vue'
 import InlineForm from './InlineForm.vue'
 import { usePage } from '../page'
 
@@ -72,7 +74,7 @@ function save() {
   >
     <label>
       收訖日
-      <input v-model="received_at" type="date" required />
+      <DateInput v-model="received_at" required />
     </label>
     <label>
       實收利息
@@ -87,6 +89,7 @@ function save() {
         </option>
       </select>
     </label>
+    <EarlyRedemptionHint :received-at="received_at" :end-date="deposit.end_date" />
     <p v-if="account_id !== null" class="muted">
       存入 {{ fmtMoney(receivePreview) }}（本金 + 實收利息）
     </p>

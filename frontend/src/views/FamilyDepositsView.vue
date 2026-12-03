@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import DateInput from '../components/DateInput.vue'
+import EarlyRedemptionHint from '../components/EarlyRedemptionHint.vue'
 import InlineForm from '../components/InlineForm.vue'
 import RowActions from '../components/RowActions.vue'
 import {
@@ -441,6 +442,7 @@ onMounted(reload)
           實收利息
           <input v-model="receiving.interest" type="number" step="any" inputmode="decimal" />
         </label>
+        <EarlyRedemptionHint :received-at="receiving.received_at" :end-date="receiving.deposit.end_date" />
       </InlineForm>
     </div>
 

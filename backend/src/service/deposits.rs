@@ -10,8 +10,8 @@ use sqlx::SqlitePool;
 
 use crate::calc::{
     ActiveMonthBucket, ActiveTotals, BankRollup, CandidateKey, DepositFacts, DepositInput,
-    ValidatedDeposit, YearRollup, active_month_rollup, active_totals, bank_rollup, history_years,
-    validate_deposit, year_rollups,
+    ValidatedDeposit, YearRollup, active_month_rollup, active_totals, bank_rollup,
+    early_redemption, history_years, validate_deposit, year_rollups,
 };
 use crate::models::{Currency, Deposit, DepositPatch, NewDeposit};
 use crate::patch::{merge_num, merge_text};
@@ -184,6 +184,12 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
     // The credit and the dep-end item are always principal + (corrected)
     // interest — not user-entered.
     let amount = deposit.principal.unwrap_or(0.0) + input.interest.unwrap_or(0.0);
+    // The dep-end item and the month 利息 follow `end_date`.
+    let (end_date, note1) = early_redemption(
+        &deposit.end_date,
+        &input.received_at,
+        deposit.note1.as_deref(),
+    );
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
     let credit = cash_movement::credit(
@@ -198,10 +204,14 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
     deposits::mark_received(
         &mut tx,
         id,
-        &input.received_at,
-        input.interest,
-        credit,
-        &now,
+        deposits::MarkReceived {
+            received_at: &input.received_at,
+            interest: input.interest,
+            credit,
+            end_date: &end_date,
+            note1: note1.as_deref(),
+            now: &now,
+        },
     )
     .await?;
     candidates::record(&mut tx, &CandidateKey::DepEnd(id)).await?;
@@ -388,6 +398,152 @@ mod tests {
                 110993.0
             )
         );
+    }
+
+    /// 提早贖回: a 收訖日 before the contract `end_date` shortens the stored
+    /// `end_date` to the 收訖日, keeps the original maturity in `note1`, and
+    /// the dep-end item lands in the received month — the old end month
+    /// gains nothing.
+    #[tokio::test]
+    async fn receive_early_shortens_end_date_and_annotates_note1() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+        seed_months(&pool, &["2099-12-01", "2100-02-01"]).await;
+        let mut scheduled = body();
+        scheduled.note1 = Some("01 Oct 2099 to 31 Dec 2099: 3.00%".to_string());
+        let id = create(&pool, &scheduled).await.unwrap();
+
+        receive(
+            &pool,
+            id,
+            &ReceiveInput {
+                received_at: "2099-12-15".to_string(),
+                interest: Some(1279.0),
+                bank_in: false,
+                account_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let stored = deposits::load_one(&pool, id).await.unwrap();
+        assert_eq!(stored.end_date, "2099-12-15");
+        assert_eq!(
+            stored.note1.as_deref(),
+            Some("01 Oct 2099 to 31 Dec 2099: 3.00%\n提早贖回，原到期 2100-02-02")
+        );
+        let (item_month, amount): (String, f64) =
+            sqlx::query_as("SELECT month, amount FROM month_items WHERE auto_key = ?")
+                .bind(format!("dep-end:{id}"))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((item_month.as_str(), amount), ("2099-12-01", 141279.0));
+        let old_month_items: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM month_items WHERE month = '2100-02-01'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(old_month_items, 0);
+
+        // The received month counts the deposit's interest; the old end
+        // month no longer does.
+        let detail = crate::service::months::detail(
+            &pool,
+            chrono::NaiveDate::from_ymd_opt(2099, 12, 1).unwrap(),
+        )
+        .await
+        .unwrap();
+        let component = detail
+            .interest_auto
+            .iter()
+            .find(|c| c.source == "deposit")
+            .expect("deposit component");
+        assert_eq!(component.amount, Some(1279.0));
+        assert!(component.received);
+        let detail = crate::service::months::detail(
+            &pool,
+            chrono::NaiveDate::from_ymd_opt(2100, 2, 1).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(detail.interest_auto.iter().all(|c| c.source != "deposit"));
+
+        // An empty note1 gains the annotation alone.
+        let id = create(&pool, &body()).await.unwrap();
+        receive(
+            &pool,
+            id,
+            &ReceiveInput {
+                received_at: "2099-12-15".to_string(),
+                interest: Some(1279.0),
+                bank_in: false,
+                account_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let stored = deposits::load_one(&pool, id).await.unwrap();
+        assert_eq!(stored.note1.as_deref(), Some("提早贖回，原到期 2100-02-02"));
+    }
+
+    /// A 收訖日 at or after `end_date` leaves `end_date` and `note1`
+    /// untouched; the dep-end item stays in the end month.
+    #[tokio::test]
+    async fn receive_on_time_or_late_keeps_end_date_and_note1() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+        seed_months(&pool, &["2100-02-01", "2100-03-01"]).await;
+        let mut scheduled = body();
+        scheduled.note1 = Some("schedule".to_string());
+        let id = create(&pool, &scheduled).await.unwrap();
+
+        // On time.
+        receive(
+            &pool,
+            id,
+            &ReceiveInput {
+                received_at: "2100-02-02".to_string(),
+                interest: Some(1279.0),
+                bank_in: false,
+                account_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let stored = deposits::load_one(&pool, id).await.unwrap();
+        assert_eq!(stored.end_date, "2100-02-02");
+        assert_eq!(stored.note1.as_deref(), Some("schedule"));
+        let item_month: String =
+            sqlx::query_scalar("SELECT month FROM month_items WHERE auto_key = ?")
+                .bind(format!("dep-end:{id}"))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(item_month, "2100-02-01");
+
+        // Late: the item still back-fills the maturity month.
+        let id = create(&pool, &scheduled).await.unwrap();
+        receive(
+            &pool,
+            id,
+            &ReceiveInput {
+                received_at: "2100-03-05".to_string(),
+                interest: Some(1279.0),
+                bank_in: false,
+                account_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let stored = deposits::load_one(&pool, id).await.unwrap();
+        assert_eq!(stored.end_date, "2100-02-02");
+        assert_eq!(stored.note1.as_deref(), Some("schedule"));
+        let item_month: String =
+            sqlx::query_scalar("SELECT month FROM month_items WHERE auto_key = ?")
+                .bind(format!("dep-end:{id}"))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(item_month, "2100-02-01");
     }
 
     fn body() -> NewDeposit {

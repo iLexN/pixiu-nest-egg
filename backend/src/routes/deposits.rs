@@ -311,7 +311,7 @@ mod tests {
             State(state),
             Path(id),
             Json(ReceiveDeposit {
-                received_at: None,
+                received_at: Some("2099-10-12".to_string()),
                 interest: Some(1000.0),
                 bank_in: None,
                 account_id: Some(asset_id),

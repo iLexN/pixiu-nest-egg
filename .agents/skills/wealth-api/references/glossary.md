@@ -6,6 +6,7 @@ Canonical meanings for terms in API responses. Chinese labels are canonical; the
 |---|---|
 | 現價 | Latest stored stock price (manual entry or Yahoo fetch). Stocks without it are excluded from market-value totals → `totals.excluded_codes`. |
 | 收訖 (received) | User-confirmed receipt on a deposit principal, bond principal, coupon, or dividend — `received_at`/`received_amount`. Flips activity, credits cash, feeds month 利息. |
+| 提早贖回 (early redemption) | A 收訖 whose 收訖日 precedes the deposit's contract `end_date` — stored `end_date` shortens to the 收訖日 and `note1`/`note` gains a `提早贖回，原到期 <original end_date>` annotation. The dep-end item and month 利息 land in the received month. |
 | 待定 | Pending coupon/dividend with no fixed amount — an estimate, never money arrived. |
 | 已到期未收 | Past end/maturity date but unreceived — still ACTIVE. Activity is `!收訖`, never the date. |
 | 定期 | Time deposit; active until principal 收訖. Status `active|ended`. |

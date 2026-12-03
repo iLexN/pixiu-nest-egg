@@ -151,6 +151,26 @@ pub fn deposit_active(deposit: &DepositFacts<'_>) -> bool {
     !deposit.received
 }
 
+/// 提早贖回: a 收訖日 before the contract `end_date` shortens it to the
+/// 收訖日 and the note gains a `提早贖回，原到期 <end_date>` annotation;
+/// a 收訖日 at or after `end_date` changes neither. Both dates are
+/// `YYYY-MM-DD` strings — callers validate before this.
+pub fn early_redemption(
+    end_date: &str,
+    received_at: &str,
+    note: Option<&str>,
+) -> (String, Option<String>) {
+    if received_at >= end_date {
+        return (end_date.to_string(), note.map(str::to_string));
+    }
+    let annotation = format!("提早贖回，原到期 {end_date}");
+    let note = match note {
+        Some(existing) if !existing.is_empty() => format!("{existing}\n{annotation}"),
+        _ => annotation,
+    };
+    (received_at.to_string(), Some(note))
+}
+
 /// One month bucket of the 定期 active-month table.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct ActiveMonthBucket {

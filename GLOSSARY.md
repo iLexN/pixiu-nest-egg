@@ -166,6 +166,12 @@ _Avoid_: matured, overdue
 
 **End**: a deposit's terminal state — set by 收訖, never by the end date alone.
 
+**提早贖回 (early redemption)**: a 收訖 whose 收訖日 precedes the deposit's
+contract `end_date` — the stored `end_date` shortens to the 收訖日 and
+`note1`/`note` gains a `提早贖回，原到期 <original end_date>` annotation
+preserving the contract maturity. The dep-end item and month 利息 land in
+the received month.
+
 **Derived rate**: a deposit's annual rate computed on read —
 `interest ÷ principal × 365 ÷ days` — only when no rate is stored; flagged
 as derived, never persisted.

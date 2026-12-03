@@ -65,13 +65,20 @@ DepositsView (定期 → 總覽)
       → year tables for every end year present, plus the current year
   → 收訖 on an upcoming row → POST /api/deposits/:id/receive
       → UPDATE deposits SET received_at (+ interest correction and
-        credited_account_id/credited_amount when 存入活期 is picked)
+        credited_account_id/credited_amount when 存入活期 is picked);
+        a 收訖日 earlier than the stored end_date — 提早贖回 — also
+        shortens end_date to the 收訖日 and appends
+        `提早贖回，原到期 <original end_date>` to note1 (the annotation
+        alone when note1 was empty); a 收訖日 at or after end_date leaves
+        end_date and note1 unchanged
       → UPDATE cash_accounts amount += principal + (corrected) interest —
         the chosen HKD bank account_id or the HKD default receipt account
         (不存入 sends bank_in: false); the amount is fixed, not user-entered
       → INSERT the dep-end:<id> adjustment month_item for the end month
-        for the same amount (an already-stored keyed item is refreshed to
-        the receipt amount; skipped when the month has no row)
+        for the same amount — the received month on 提早贖回, so an early
+        收訖 never writes to the contract end month (an already-stored
+        keyed item is refreshed to the receipt amount; skipped when the
+        month has no row)
 
 DepositHistoryView (定期 → 記錄)
   → GET /api/deposits/summary
@@ -116,7 +123,10 @@ FamilyDepositsView (家人 → 定期)
   → marks the deposit received (409 if already received) and optionally
     corrects the interest actually paid — nothing else happens: no cash
     manual_assets credit, no month item, no suggestion, and a past
-    end_date is never auto-received on create/edit
+    end_date is never auto-received on create/edit. The same 提早贖回
+    rule as 定期 applies: a 收訖日 earlier than end_date shortens
+    end_date to the 收訖日 and appends `提早贖回，原到期 <original
+    end_date>` to note
 
 刪除 → DELETE /api/family/deposits/:id
 ```

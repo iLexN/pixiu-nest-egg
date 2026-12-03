@@ -78,6 +78,7 @@ Backend tests are inline `#[cfg(test)]` modules next to the code they cover. The
 - Schema changes are a new `backend/migrations/NNNN_name.sql`. Never edit an existing migration — every local database has already applied it. Update `docs/database.md` in the same change.
 - Money and prices are stored and calculated as SQLite `REAL`/`f64`, matching the spreadsheet. Do not round stored values. Dates are `TEXT` in `YYYY-MM-DD`. Audit timestamps are local RFC 3339 with a numeric offset, written by `store::now_timestamp()`; migrations producing timestamps must emit the same format. Display formatting only: money 2 decimal places, prices/averages up to 4, percentages 3.
 - Frontend form inputs declared `type="number"` (or bound with `v-model.number`) store numbers, not strings — coerce with `Number(...)`/`String(...)` instead of calling `.trim()` on them.
+- Date fields use `<DateInput>` — the shared `YYYY-MM-DD` text input + 📅 picker — not a native `<input type="date">`. Exception: native input is acceptable when a native attribute is needed that `DateInput` can't carry (e.g. `IbkrCard`'s `transfer_date` needs `:max`).
 - Spreadsheet-compatible behavior that is intentional — do not "fix" it:
   - HK trade input derives `fee = buy total − 股數 × 單價`; US input derives `buy total = 股數 × 單價 + fee`.
   - `加權平均買入單價 = 總買入成本 ÷ Σ BUY 股數` divides by shares **bought**, not shares held; a SELL never reduces 總買入成本.

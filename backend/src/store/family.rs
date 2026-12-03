@@ -182,6 +182,14 @@ pub async fn delete_family_deposit(pool: &SqlitePool, id: i64) -> Result<u64, St
         .rows_affected())
 }
 
+/// The field values 收訖 stamps on a family deposit row.
+pub struct MarkReceived<'a> {
+    pub received_at: &'a str,
+    pub interest: Option<f64>,
+    pub end_date: &'a str,
+    pub note: Option<&'a str>,
+}
+
 /// 收訖 the family deposit — the single-domain atomic op owns the
 /// already-received guard, like deposits/bonds where the domain path checks.
 /// `Err(NotFound)` while `id` names no deposit, `Err(Conflict)` when it was
@@ -189,8 +197,7 @@ pub async fn delete_family_deposit(pool: &SqlitePool, id: i64) -> Result<u64, St
 pub async fn mark_received(
     pool: &SqlitePool,
     id: i64,
-    received_at: &str,
-    interest: Option<f64>,
+    input: MarkReceived<'_>,
 ) -> Result<(), StoreError> {
     let stored: Option<Option<String>> =
         sqlx::query_scalar("SELECT received_at FROM family_deposits WHERE id = ?")
@@ -211,10 +218,13 @@ pub async fn mark_received(
         Some(None) => {}
     }
     sqlx::query(
-        "UPDATE family_deposits SET received_at = ?, interest = ?, updated_at = ? WHERE id = ?",
+        "UPDATE family_deposits SET received_at = ?, interest = ?, end_date = ?, note = ?, \
+         updated_at = ? WHERE id = ?",
     )
-    .bind(received_at)
-    .bind(interest)
+    .bind(input.received_at)
+    .bind(input.interest)
+    .bind(input.end_date)
+    .bind(input.note)
     .bind(now_timestamp())
     .bind(id)
     .execute(pool)
@@ -264,14 +274,32 @@ mod tests {
         .await
         .unwrap();
 
-        let err = mark_received(&pool, id, "2026-11-16", Some(500.0))
-            .await
-            .expect_err("already received");
+        let err = mark_received(
+            &pool,
+            id,
+            MarkReceived {
+                received_at: "2026-11-16",
+                interest: Some(500.0),
+                end_date: "2026-11-16",
+                note: None,
+            },
+        )
+        .await
+        .expect_err("already received");
         assert!(matches!(err, StoreError::Conflict(_)));
 
-        let err = mark_received(&pool, 9999, "2026-11-16", None)
-            .await
-            .expect_err("unknown id");
+        let err = mark_received(
+            &pool,
+            9999,
+            MarkReceived {
+                received_at: "2026-11-16",
+                interest: None,
+                end_date: "2026-11-16",
+                note: None,
+            },
+        )
+        .await
+        .expect_err("unknown id");
         assert!(matches!(err, StoreError::NotFound(_)));
     }
 }

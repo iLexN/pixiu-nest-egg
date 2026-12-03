@@ -527,7 +527,7 @@ onMounted(reload)
       >
         <label>
           收訖日
-          <input v-model="receivingBond.received_at" type="date" required />
+          <DateInput v-model="receivingBond.received_at" required />
         </label>
         <label>
           存入活期
