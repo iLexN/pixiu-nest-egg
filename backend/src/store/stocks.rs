@@ -89,22 +89,28 @@ pub async fn next_sort_order(pool: &SqlitePool, market: Market) -> Result<i64, S
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The writable `stocks` columns shared by `insert_stock` and `update_stock`;
+/// `market`/`sort_order`/`is_active`/`id` stay regular args since each
+/// signature needs a different subset.
+pub struct StockFields<'a> {
+    pub code: &'a str,
+    pub ticker: Option<&'a str>,
+    pub exchange: Option<&'a str>,
+    pub sector: Option<&'a str>,
+    pub manual_price: Option<f64>,
+    pub price_updated_at: Option<&'a str>,
+    pub pe: Option<f64>,
+    pub eps: Option<f64>,
+    pub high52: Option<f64>,
+    pub low52: Option<f64>,
+    pub note: Option<&'a str>,
+}
+
 pub async fn insert_stock(
     pool: &SqlitePool,
     market: Market,
-    code: &str,
-    ticker: Option<String>,
-    exchange: Option<String>,
-    sector: Option<String>,
-    manual_price: Option<f64>,
-    price_updated_at: Option<String>,
-    pe: Option<f64>,
-    eps: Option<f64>,
-    high52: Option<f64>,
-    low52: Option<f64>,
-    note: Option<String>,
     sort_order: i64,
+    fields: &StockFields<'_>,
 ) -> Result<i64, StoreError> {
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO stocks (market, code, ticker, exchange, sector, manual_price, \
@@ -112,17 +118,17 @@ pub async fn insert_stock(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?) RETURNING id",
     )
     .bind(market.as_str())
-    .bind(code)
-    .bind(ticker)
-    .bind(exchange)
-    .bind(sector)
-    .bind(manual_price)
-    .bind(price_updated_at)
-    .bind(pe)
-    .bind(eps)
-    .bind(high52)
-    .bind(low52)
-    .bind(note)
+    .bind(fields.code)
+    .bind(fields.ticker)
+    .bind(fields.exchange)
+    .bind(fields.sector)
+    .bind(fields.manual_price)
+    .bind(fields.price_updated_at)
+    .bind(fields.pe)
+    .bind(fields.eps)
+    .bind(fields.high52)
+    .bind(fields.low52)
+    .bind(fields.note)
     .bind(sort_order)
     .fetch_one(pool)
     .await?;
@@ -159,39 +165,28 @@ pub async fn set_sort_order(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn update_stock(
     pool: &SqlitePool,
     id: i64,
-    code: String,
-    ticker: Option<String>,
-    exchange: Option<String>,
-    sector: Option<String>,
-    manual_price: Option<f64>,
-    price_updated_at: Option<String>,
-    pe: Option<f64>,
-    eps: Option<f64>,
-    high52: Option<f64>,
-    low52: Option<f64>,
-    note: Option<String>,
     is_active: i64,
+    fields: &StockFields<'_>,
 ) -> Result<(), StoreError> {
     sqlx::query(
         "UPDATE stocks SET code = ?, ticker = ?, exchange = ?, sector = ?, manual_price = ?, \
          price_updated_at = ?, pe = ?, eps = ?, high52 = ?, low52 = ?, note = ?, is_active = ? \
          WHERE id = ?",
     )
-    .bind(code)
-    .bind(ticker)
-    .bind(exchange)
-    .bind(sector)
-    .bind(manual_price)
-    .bind(price_updated_at)
-    .bind(pe)
-    .bind(eps)
-    .bind(high52)
-    .bind(low52)
-    .bind(note)
+    .bind(fields.code)
+    .bind(fields.ticker)
+    .bind(fields.exchange)
+    .bind(fields.sector)
+    .bind(fields.manual_price)
+    .bind(fields.price_updated_at)
+    .bind(fields.pe)
+    .bind(fields.eps)
+    .bind(fields.high52)
+    .bind(fields.low52)
+    .bind(fields.note)
     .bind(is_active)
     .bind(id)
     .execute(pool)

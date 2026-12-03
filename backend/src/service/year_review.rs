@@ -158,14 +158,16 @@ pub async fn update(
         } else {
             crate::store::year_review::upsert_record(
                 &mut tx,
-                year,
-                income,
-                invested_adjustment,
-                raise,
-                bond_principal,
-                bond_interest,
-                deposit_principal,
-                deposit_interest,
+                &crate::store::year_review::YearReviewFields {
+                    year,
+                    income,
+                    invested_adjustment,
+                    raise,
+                    bond_principal,
+                    bond_interest,
+                    deposit_principal,
+                    deposit_interest,
+                },
             )
             .await?;
         }

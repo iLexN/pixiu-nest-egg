@@ -61,12 +61,14 @@ pub async fn create(pool: &SqlitePool, body: &NewMpfAccount) -> Result<MpfAccoun
     let sort_order = mpf::next_sort_order(pool).await?;
     let id = mpf::insert_account(
         pool,
-        body.label.trim(),
-        body.trustee.as_deref(),
-        contributions,
-        balance,
-        body.plan_name.as_deref(),
-        body.member_no.as_deref(),
+        &mpf::MpfAccountFields {
+            label: body.label.trim(),
+            trustee: body.trustee.as_deref(),
+            contributions,
+            balance,
+            plan_name: body.plan_name.as_deref(),
+            member_no: body.member_no.as_deref(),
+        },
         sort_order,
     )
     .await?;
@@ -140,12 +142,14 @@ pub async fn update(
     mpf::update_account(
         &mut tx,
         id,
-        label.trim(),
-        &trustee,
-        contributions,
-        balance,
-        &plan_name,
-        &member_no,
+        &mpf::MpfAccountFields {
+            label: label.trim(),
+            trustee: trustee.as_deref(),
+            contributions,
+            balance,
+            plan_name: plan_name.as_deref(),
+            member_no: member_no.as_deref(),
+        },
     )
     .await?;
     if values_changed {
@@ -215,6 +219,17 @@ mod tests {
         }
     }
 
+    fn account_fields() -> mpf::MpfAccountFields<'static> {
+        mpf::MpfAccountFields {
+            label: "MPF",
+            trustee: None,
+            contributions: 1000.0,
+            balance: 2000.0,
+            plan_name: None,
+            member_no: None,
+        }
+    }
+
     async fn history_count(pool: &SqlitePool, id: i64) -> i64 {
         sqlx::query_scalar("SELECT COUNT(*) FROM mpf_history WHERE account_id = ?")
             .bind(id)
@@ -226,7 +241,7 @@ mod tests {
     #[tokio::test]
     async fn update_records_history_only_when_values_change() {
         let pool = crate::db::connect_memory().await.expect("memory db");
-        let id = mpf::insert_account(&pool, "MPF", None, 1000.0, 2000.0, None, None, 0)
+        let id = mpf::insert_account(&pool, &account_fields(), 0)
             .await
             .expect("account");
 
@@ -297,7 +312,7 @@ mod tests {
     #[tokio::test]
     async fn remove_guards_history_and_missing_ids() {
         let pool = crate::db::connect_memory().await.expect("memory db");
-        let id = mpf::insert_account(&pool, "MPF", None, 1000.0, 2000.0, None, None, 0)
+        let id = mpf::insert_account(&pool, &account_fields(), 0)
             .await
             .expect("account");
         update(&pool, id, &balance_patch(3000.0))

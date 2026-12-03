@@ -12,3 +12,4 @@ unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 option_if_let_else = "warn"
+too_many_arguments = "forbid"

@@ -62,12 +62,14 @@ pub async fn create(pool: &SqlitePool, body: &NewCashAccount) -> Result<CashAcco
     let sort_order = cash_accounts::next_sort_order(pool).await?;
     let id = cash_accounts::insert(
         pool,
-        &label,
-        body.currency,
-        body.role,
-        amount,
-        body.is_default_receipt.unwrap_or(false),
-        sort_order,
+        &cash_accounts::CashAccountFields {
+            label: &label,
+            currency: body.currency,
+            role: body.role,
+            amount,
+            is_default_receipt: body.is_default_receipt.unwrap_or(false),
+            sort_order,
+        },
     )
     .await?;
     Ok(cash_accounts::load_one(pool, id).await?)
@@ -96,12 +98,14 @@ pub async fn update(
     cash_accounts::update(
         pool,
         id,
-        &label,
-        currency,
-        role,
-        amount,
-        is_default_receipt,
-        existing.sort_order,
+        &cash_accounts::CashAccountFields {
+            label: &label,
+            currency,
+            role,
+            amount,
+            is_default_receipt,
+            sort_order: existing.sort_order,
+        },
     )
     .await?;
     Ok(cash_accounts::load_one(pool, id).await?)

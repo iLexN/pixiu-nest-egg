@@ -71,18 +71,23 @@ pub async fn delete_record(conn: &mut sqlx::SqliteConnection, year: i32) -> Resu
     Ok(())
 }
 
+/// The year's stored manual figures written by `upsert_record` (`updated_at`
+/// is stamped inside the function).
+pub struct YearReviewFields {
+    pub year: i32,
+    pub income: Option<f64>,
+    pub invested_adjustment: Option<f64>,
+    pub raise: Option<f64>,
+    pub bond_principal: Option<f64>,
+    pub bond_interest: Option<f64>,
+    pub deposit_principal: Option<f64>,
+    pub deposit_interest: Option<f64>,
+}
+
 /// Upsert the year's stored manual figures, inside the caller's transaction.
-#[allow(clippy::too_many_arguments)]
 pub async fn upsert_record(
     conn: &mut sqlx::SqliteConnection,
-    year: i32,
-    income: Option<f64>,
-    invested_adjustment: Option<f64>,
-    raise: Option<f64>,
-    bond_principal: Option<f64>,
-    bond_interest: Option<f64>,
-    deposit_principal: Option<f64>,
-    deposit_interest: Option<f64>,
+    fields: &YearReviewFields,
 ) -> Result<(), StoreError> {
     sqlx::query(
         "INSERT INTO year_review \
@@ -98,14 +103,14 @@ pub async fn upsert_record(
          deposit_interest = excluded.deposit_interest, \
          updated_at = excluded.updated_at",
     )
-    .bind(year)
-    .bind(income)
-    .bind(invested_adjustment)
-    .bind(raise)
-    .bind(bond_principal)
-    .bind(bond_interest)
-    .bind(deposit_principal)
-    .bind(deposit_interest)
+    .bind(fields.year)
+    .bind(fields.income)
+    .bind(fields.invested_adjustment)
+    .bind(fields.raise)
+    .bind(fields.bond_principal)
+    .bind(fields.bond_interest)
+    .bind(fields.deposit_principal)
+    .bind(fields.deposit_interest)
     .bind(now_timestamp())
     .execute(&mut *conn)
     .await?;

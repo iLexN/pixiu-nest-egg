@@ -374,15 +374,17 @@ pub(crate) mod tests {
         let now = now_timestamp();
         crate::store::months::insert_month(
             pool,
-            &month_key(month),
-            Some(1000.0),
-            Some(30000.0),
-            total_assets,
-            liquid_assets,
-            0.0,
-            None,
-            None,
-            &now,
+            &crate::store::months::MonthFields {
+                month_key: &month_key(month),
+                start_cash: Some(1000.0),
+                salary: Some(30000.0),
+                total_assets,
+                liquid_assets,
+                pool_input: 0.0,
+                end_cash_override: None,
+                note: None,
+                now: &now,
+            },
         )
         .await
         .expect("insert month");
@@ -553,13 +555,15 @@ pub(crate) mod tests {
         insert(&pool, past(1), Some(500.0), Some(200.0)).await;
         crate::store::months::insert_item(
             &mut pool.acquire().await.unwrap(),
-            &month_key(past(1)),
-            "entertainment",
-            &None,
-            40.0,
-            false,
-            &None,
-            &None,
+            &crate::store::months::MonthItemFields {
+                month: &month_key(past(1)),
+                category: "entertainment",
+                label: None,
+                amount: 40.0,
+                exclude_from_living: false,
+                auto_key: None,
+                note: None,
+            },
         )
         .await
         .unwrap();

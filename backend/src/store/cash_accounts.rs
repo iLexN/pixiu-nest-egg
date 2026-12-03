@@ -121,22 +121,24 @@ pub async fn next_sort_order(pool: &SqlitePool) -> Result<i64, StoreError> {
     )
 }
 
+/// The writable `cash_accounts` columns shared by `insert` and `update`;
+/// `id` stays a regular arg on `update`.
+pub struct CashAccountFields<'a> {
+    pub label: &'a str,
+    pub currency: Currency,
+    pub role: CashRole,
+    pub amount: f64,
+    pub is_default_receipt: bool,
+    pub sort_order: i64,
+}
+
 /// Insert an account. When `is_default_receipt`, the other accounts of the
 /// currency lose the flag first — the partial unique index allows only one.
-#[allow(clippy::too_many_arguments)]
-pub async fn insert(
-    pool: &SqlitePool,
-    label: &str,
-    currency: Currency,
-    role: CashRole,
-    amount: f64,
-    is_default_receipt: bool,
-    sort_order: i64,
-) -> Result<i64, StoreError> {
+pub async fn insert(pool: &SqlitePool, fields: &CashAccountFields<'_>) -> Result<i64, StoreError> {
     let mut tx = pool.begin().await?;
-    if is_default_receipt {
+    if fields.is_default_receipt {
         sqlx::query("UPDATE cash_accounts SET is_default_receipt = 0 WHERE currency = ?")
-            .bind(currency.as_str())
+            .bind(fields.currency.as_str())
             .execute(&mut *tx)
             .await?;
     }
@@ -144,12 +146,12 @@ pub async fn insert(
         "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
          sort_order, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
-    .bind(label)
-    .bind(currency.as_str())
-    .bind(role.as_str())
-    .bind(amount)
-    .bind(is_default_receipt as i64)
-    .bind(sort_order)
+    .bind(fields.label)
+    .bind(fields.currency.as_str())
+    .bind(fields.role.as_str())
+    .bind(fields.amount)
+    .bind(fields.is_default_receipt as i64)
+    .bind(fields.sort_order)
     .bind(now_timestamp())
     .fetch_one(&mut *tx)
     .await?;
@@ -158,24 +160,18 @@ pub async fn insert(
 }
 
 /// Update an account's fields. The default-flag rule of `insert` applies.
-#[allow(clippy::too_many_arguments)]
 pub async fn update(
     pool: &SqlitePool,
     id: i64,
-    label: &str,
-    currency: Currency,
-    role: CashRole,
-    amount: f64,
-    is_default_receipt: bool,
-    sort_order: i64,
+    fields: &CashAccountFields<'_>,
 ) -> Result<(), StoreError> {
     let mut tx = pool.begin().await?;
-    if is_default_receipt {
+    if fields.is_default_receipt {
         sqlx::query(
             "UPDATE cash_accounts SET is_default_receipt = 0 \
              WHERE currency = ? AND id != ?",
         )
-        .bind(currency.as_str())
+        .bind(fields.currency.as_str())
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -184,12 +180,12 @@ pub async fn update(
         "UPDATE cash_accounts SET label = ?, currency = ?, role = ?, amount = ?, \
          is_default_receipt = ?, sort_order = ?, updated_at = ? WHERE id = ?",
     )
-    .bind(label)
-    .bind(currency.as_str())
-    .bind(role.as_str())
-    .bind(amount)
-    .bind(is_default_receipt as i64)
-    .bind(sort_order)
+    .bind(fields.label)
+    .bind(fields.currency.as_str())
+    .bind(fields.role.as_str())
+    .bind(fields.amount)
+    .bind(fields.is_default_receipt as i64)
+    .bind(fields.sort_order)
     .bind(now_timestamp())
     .bind(id)
     .execute(&mut *tx)
@@ -282,12 +278,14 @@ mod tests {
         update(
             &pool,
             sc,
-            "渣打2",
-            Currency::Hkd,
-            CashRole::Bank,
-            0.0,
-            true,
-            9,
+            &CashAccountFields {
+                label: "渣打2",
+                currency: Currency::Hkd,
+                role: CashRole::Bank,
+                amount: 0.0,
+                is_default_receipt: true,
+                sort_order: 9,
+            },
         )
         .await
         .unwrap();
@@ -307,12 +305,14 @@ mod tests {
 
         insert(
             &pool,
-            "信用卡",
-            Currency::Hkd,
-            CashRole::Card,
-            -12000.0,
-            false,
-            next_sort_order(&pool).await.unwrap(),
+            &CashAccountFields {
+                label: "信用卡",
+                currency: Currency::Hkd,
+                role: CashRole::Card,
+                amount: -12000.0,
+                is_default_receipt: false,
+                sort_order: next_sort_order(&pool).await.unwrap(),
+            },
         )
         .await
         .unwrap();

@@ -33,17 +33,20 @@ pub async fn upsert(
                 Some(salary) => Some(salary),
                 None => crate::store::settings::Settings::load(pool).await?.salary,
             };
+            let note = patch.note.as_ref().and_then(|note| note.as_deref());
             crate::store::months::insert_month(
                 pool,
-                &month_key,
-                patch.start_cash,
-                salary,
-                total_assets,
-                liquid_assets,
-                patch.pool_input.unwrap_or(0.0),
-                patch.end_cash_override.flatten(),
-                patch.note.clone().flatten(),
-                &now,
+                &crate::store::months::MonthFields {
+                    month_key: &month_key,
+                    start_cash: patch.start_cash,
+                    salary,
+                    total_assets,
+                    liquid_assets,
+                    pool_input: patch.pool_input.unwrap_or(0.0),
+                    end_cash_override: patch.end_cash_override.flatten(),
+                    note,
+                    now: &now,
+                },
             )
             .await?;
         }
@@ -70,19 +73,22 @@ pub async fn upsert(
                 (None, Some(live)) => Some(live.liquid_assets),
                 (None, None) => existing.liquid_assets,
             };
+            let note = merge_text(patch.note.clone(), existing.note);
             crate::store::months::update_month(
                 pool,
-                &month_key,
-                start_cash,
-                patch.salary.or(existing.salary),
-                total_assets,
-                liquid_assets,
-                patch.pool_input.unwrap_or(existing.pool_input),
-                patch
-                    .end_cash_override
-                    .unwrap_or(existing.end_cash_override),
-                merge_text(patch.note.clone(), existing.note),
-                &now,
+                &crate::store::months::MonthFields {
+                    month_key: &month_key,
+                    start_cash,
+                    salary: patch.salary.or(existing.salary),
+                    total_assets,
+                    liquid_assets,
+                    pool_input: patch.pool_input.unwrap_or(existing.pool_input),
+                    end_cash_override: patch
+                        .end_cash_override
+                        .unwrap_or(existing.end_cash_override),
+                    note: note.as_deref(),
+                    now: &now,
+                },
             )
             .await?;
         }
@@ -143,13 +149,15 @@ pub async fn create_item(
     }
     let id = crate::store::months::insert_item(
         &mut tx,
-        month_key,
-        body.category.as_str(),
-        &label,
-        body.amount,
-        body.exclude_from_living,
-        &auto_key,
-        &note,
+        &crate::store::months::MonthItemFields {
+            month: month_key,
+            category: body.category.as_str(),
+            label: label.as_deref(),
+            amount: body.amount,
+            exclude_from_living: body.exclude_from_living,
+            auto_key: auto_key.as_deref(),
+            note: note.as_deref(),
+        },
     )
     .await?;
     tx.commit().await.map_err(StoreError::from)?;

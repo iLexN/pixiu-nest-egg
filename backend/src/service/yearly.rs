@@ -190,18 +190,20 @@ mod tests {
         let stock_id = stocks::insert_stock(
             pool,
             Market::Hk,
-            "0005",
-            None,
-            None,
-            None,
-            Some(10.0),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
             1,
+            &stocks::StockFields {
+                code: "0005",
+                ticker: None,
+                exchange: None,
+                sector: None,
+                manual_price: Some(10.0),
+                price_updated_at: None,
+                pe: None,
+                eps: None,
+                high52: None,
+                low52: None,
+                note: None,
+            },
         )
         .await
         .expect("stock");

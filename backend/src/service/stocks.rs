@@ -108,21 +108,27 @@ pub async fn create(pool: &SqlitePool, body: &NewStock) -> Result<Stock, Service
 
     let price_updated_at = body.manual_price.map(|_| now_timestamp());
     let sort_order = store::next_sort_order(pool, body.market).await?;
+    let ticker = trimmed(body.ticker.as_deref());
+    let exchange = trimmed(body.exchange.as_deref());
+    let sector = trimmed(body.sector.as_deref());
+    let note = trimmed(body.note.as_deref());
     let id = store::insert_stock(
         pool,
         body.market,
-        &code,
-        trimmed(body.ticker.as_deref()),
-        trimmed(body.exchange.as_deref()),
-        trimmed(body.sector.as_deref()),
-        body.manual_price,
-        price_updated_at,
-        body.pe,
-        body.eps,
-        body.high52,
-        body.low52,
-        trimmed(body.note.as_deref()),
         sort_order,
+        &store::StockFields {
+            code: &code,
+            ticker: ticker.as_deref(),
+            exchange: exchange.as_deref(),
+            sector: sector.as_deref(),
+            manual_price: body.manual_price,
+            price_updated_at: price_updated_at.as_deref(),
+            pe: body.pe,
+            eps: body.eps,
+            high52: body.high52,
+            low52: body.low52,
+            note: note.as_deref(),
+        },
     )
     .await?;
     super::summary::record_market(pool, body.market).await?;
@@ -194,21 +200,27 @@ pub async fn update(pool: &SqlitePool, id: i64, patch: &StockPatch) -> Result<St
         None => (existing.manual_price, existing.price_updated_at.clone()),
     };
 
+    let ticker = merge_text(patch.ticker.clone(), existing.ticker);
+    let exchange = merge_text(patch.exchange.clone(), existing.exchange);
+    let sector = merge_text(patch.sector.clone(), existing.sector);
+    let note = merge_text(patch.note.clone(), existing.note);
     store::update_stock(
         pool,
         id,
-        code,
-        merge_text(patch.ticker.clone(), existing.ticker),
-        merge_text(patch.exchange.clone(), existing.exchange),
-        merge_text(patch.sector.clone(), existing.sector),
-        manual_price,
-        price_updated_at,
-        merge_num(patch.pe, existing.pe),
-        merge_num(patch.eps, existing.eps),
-        merge_num(patch.high52, existing.high52),
-        merge_num(patch.low52, existing.low52),
-        merge_text(patch.note.clone(), existing.note),
         i64::from(patch.is_active.unwrap_or(existing.is_active)),
+        &store::StockFields {
+            code: &code,
+            ticker: ticker.as_deref(),
+            exchange: exchange.as_deref(),
+            sector: sector.as_deref(),
+            manual_price,
+            price_updated_at: price_updated_at.as_deref(),
+            pe: merge_num(patch.pe, existing.pe),
+            eps: merge_num(patch.eps, existing.eps),
+            high52: merge_num(patch.high52, existing.high52),
+            low52: merge_num(patch.low52, existing.low52),
+            note: note.as_deref(),
+        },
     )
     .await?;
     super::summary::record_market(pool, existing.market).await?;

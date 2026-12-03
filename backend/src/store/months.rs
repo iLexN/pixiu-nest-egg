@@ -206,19 +206,24 @@ pub(crate) async fn dismissed_keys(
     Ok(keys.into_iter().collect())
 }
 
+/// The month_stats columns written by `insert_month`/`update_month`, plus the
+/// row's key and audit timestamp.
+pub(crate) struct MonthFields<'a> {
+    pub month_key: &'a str,
+    pub start_cash: Option<f64>,
+    pub salary: Option<f64>,
+    pub total_assets: Option<f64>,
+    pub liquid_assets: Option<f64>,
+    pub pool_input: f64,
+    pub end_cash_override: Option<f64>,
+    pub note: Option<&'a str>,
+    pub now: &'a str,
+}
+
 /// Insert a new month_stats row (the route computes the live snapshot first).
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn insert_month(
     pool: &SqlitePool,
-    month_key: &str,
-    start_cash: Option<f64>,
-    salary: Option<f64>,
-    total_assets: Option<f64>,
-    liquid_assets: Option<f64>,
-    pool_input: f64,
-    end_cash_override: Option<f64>,
-    note: Option<String>,
-    now: &str,
+    fields: &MonthFields<'_>,
 ) -> Result<(), StoreError> {
     sqlx::query(
         "INSERT INTO month_stats (month, start_cash, salary, total_assets, \
@@ -226,49 +231,40 @@ pub(crate) async fn insert_month(
          end_cash_override, note, created_at, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(month_key)
-    .bind(start_cash)
-    .bind(salary)
-    .bind(total_assets)
-    .bind(liquid_assets)
-    .bind(pool_input)
-    .bind(end_cash_override)
-    .bind(note)
-    .bind(now)
-    .bind(now)
+    .bind(fields.month_key)
+    .bind(fields.start_cash)
+    .bind(fields.salary)
+    .bind(fields.total_assets)
+    .bind(fields.liquid_assets)
+    .bind(fields.pool_input)
+    .bind(fields.end_cash_override)
+    .bind(fields.note)
+    .bind(fields.now)
+    .bind(fields.now)
     .execute(pool)
     .await?;
     Ok(())
 }
 
 /// Update an existing month_stats row.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn update_month(
     pool: &SqlitePool,
-    month_key: &str,
-    start_cash: Option<f64>,
-    salary: Option<f64>,
-    total_assets: Option<f64>,
-    liquid_assets: Option<f64>,
-    pool_input: f64,
-    end_cash_override: Option<f64>,
-    note: Option<String>,
-    now: &str,
+    fields: &MonthFields<'_>,
 ) -> Result<(), StoreError> {
     sqlx::query(
         "UPDATE month_stats SET start_cash = ?, salary = ?, total_assets = ?, \
          liquid_assets = ?, pool_input = ?, \
          end_cash_override = ?, note = ?, updated_at = ? WHERE month = ?",
     )
-    .bind(start_cash)
-    .bind(salary)
-    .bind(total_assets)
-    .bind(liquid_assets)
-    .bind(pool_input)
-    .bind(end_cash_override)
-    .bind(note)
-    .bind(now)
-    .bind(month_key)
+    .bind(fields.start_cash)
+    .bind(fields.salary)
+    .bind(fields.total_assets)
+    .bind(fields.liquid_assets)
+    .bind(fields.pool_input)
+    .bind(fields.end_cash_override)
+    .bind(fields.note)
+    .bind(fields.now)
+    .bind(fields.month_key)
     .execute(pool)
     .await?;
     Ok(())
@@ -297,30 +293,35 @@ pub(crate) async fn clear_dismissal(
     Ok(())
 }
 
+/// The month_items columns written by `insert_item` (`created_at` is stamped
+/// inside the function).
+pub(crate) struct MonthItemFields<'a> {
+    pub month: &'a str,
+    pub category: &'a str,
+    pub label: Option<&'a str>,
+    pub amount: f64,
+    pub exclude_from_living: bool,
+    pub auto_key: Option<&'a str>,
+    pub note: Option<&'a str>,
+}
+
 /// The item's new id. A duplicate (month, auto_key) hits the partial unique
 /// index.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn insert_item(
     conn: &mut sqlx::SqliteConnection,
-    month: &str,
-    category: &str,
-    label: &Option<String>,
-    amount: f64,
-    exclude_from_living: bool,
-    auto_key: &Option<String>,
-    note: &Option<String>,
+    fields: &MonthItemFields<'_>,
 ) -> Result<i64, StoreError> {
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO month_items (month, category, label, amount, exclude_from_living, \
          auto_key, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
-    .bind(month)
-    .bind(category)
-    .bind(label)
-    .bind(amount)
-    .bind(exclude_from_living as i64)
-    .bind(auto_key)
-    .bind(note)
+    .bind(fields.month)
+    .bind(fields.category)
+    .bind(fields.label)
+    .bind(fields.amount)
+    .bind(fields.exclude_from_living as i64)
+    .bind(fields.auto_key)
+    .bind(fields.note)
     .bind(now_timestamp())
     .fetch_one(&mut *conn)
     .await?;

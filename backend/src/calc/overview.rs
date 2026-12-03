@@ -209,24 +209,30 @@ pub fn live_totals(input: &LiveTotalsInput) -> LiveTotals {
 /// absent while the USD→HKD rate is unset rather than reporting partial
 /// sums, matching the module's rule for rate-dependent figures. While every
 /// figure is present the four tiers sum to `total_assets`.
-#[allow(clippy::too_many_arguments)]
-pub fn liquidity_tiers(
-    salary: Option<f64>,
-    semi_total: f64,
-    hk: f64,
-    bonds: f64,
-    ibkr: Option<f64>,
-    aia: Option<f64>,
-    mpf: f64,
-    manual_short: f64,
-    manual_long: f64,
-) -> LiquidityTiers {
-    let cannot_use = salary.map(|salary| salary * 6.0);
+/// The `liquidity_tiers` inputs: the stored salary plus the per-tier holdings
+/// sums (`ibkr`/`aia` absent while the USD→HKD rate is unset).
+#[derive(Debug, Clone)]
+pub struct LiquidityTiersInput {
+    pub salary: Option<f64>,
+    pub semi_total: f64,
+    pub hk: f64,
+    pub bonds: f64,
+    pub ibkr: Option<f64>,
+    pub aia: Option<f64>,
+    pub mpf: f64,
+    pub manual_short: f64,
+    pub manual_long: f64,
+}
+
+pub fn liquidity_tiers(input: &LiquidityTiersInput) -> LiquidityTiers {
+    let cannot_use = input.salary.map(|salary| salary * 6.0);
     LiquidityTiers {
-        can_use: cannot_use.map(|cannot_use| semi_total - cannot_use),
+        can_use: cannot_use.map(|cannot_use| input.semi_total - cannot_use),
         cannot_use,
-        short_term: ibkr.map(|ibkr| hk + bonds + ibkr + manual_short),
-        long_term: aia.map(|aia| aia + mpf + manual_long),
+        short_term: input
+            .ibkr
+            .map(|ibkr| input.hk + input.bonds + ibkr + input.manual_short),
+        long_term: input.aia.map(|aia| aia + input.mpf + input.manual_long),
     }
 }
 
@@ -535,17 +541,17 @@ mod tests {
     #[test]
     fn liquidity_tiers_reproduce_the_sheet_cells() {
         // The workbook's cached K4:K7 figures.
-        let tiers = liquidity_tiers(
-            Some(52700.0),
-            477023.67,
-            1_000_000.0,
-            300_000.0,
-            Some(184_503.865),
-            Some(1_400_000.0),
-            136_362.444,
-            20_000.0,
-            69_440.47,
-        );
+        let tiers = liquidity_tiers(&LiquidityTiersInput {
+            salary: Some(52700.0),
+            semi_total: 477023.67,
+            hk: 1_000_000.0,
+            bonds: 300_000.0,
+            ibkr: Some(184_503.865),
+            aia: Some(1_400_000.0),
+            mpf: 136_362.444,
+            manual_short: 20_000.0,
+            manual_long: 69_440.47,
+        });
         assert!(approx_eq(tiers.cannot_use.unwrap(), 316200.0));
         assert!(approx_eq(tiers.can_use.unwrap(), 160823.67));
         assert!(approx_eq(tiers.short_term.unwrap(), 1504503.87));
@@ -562,34 +568,34 @@ mod tests {
 
     #[test]
     fn liquidity_tiers_absences() {
-        let tiers = liquidity_tiers(
-            None,
-            477023.67,
-            1_000_000.0,
-            300_000.0,
-            Some(184_503.865),
-            Some(1_400_000.0),
-            136_362.444,
-            20_000.0,
-            69_440.47,
-        );
+        let tiers = liquidity_tiers(&LiquidityTiersInput {
+            salary: None,
+            semi_total: 477023.67,
+            hk: 1_000_000.0,
+            bonds: 300_000.0,
+            ibkr: Some(184_503.865),
+            aia: Some(1_400_000.0),
+            mpf: 136_362.444,
+            manual_short: 20_000.0,
+            manual_long: 69_440.47,
+        });
         assert_eq!(tiers.can_use, None);
         assert_eq!(tiers.cannot_use, None);
         assert!(tiers.short_term.is_some());
         assert!(tiers.long_term.is_some());
 
         // No rate: the recoverable tiers stay absent rather than partial.
-        let tiers = liquidity_tiers(
-            Some(52700.0),
-            477023.67,
-            1_000_000.0,
-            300_000.0,
-            None,
-            None,
-            136_362.444,
-            20_000.0,
-            69_440.47,
-        );
+        let tiers = liquidity_tiers(&LiquidityTiersInput {
+            salary: Some(52700.0),
+            semi_total: 477023.67,
+            hk: 1_000_000.0,
+            bonds: 300_000.0,
+            ibkr: None,
+            aia: None,
+            mpf: 136_362.444,
+            manual_short: 20_000.0,
+            manual_long: 69_440.47,
+        });
         assert!(tiers.can_use.is_some());
         assert!(tiers.cannot_use.is_some());
         assert_eq!(tiers.short_term, None);
@@ -598,17 +604,17 @@ mod tests {
 
     #[test]
     fn liquidity_tiers_can_use_goes_negative() {
-        let tiers = liquidity_tiers(
-            Some(52700.0),
-            300_000.0,
-            0.0,
-            0.0,
-            Some(0.0),
-            Some(0.0),
-            0.0,
-            0.0,
-            0.0,
-        );
+        let tiers = liquidity_tiers(&LiquidityTiersInput {
+            salary: Some(52700.0),
+            semi_total: 300_000.0,
+            hk: 0.0,
+            bonds: 0.0,
+            ibkr: Some(0.0),
+            aia: Some(0.0),
+            mpf: 0.0,
+            manual_short: 0.0,
+            manual_long: 0.0,
+        });
         assert!(approx_eq(tiers.can_use.unwrap(), -16200.0));
     }
 

@@ -257,33 +257,38 @@ pub async fn load_policy_events(
     rows.iter().map(row_to_event).collect::<Result<Vec<_>, _>>()
 }
 
+/// The aia_events columns written by `insert_event`: the event itself plus
+/// the undo snapshot of the policy fields it is about to touch.
+pub struct AiaEventFields<'a> {
+    pub policy_id: i64,
+    pub kind: &'a str,
+    pub event_date: &'a str,
+    pub amount_usd: f64,
+    pub note: Option<&'a str>,
+    pub prev_next_pay_date: Option<&'a str>,
+    pub prev_remaining_years: Option<f64>,
+    pub now: &'a str,
+}
+
 /// Insert the event row inside the caller's transaction, recording the
 /// policy fields it is about to touch for undo.
-#[allow(clippy::too_many_arguments)]
 pub async fn insert_event(
     conn: &mut sqlx::SqliteConnection,
-    policy_id: i64,
-    kind: &str,
-    event_date: &str,
-    amount_usd: f64,
-    note: Option<&str>,
-    prev_next_pay_date: Option<&str>,
-    prev_remaining_years: Option<f64>,
-    now: &str,
+    fields: &AiaEventFields<'_>,
 ) -> Result<i64, StoreError> {
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO aia_events (policy_id, kind, event_date, amount_usd, note, \
          prev_next_pay_date, prev_remaining_years, created_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
-    .bind(policy_id)
-    .bind(kind)
-    .bind(event_date)
-    .bind(amount_usd)
-    .bind(note)
-    .bind(prev_next_pay_date)
-    .bind(prev_remaining_years)
-    .bind(now)
+    .bind(fields.policy_id)
+    .bind(fields.kind)
+    .bind(fields.event_date)
+    .bind(fields.amount_usd)
+    .bind(fields.note)
+    .bind(fields.prev_next_pay_date)
+    .bind(fields.prev_remaining_years)
+    .bind(fields.now)
     .fetch_one(&mut *conn)
     .await?;
     Ok(id)

@@ -187,15 +187,20 @@ pub async fn next_sort_order(pool: &SqlitePool) -> Result<i64, StoreError> {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The writable `mpf_accounts` columns shared by `insert_account` and
+/// `update_account`; `sort_order` and `id` stay regular args.
+pub struct MpfAccountFields<'a> {
+    pub label: &'a str,
+    pub trustee: Option<&'a str>,
+    pub contributions: f64,
+    pub balance: f64,
+    pub plan_name: Option<&'a str>,
+    pub member_no: Option<&'a str>,
+}
+
 pub async fn insert_account(
     pool: &SqlitePool,
-    label: &str,
-    trustee: Option<&str>,
-    contributions: f64,
-    balance: f64,
-    plan_name: Option<&str>,
-    member_no: Option<&str>,
+    fields: &MpfAccountFields<'_>,
     sort_order: i64,
 ) -> Result<i64, StoreError> {
     let now = now_timestamp();
@@ -204,12 +209,12 @@ pub async fn insert_account(
          member_no, sort_order, created_at, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
-    .bind(label)
-    .bind(trustee)
-    .bind(contributions)
-    .bind(balance)
-    .bind(plan_name)
-    .bind(member_no)
+    .bind(fields.label)
+    .bind(fields.trustee)
+    .bind(fields.contributions)
+    .bind(fields.balance)
+    .bind(fields.plan_name)
+    .bind(fields.member_no)
     .bind(sort_order)
     .bind(&now)
     .bind(&now)
@@ -218,27 +223,21 @@ pub async fn insert_account(
     Ok(id)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn update_account(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
-    label: &str,
-    trustee: &Option<String>,
-    contributions: f64,
-    balance: f64,
-    plan_name: &Option<String>,
-    member_no: &Option<String>,
+    fields: &MpfAccountFields<'_>,
 ) -> Result<(), StoreError> {
     sqlx::query(
         "UPDATE mpf_accounts SET label = ?, trustee = ?, contributions = ?, balance = ?, \
          plan_name = ?, member_no = ?, updated_at = ? WHERE id = ?",
     )
-    .bind(label)
-    .bind(trustee)
-    .bind(contributions)
-    .bind(balance)
-    .bind(plan_name)
-    .bind(member_no)
+    .bind(fields.label)
+    .bind(fields.trustee)
+    .bind(fields.contributions)
+    .bind(fields.balance)
+    .bind(fields.plan_name)
+    .bind(fields.member_no)
     .bind(now_timestamp())
     .bind(id)
     .execute(&mut *conn)

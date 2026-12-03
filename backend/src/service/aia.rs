@@ -189,14 +189,16 @@ pub async fn create_event(
     let now = now_timestamp();
     let id = aia::insert_event(
         &mut tx,
-        policy_id,
-        validated.kind.as_str(),
-        &validated.event_date,
-        validated.amount_usd,
-        note,
-        prev_next_pay_date.as_deref(),
-        prev_remaining_years,
-        &now,
+        &aia::AiaEventFields {
+            policy_id,
+            kind: validated.kind.as_str(),
+            event_date: &validated.event_date,
+            amount_usd: validated.amount_usd,
+            note,
+            prev_next_pay_date: prev_next_pay_date.as_deref(),
+            prev_remaining_years,
+            now: &now,
+        },
     )
     .await?;
 

@@ -67,7 +67,6 @@ pub async fn next_sort_order(pool: &SqlitePool, month: &str) -> Result<i64, Stor
     .await?)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn insert_item(
     pool: &SqlitePool,
     month: &str,

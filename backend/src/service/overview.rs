@@ -3,7 +3,7 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 use utoipa::ToSchema;
 
-use crate::calc::{FieldError, liquidity_tiers};
+use crate::calc::{FieldError, LiquidityTiersInput, liquidity_tiers};
 use crate::models::{CashAccount, CashRole, Currency, IbkrPatch, ManualAssetLiquidity};
 use crate::service::ServiceError;
 use crate::store::{StoreError, cash_accounts, ibkr as ibkr_store, settings, today};
@@ -402,17 +402,17 @@ pub async fn build_with_ctx(
     });
 
     // J3:K7 策略 — 總數 re-partitioned into liquidity tiers.
-    let liquidity_tiers = liquidity_tiers(
+    let liquidity_tiers = liquidity_tiers(&LiquidityTiersInput {
         salary,
         semi_total,
-        input.hk_market_value,
-        input.bonds_active_principal,
-        ibkr.computed_total_hkd,
-        aia_hkd,
-        input.mpf_balance,
+        hk: input.hk_market_value,
+        bonds: input.bonds_active_principal,
+        ibkr: ibkr.computed_total_hkd,
+        aia: aia_hkd,
+        mpf: input.mpf_balance,
         manual_short,
         manual_long,
-    );
+    });
 
     Ok(OverviewResponse {
         today: today().to_string(),
