@@ -5,7 +5,7 @@ Local Rust + SQLite + Vue app that replaced the stock-trade and other sections o
 ## Documentation map
 
 - `openspec/specs/` — normative behavior: what the app SHALL do, per capability. Authoritative for "is this correct?" questions; update it through an OpenSpec change, not by editing specs directly.
-- `docs/DATA_FLOW.md` — mechanics index for human readers: UI action → API → table → calculation. The detail lives in topic files: `docs/stocks.md`, `docs/deposits.md`, `docs/investments.md`, `docs/overview.md`, `docs/database.md`.
+- `docs/DATA_FLOW.md` — mechanics index for human readers: UI action → API → table → calculation. The detail lives in topic files under `docs/`.
 - `openspec/changes/archive/` — archived designs, delta specs, and checklists per migration step.
 - `http://127.0.0.1:8787/scalar` (running backend) — live OpenAPI playground; the fastest way to inspect the API surface.
 - This file — AI work rules only. Do not add behavior descriptions or flow narratives here; they belong in specs or docs.
@@ -49,14 +49,14 @@ Never run experiments or seeded servers against `data/wealth.db`. Use a scratch 
 
 ## Frontend API types
 
-`src/api-types.ts` is generated from the OpenAPI doc; `src/api.ts` aliases its model interfaces to the generated schemas. `src/api-paths.ts` is generated alongside it (`operationId → {path, method}`) and feeds the `call<K>` seam every `api` method uses. After changing `models/*.rs` or a handler's `#[utoipa::path]` request/response type:
+`src/api-types.ts` (model types) and `src/api-paths.ts` (`operationId → {path, method}`, feeding the `call<K>` seam) are generated from the OpenAPI doc — never hand-edit them or the `components['schemas']` aliases in `api.ts`. After changing `models/*.rs` or a handler's `#[utoipa::path]` request/response type:
 
 ```sh
-cd frontend && pnpm gen:api   # export_openapi dumps openapi.json, openapi-typescript emits api-types.ts, gen-api-paths emits api-paths.ts
+cd frontend && pnpm gen:api   # regenerates api-types.ts + api-paths.ts from a fresh openapi.json (gitignored)
 pnpm build                    # vue-tsc is the drift check
 ```
 
-Never hand-edit the `components['schemas']` aliases, `api-types.ts`, or `api-paths.ts`; the `api` object, `request()`, and frontend-only types in `api.ts` stay hand-written — each `api` method is a one-line `call('operation_id', {path?, query?, body?})` wrapper. Server response/body shapes in `api.ts` are always `S['…']` aliases — never re-declared interfaces; only frontend-only types (filters, convenience wrappers) stay hand-written. `frontend/openapi.json` is gitignored — regenerated from source on every run, so codegen never types a stale server.
+Hand-written in `api.ts`: the `api` object, `request()`, and frontend-only types (filters, convenience wrappers) — each `api` method is a one-line `call('operation_id', {path?, query?, body?})` wrapper; server shapes are always `S['…']` aliases, never re-declared interfaces.
 
 ## Verification
 
@@ -71,8 +71,8 @@ Backend tests are inline `#[cfg(test)]` modules next to the code they cover. The
 
 ## Working rules
 
-- When asking the user questions, ask one focused question at a time and wait for the answer — never batch a list of questions.
-- When a task changes backend or frontend-built code, restart the running backend afterwards so http://127.0.0.1:8787/ reflects it: kill the `wealth-backend` process (`lsof -ti :8787 | xargs kill`), then start it detached so it outlives the agent's shell — `nohup cargo run -p wealth-backend --bin wealth-backend > /tmp/wealth-backend.log 2>&1 < /dev/null & disown` (a plain `&` background job dies when the agent's shell session closes) — and confirm the API answers from a separate shell. The user verifies against the live `data/wealth.db` — this restart is expected, not an "experiment" on the live DB.
+- When asking the user questions, ask one focused question at a time and wait for the answer — never batch a list of questions. This holds even when an invoked skill prescribes asking several questions per round (e.g. grilling's frontier rounds): run the skill's process but put each question to the user separately.
+- When a task changes backend or frontend-built code, restart the running backend so http://127.0.0.1:8787/ reflects it: `lsof -ti :8787 | xargs kill`, then `nohup cargo run -p wealth-backend --bin wealth-backend > /tmp/wealth-backend.log 2>&1 < /dev/null & disown` (bare `&` dies with the agent's shell), and confirm the API answers from a separate shell. The user verifies against the live `data/wealth.db` — this restart is expected, not an experiment on it.
 - The backend is the source of truth for validation, persistence, and all financial calculations. The frontend collects input, renders API responses, and formats values for display; temporary previews are never authoritative.
 - Handlers carry `#[utoipa::path]` annotations and are registered in `api_router` via `utoipa_axum::routes!` — never `.route()`, which compiles but skips documentation. `routes::tests::openapi_documents_every_api_operation` pins the exact path+method list; update it when adding or removing endpoints.
 - Schema changes are a new `backend/migrations/NNNN_name.sql`. Never edit an existing migration — every local database has already applied it. Update `docs/database.md` in the same change.
@@ -84,27 +84,9 @@ Backend tests are inline `#[cfg(test)]` modules next to the code they cover. The
   - `加權平均買入單價 = 總買入成本 ÷ Σ BUY 股數` divides by shares **bought**, not shares held; a SELL never reduces 總買入成本.
   - Stocks with no 現價, zero holdings, or no derived market value are excluded from market-value totals; the summary lists them in `totals.excluded_codes`.
 - Layer rules: no SQL in `routes/` outside tests; nothing outside `routes/` imports `routes`; `ApiError` only in `routes/`, `error.rs`, and `prices.rs` (fetch/apply logic shared with `routes/`); `calc/` has no sqlx/axum; `store/` doesn't import `service`.
-- When behavior or wiring changes, update the specs and/or `docs/` — not this file.
 - Keep `.agents/skills/wealth-api/` in sync in the same change: the question→endpoint table when routes change (the pinned list in `routes::tests::openapi_documents_every_api_operation` diffs them), `references/glossary.md` when `GLOSSARY.md` terms change.
-
-## Migration status
-
-Migration out of the workbook is complete and the workbook is retired. The `YYYY回報率` projection sheets, 開心Pool independent ledger, 香港年金, FIRE, and ref1 were dropped, not migrated.
 
 ## Agent skills
 
-### Issue tracker
-
-Issues live as markdown files under `.scratch/<feature>/` for pre-implementation work (triage queue, wayfinder decision tickets); all implementation changes go through OpenSpec (see Change workflow) so `openspec/changes/archive/` stays the complete history. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-The five canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) recorded as `Status:` values on issue files. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context layout: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
-
-### Agent-facing API
-
-`.agents/skills/wealth-api/` — the `wealth-api` skill teaches external agents (Hermes on the user's other machine, reached over Signal) read-only access to the local API at `127.0.0.1:8787` plus the price-refresh write. Its endpoint table and `references/glossary.md` are a deliberate cache — sync them per the working rule above.
+- **Domain docs** — single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+- **Agent-facing API** — `.agents/skills/wealth-api/` teaches external agents (Hermes on the user's other machine, reached over Signal) read-only API access plus the price-refresh write; its endpoint table and `references/glossary.md` are a deliberate cache — sync per the working rule above.
