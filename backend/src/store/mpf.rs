@@ -12,6 +12,8 @@ use crate::store::{StoreError, now_timestamp};
 const MPF_COLUMNS: &str = "id, label, trustee, contributions, balance, plan_name, \
      member_no, sort_order, seed_max_rate, seed_max_gain, created_at";
 
+const HISTORY_COLUMNS: &str = "id, account_id, recorded_on, contributions, balance, synthetic";
+
 /// The stored row, before derived figures are attached.
 #[derive(Debug, Clone)]
 pub struct StoredAccount {
@@ -88,8 +90,7 @@ pub async fn load_history(
     pool: &SqlitePool,
     account_id: Option<i64>,
 ) -> Result<Vec<MpfHistoryRow>, StoreError> {
-    let sql = "SELECT id, account_id, recorded_on, contributions, balance, synthetic \
-         FROM mpf_history";
+    let sql = format!("SELECT {HISTORY_COLUMNS} FROM mpf_history");
     let rows = match account_id {
         Some(id) => {
             sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -105,6 +106,41 @@ pub async fn load_history(
             )))
             .fetch_all(pool)
             .await?
+        }
+    };
+    rows.iter().map(row_to_history).collect()
+}
+
+/// One year's history rows, newest first — the 記錄 page's read. Dates are
+/// `YYYY-MM-DD` text, so the year is a plain string range.
+pub async fn load_history_year(
+    pool: &SqlitePool,
+    year: i32,
+    account_id: Option<i64>,
+) -> Result<Vec<MpfHistoryRow>, StoreError> {
+    let from = format!("{year:04}-01-01");
+    let to = format!("{:04}-01-01", year + 1);
+    let sql = format!(
+        "SELECT {HISTORY_COLUMNS} FROM mpf_history WHERE recorded_on >= ? AND recorded_on < ?"
+    );
+    let order = "ORDER BY recorded_on DESC, id DESC";
+    let rows = match account_id {
+        Some(id) => {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "{sql} AND account_id = ? {order}"
+            )))
+            .bind(from)
+            .bind(to)
+            .bind(id)
+            .fetch_all(pool)
+            .await?
+        }
+        None => {
+            sqlx::query(sqlx::AssertSqlSafe(format!("{sql} {order}")))
+                .bind(from)
+                .bind(to)
+                .fetch_all(pool)
+                .await?
         }
     };
     rows.iter().map(row_to_history).collect()
@@ -299,6 +335,19 @@ mod tests {
         .expect("read history")
     }
 
+    async fn insert_history(pool: &SqlitePool, account_id: i64, recorded_on: &str) {
+        sqlx::query(
+            "INSERT INTO mpf_history \
+             (account_id, recorded_on, contributions, balance, synthetic) \
+             VALUES (?, ?, 0, 0, 0)",
+        )
+        .bind(account_id)
+        .bind(recorded_on)
+        .execute(pool)
+        .await
+        .expect("insert history");
+    }
+
     async fn record(
         pool: &SqlitePool,
         account_id: i64,
@@ -319,6 +368,37 @@ mod tests {
         .await
         .expect("record history");
         tx.commit().await.expect("commit");
+    }
+
+    #[tokio::test]
+    async fn load_history_year_returns_only_that_year_newest_first() {
+        let pool = connect_memory().await.unwrap();
+        let id = insert_account(&pool, "2025-01-01T00:00:00+08:00").await;
+        for date in ["2025-12-31", "2026-01-31", "2026-02-28"] {
+            insert_history(&pool, id, date).await;
+        }
+
+        let rows = load_history_year(&pool, 2026, None).await.unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.recorded_on.as_str())
+                .collect::<Vec<_>>(),
+            vec!["2026-02-28", "2026-01-31"]
+        );
+    }
+
+    #[tokio::test]
+    async fn load_history_year_keeps_only_the_given_account() {
+        let pool = connect_memory().await.unwrap();
+        let first = insert_account(&pool, "2025-01-01T00:00:00+08:00").await;
+        let second = insert_account(&pool, "2025-01-01T00:00:00+08:00").await;
+        insert_history(&pool, first, "2026-01-31").await;
+        insert_history(&pool, second, "2026-01-31").await;
+        insert_history(&pool, second, "2026-02-28").await;
+
+        let rows = load_history_year(&pool, 2026, Some(first)).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows.iter().all(|row| row.account_id == first));
     }
 
     #[tokio::test]

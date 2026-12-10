@@ -867,6 +867,22 @@ export interface paths {
         patch: operations["mpf_update"];
         trace?: never;
     };
+    "/api/mpf/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mpf_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mpf/history/{id}": {
         parameters: {
             query?: never;
@@ -3304,7 +3320,7 @@ export interface components {
         };
         MpfResponse: {
             accounts: components["schemas"]["MpfAccount"][];
-            history: components["schemas"]["MpfHistoryRow"][];
+            history_years: number[];
             note: string | null;
             today: string;
             totals: components["schemas"]["MpfTotals"];
@@ -6954,7 +6970,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description MPF accounts with derived figures, history, note, and totals */
+            /** @description MPF accounts with derived figures, note, totals, and history years */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7060,6 +7076,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description MPF account not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    mpf_history: {
+        parameters: {
+            query: {
+                /** @description The year to list (required). */
+                year: number;
+                /** @description Restrict to one account. */
+                account_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description MPF history rows for the year, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MpfHistoryRow"][];
                 };
             };
             /** @description MPF account not found */

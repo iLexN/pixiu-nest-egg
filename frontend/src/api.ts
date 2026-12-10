@@ -48,6 +48,11 @@ export interface DividendFilters {
   order?: 'asc' | 'desc'
 }
 
+export interface MpfHistoryFilters {
+  year: number
+  account_id?: number | null
+}
+
 export type ReceiveBondBody = S['ReceiveBond']
 
 export type BondSummary = S['BondSummaryResponse']
@@ -443,6 +448,9 @@ export const api = {
   },
   mpfOverview(): Promise<MpfOverview> {
     return call('mpf_overview')
+  },
+  mpfHistory(filters: MpfHistoryFilters): Promise<MpfHistoryRow[]> {
+    return call('mpf_history', { query: { ...filters } })
   },
   createMpfAccount(account: NewMpfAccount): Promise<MpfAccount> {
     return call('mpf_create', { body: account })

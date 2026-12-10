@@ -79,6 +79,7 @@ pub fn api_router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
         .routes(utoipa_axum::routes!(mpf::create))
         .routes(utoipa_axum::routes!(mpf::update, mpf::remove))
         .routes(utoipa_axum::routes!(mpf::update_note))
+        .routes(utoipa_axum::routes!(mpf::history))
         .routes(utoipa_axum::routes!(mpf::remove_history))
         .routes(utoipa_axum::routes!(aia::list, aia::create))
         .routes(utoipa_axum::routes!(aia::summary))
@@ -297,6 +298,7 @@ mod tests {
             ("/api/mpf/accounts", "post"),
             ("/api/mpf/accounts/{id}", "delete"),
             ("/api/mpf/accounts/{id}", "patch"),
+            ("/api/mpf/history", "get"),
             ("/api/mpf/history/{id}", "delete"),
             ("/api/mpf/note", "patch"),
             ("/api/overview", "get"),

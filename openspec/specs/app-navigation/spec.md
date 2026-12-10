@@ -43,7 +43,12 @@ The app SHALL present a two-level top navigation. The first level SHALL show one
 #### Scenario: Switch to the MPF group
 
 - **WHEN** the user clicks the MPF group button
-- **THEN** the MPF group becomes active, its 總覽 sub-tab replaces the previous sub-tabs, and the MPF → 總覽 page (account totals and balances) is shown
+- **THEN** the MPF group becomes active, its sub-tabs 總覽 and 記錄 replace the previous sub-tabs, and the MPF → 總覽 page (account totals and balances) is shown
+
+#### Scenario: Open MPF → 記錄
+
+- **WHEN** the MPF group is active and the user clicks the 記錄 sub-tab
+- **THEN** the 記錄 sub-tab becomes active and the MPF history page (history rows filtered by year and account) is shown
 
 #### Scenario: Switch to the 債券 group
 
@@ -77,7 +82,7 @@ The app SHALL present a two-level top navigation. The first level SHALL show one
 
 ### Requirement: Sub-tab membership per group
 
-The second level SHALL show the sub-tabs of the currently active group only — 總覽 SHALL contain 總覽, 月結, 年結, HappyPool (in that order); 股票 SHALL contain 總覽, 交易記錄, 派息, 管理 (in that order), followed by 轉入記錄 while the market is 美股; 定期 SHALL contain 總覽, 記錄 (in that order); MPF SHALL contain 總覽; 債券 SHALL contain 總覽; AIA SHALL contain 總覽; 家人 SHALL contain 定期; 設定 SHALL contain 設定.
+The second level SHALL show the sub-tabs of the currently active group only — 總覽 SHALL contain 總覽, 月結, 年結, HappyPool (in that order); 股票 SHALL contain 總覽, 交易記錄, 派息, 管理 (in that order), followed by 轉入記錄 while the market is 美股; 定期 SHALL contain 總覽, 記錄 (in that order); MPF SHALL contain 總覽, 記錄 (in that order); 債券 SHALL contain 總覽; AIA SHALL contain 總覽; 家人 SHALL contain 定期; 設定 SHALL contain 設定.
 
 #### Scenario: Switching groups
 
@@ -88,6 +93,11 @@ The second level SHALL show the sub-tabs of the currently active group only — 
 
 - **WHEN** the 股票 group is active and the user selects 美股
 - **THEN** the second level shows 總覽, 交易記錄, 派息, 管理, 轉入記錄 in that order
+
+#### Scenario: MPF sub-tabs
+
+- **WHEN** the MPF group is active
+- **THEN** the second level shows 總覽, 記錄 in that order and no other group's tabs
 
 ### Requirement: Default page is 總覽 → 總覽
 

@@ -111,26 +111,6 @@ function saveNote() {
   }, { message: '已儲存備註' })
 }
 
-// ----- history -----
-
-const accountLabel = computed(() => {
-  const map = new Map<number, string>()
-  for (const account of overview.value?.accounts ?? []) map.set(account.id, account.label)
-  return map
-})
-
-const historyRows = computed(() =>
-  [...(overview.value?.history ?? [])].sort((a, b) =>
-    b.recorded_on.localeCompare(a.recorded_on),
-  ),
-)
-
-function removeHistory(id: number) {
-  run(() => api.deleteMpfHistory(id), {
-    confirm: '刪除這筆記錄？上月/最高數字會重新計算。',
-  })
-}
-
 onMounted(reload)
 </script>
 
@@ -279,48 +259,6 @@ onMounted(reload)
       </p>
     </div>
 
-    <div v-if="overview && historyRows.length" class="card">
-      <h3>記錄</h3>
-      <table>
-        <thead>
-          <tr>
-            <th>日期</th>
-            <th>帳戶</th>
-            <th class="num">總供款額</th>
-            <th class="num">帳戶結存</th>
-            <th class="num">回報率</th>
-            <th class="num">淨收益</th>
-            <th></th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in historyRows" :key="row.id">
-            <td>{{ row.recorded_on }}</td>
-            <td>{{ accountLabel.get(row.account_id) ?? `#${row.account_id}` }}</td>
-            <td class="num">{{ fmtMoney(row.contributions) }}</td>
-            <td class="num">{{ fmtMoney(row.balance) }}</td>
-            <td class="num" :class="signClass(row.rate)">{{ fmtPercent(row.rate) }}</td>
-            <td class="num" :class="signClass(row.gain)">{{ fmtMoney(row.gain) }}</td>
-            <td><span v-if="row.synthetic" class="muted">月末補記</span></td>
-            <td class="row-actions">
-              <button type="button" class="link danger" @click="removeHistory(row.id)">
-                刪除
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div class="card hints">
-      <h3>手動步驟提醒</h3>
-      <p class="muted">
-        Overview!B6 仍讀取試算表 MPF!B2 — 此表更新後該格已凍結，Overview
-        等尚未遷移的章節仍以試算表為準。
-      </p>
-    </div>
-
     <p v-if="message" class="ok">{{ message }}</p>
     <p v-if="error" class="error">{{ error?.message }}</p>
   </section>
@@ -358,8 +296,5 @@ onMounted(reload)
 }
 textarea {
   width: 100%;
-}
-.hints p {
-  margin: 0;
 }
 </style>

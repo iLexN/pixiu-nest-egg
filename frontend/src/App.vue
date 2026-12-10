@@ -10,6 +10,7 @@ import DepositsView from './views/DepositsView.vue'
 import DepositHistoryView from './views/DepositHistoryView.vue'
 import DividendsView from './views/DividendsView.vue'
 import MpfView from './views/MpfView.vue'
+import MpfHistoryView from './views/MpfHistoryView.vue'
 import BondsView from './views/BondsView.vue'
 import AiaView from './views/AiaView.vue'
 import MonthStatView from './views/MonthStatView.vue'
@@ -29,6 +30,7 @@ type Tab =
   | 'deposits'
   | 'depositHistory'
   | 'mpf'
+  | 'mpfHistory'
   | 'bonds'
   | 'aia'
   | 'months'
@@ -89,7 +91,10 @@ const NAV: {
   {
     id: 'mpf',
     label: 'MPF',
-    tabs: [{ id: 'mpf', label: '總覽' }],
+    tabs: [
+      { id: 'mpf', label: '總覽' },
+      { id: 'mpfHistory', label: '記錄' },
+    ],
   },
   {
     id: 'bond',
@@ -201,6 +206,7 @@ async function fetchPrices() {
     <DividendsView v-else-if="tab === 'dividends'" :market="market" />
     <DepositsView v-else-if="tab === 'deposits'" />
     <MpfView v-else-if="tab === 'mpf'" />
+    <MpfHistoryView v-else-if="tab === 'mpfHistory'" />
     <BondsView v-else-if="tab === 'bonds'" />
     <AiaView v-else-if="tab === 'aia'" />
     <MonthStatView v-else-if="tab === 'months'" />

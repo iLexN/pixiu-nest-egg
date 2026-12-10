@@ -1,11 +1,11 @@
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::AppState;
 use crate::error::{ApiError, ErrorBody};
-use crate::models::{MpfAccount, MpfAccountPatch, MpfNotePatch, NewMpfAccount};
+use crate::models::{MpfAccount, MpfAccountPatch, MpfHistoryRow, MpfNotePatch, NewMpfAccount};
 
 pub use crate::service::mpf::MpfResponse;
 
@@ -15,11 +15,39 @@ pub use crate::service::mpf::MpfResponse;
     path = "/api/mpf",
     tag = "mpf",
     responses(
-        (status = 200, description = "MPF accounts with derived figures, history, note, and totals", body = MpfResponse),
+        (status = 200, description = "MPF accounts with derived figures, note, totals, and history years", body = MpfResponse),
     )
 )]
 pub async fn overview(State(state): State<AppState>) -> Result<Json<MpfResponse>, ApiError> {
     Ok(Json(crate::service::mpf::overview(&state.pool).await?))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
+pub struct HistoryQuery {
+    /// The year to list (required).
+    pub year: i32,
+    /// Restrict to one account.
+    pub account_id: Option<i64>,
+}
+
+#[utoipa::path(
+    operation_id = "mpf_history",
+    get,
+    path = "/api/mpf/history",
+    tag = "mpf",
+    params(HistoryQuery),
+    responses(
+        (status = 200, description = "MPF history rows for the year, newest first", body = [MpfHistoryRow]),
+        (status = 404, description = "MPF account not found", body = ErrorBody),
+    )
+)]
+pub async fn history(
+    State(state): State<AppState>,
+    Query(query): Query<HistoryQuery>,
+) -> Result<Json<Vec<MpfHistoryRow>>, ApiError> {
+    Ok(Json(
+        crate::service::mpf::history(&state.pool, query.year, query.account_id).await?,
+    ))
 }
 
 #[utoipa::path(
@@ -126,4 +154,28 @@ pub async fn remove_history(
 ) -> Result<StatusCode, ApiError> {
     crate::service::mpf::remove_history(&state.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::connect_memory;
+
+    #[tokio::test]
+    async fn history_rejects_a_missing_or_malformed_year() {
+        let pool = connect_memory().await.expect("memory db");
+        let (router, _api) = crate::routes::api_router(AppState { pool });
+        for uri in ["/api/mpf/history", "/api/mpf/history?year=abc"] {
+            let response = tower::ServiceExt::oneshot(
+                router.clone(),
+                axum::http::Request::builder()
+                    .uri(uri)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("response");
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+        }
+    }
 }
