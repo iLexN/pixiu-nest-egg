@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, useId, watch } from 'vue'
 import { api, isHkdBankAccount, type CashAccount, type Dividend } from '../api'
+import { fieldA11y } from '../a11y'
 import FieldError from './FieldError.vue'
 import { fmtMoney } from '../format'
 import { usePage } from '../page'
@@ -35,6 +36,7 @@ const { error, busy, reload, run } = usePage(async () => {
   form.account_id =
     receiptAccounts.value.find((account) => account.is_default_receipt)?.id ?? null
 })
+const uid = useId()
 
 /** Accounts of the dividend's currency: bank-only for HK (HKD receipts bank
  *  into a bank account); any USD account for US (the IBKR USD broker). */
@@ -116,30 +118,62 @@ onMounted(reload)
 
     <div class="grid">
       <template v-if="props.dividend.market === 'US'">
-        <label>
-          派息
-          <input v-model="form.gross_amount" type="number" step="any" inputmode="decimal" />
-          <FieldError :error="error" field="gross_amount" />
-        </label>
+        <div class="field">
+          <label>
+            派息
+            <input
+              v-model="form.gross_amount"
+              type="number"
+              step="any"
+              inputmode="decimal"
+              v-bind="fieldA11y(error, 'gross_amount', `${uid}-gross-amount`)"
+            />
+          </label>
+          <FieldError :id="`${uid}-gross-amount`" :error="error" field="gross_amount" />
+        </div>
 
-        <label>
-          Tax
-          <input v-model="form.withholding_tax" type="number" step="any" inputmode="decimal" />
-          <FieldError :error="error" field="withholding_tax" />
-        </label>
+        <div class="field">
+          <label>
+            Tax
+            <input
+              v-model="form.withholding_tax"
+              type="number"
+              step="any"
+              inputmode="decimal"
+              v-bind="fieldA11y(error, 'withholding_tax', `${uid}-withholding-tax`)"
+            />
+          </label>
+          <FieldError :id="`${uid}-withholding-tax`" :error="error" field="withholding_tax" />
+        </div>
       </template>
 
-      <label v-else>
-        實收派息
-        <input v-model="form.received_amount" type="number" step="any" inputmode="decimal" />
-        <FieldError :error="error" field="received_amount" />
-      </label>
+      <div v-else class="field">
+        <label>
+          實收派息
+          <input
+            v-model="form.received_amount"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            v-bind="fieldA11y(error, 'received_amount', `${uid}-received-amount`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-received-amount`" :error="error" field="received_amount" />
+      </div>
 
-      <label>
-        當時現價
-        <input v-model="form.received_price" type="number" step="any" inputmode="decimal" />
-        <FieldError :error="error" field="received_price" />
-      </label>
+      <div class="field">
+        <label>
+          當時現價
+          <input
+            v-model="form.received_price"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            v-bind="fieldA11y(error, 'received_price', `${uid}-received-price`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-received-price`" :error="error" field="received_price" />
+      </div>
     </div>
 
     <label class="checkbox" style="flex-direction: column; align-items: stretch">
@@ -183,11 +217,16 @@ onMounted(reload)
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0.75rem;
 }
-label {
+label,
+.field {
   display: flex;
   flex-direction: column;
   font-size: 0.85rem;
   gap: 0.25rem;
+}
+.field > label {
+  display: contents;
+  font-size: inherit;
 }
 .checkbox {
   flex-direction: row;

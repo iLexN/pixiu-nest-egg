@@ -1,5 +1,21 @@
 import { ref, type Ref } from 'vue'
 import { toApiError, type ApiError } from './api'
+import { announce } from './a11y'
+
+type ConfirmFn = (message: string) => Promise<boolean>
+
+let confirmFn: ConfirmFn | null = null
+
+/** Mounted once by ConfirmDialog.vue in App.vue. */
+export function registerConfirmDialog(fn: ConfirmFn) {
+  confirmFn = fn
+}
+
+/** The in-app destructive-action confirm; resolves false when declined. */
+export function confirmDialog(message: string): Promise<boolean> {
+  if (!confirmFn) throw new Error('ConfirmDialog is not mounted')
+  return confirmFn(message)
+}
 
 /** `run` options — the mutation protocol. */
 export interface RunOptions {
@@ -39,21 +55,26 @@ export function usePage<T = undefined>(loader?: () => Promise<T>) {
       data.value = await loader()
     } catch (err) {
       error.value = toApiError(err)
+      announce(error.value.message, 'assertive')
     }
   }
 
   async function run<R>(action: () => Promise<R>, opts: RunOptions = {}): Promise<R | undefined> {
-    if (opts.confirm !== undefined && !window.confirm(opts.confirm)) return undefined
+    if (opts.confirm !== undefined && !(await confirmDialog(opts.confirm))) return undefined
     busy.value = true
     error.value = null
     message.value = ''
     try {
       const result = await action()
-      if (opts.message !== undefined) message.value = opts.message
+      if (opts.message !== undefined) {
+        message.value = opts.message
+        announce(opts.message, 'polite')
+      }
       if (opts.reload !== false) await reload()
       return result
     } catch (err) {
       error.value = toApiError(err)
+      announce(error.value.message, 'assertive')
       return undefined
     } finally {
       busy.value = false

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, useId, watch } from 'vue'
 import { api, isHkdBankAccount, type CashAccount, type Deposit, type ForecastItem } from '../api'
+import { fieldA11y } from '../a11y'
 import FieldError from './FieldError.vue'
 import DateInput from './DateInput.vue'
 import { fmtMoney, todayIso } from '../format'
@@ -53,6 +54,7 @@ const { error, busy, reload, run } = usePage(async () => {
   debitAccounts.value = (await api.listCashAccounts()).filter(isHkdBankAccount)
   if (!debitTouched.value) debitAccountId.value = defaultDebitAccount()
 })
+const uid = useId()
 
 function defaultDebitAccount(): number | null {
   const labelled = (label: string) =>
@@ -184,11 +186,18 @@ function submit() {
     </h3>
 
     <div class="grid">
-      <label>
-        id
-        <input v-model="form.label" type="text" placeholder="SC-9632" />
-        <FieldError :error="error" field="label" />
-      </label>
+      <div class="field">
+        <label>
+          id
+          <input
+            v-model="form.label"
+            type="text"
+            placeholder="SC-9632"
+            v-bind="fieldA11y(error, 'label', `${uid}-label`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-label`" :error="error" field="label" />
+      </div>
 
       <label>
         銀行
@@ -199,52 +208,88 @@ function submit() {
         </datalist>
       </label>
 
-      <label>
-        本金
-        <input v-model="form.principal" type="number" step="any" inputmode="decimal" />
-        <FieldError :error="error" field="principal" />
-      </label>
+      <div class="field">
+        <label>
+          本金
+          <input
+            v-model="form.principal"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            v-bind="fieldA11y(error, 'principal', `${uid}-principal`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-principal`" :error="error" field="principal" />
+      </div>
 
-      <label>
-        rate（%）
-        <input
-          v-model="form.rate"
-          type="number"
-          step="any"
-          inputmode="decimal"
-          :placeholder="ratePlaceholder"
-        />
-        <FieldError :error="error" field="rate" />
-      </label>
+      <div class="field">
+        <label>
+          rate（%）
+          <input
+            v-model="form.rate"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            :placeholder="ratePlaceholder"
+            v-bind="fieldA11y(error, 'rate', `${uid}-rate`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-rate`" :error="error" field="rate" />
+      </div>
 
-      <label>
-        利息
-        <input v-model="form.interest" type="number" step="any" inputmode="decimal" />
-        <FieldError :error="error" field="interest" />
-      </label>
+      <div class="field">
+        <label>
+          利息
+          <input
+            v-model="form.interest"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            v-bind="fieldA11y(error, 'interest', `${uid}-interest`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-interest`" :error="error" field="interest" />
+      </div>
 
-      <label v-if="!props.editing">
-        扣自
-        <select v-model="debitAccountId" @change="debitTouched = true">
-          <option :value="null">不扣活期</option>
-          <option v-for="account in debitAccounts" :key="account.id" :value="account.id">
-            {{ account.label }}（{{ fmtMoney(account.amount) }}）
-          </option>
-        </select>
-        <FieldError :error="error" field="debit_account_id" />
-      </label>
+      <div v-if="!props.editing" class="field">
+        <label>
+          扣自
+          <select
+            v-model="debitAccountId"
+            v-bind="fieldA11y(error, 'debit_account_id', `${uid}-debit-account`)"
+            @change="debitTouched = true"
+          >
+            <option :value="null">不扣活期</option>
+            <option v-for="account in debitAccounts" :key="account.id" :value="account.id">
+              {{ account.label }}（{{ fmtMoney(account.amount) }}）
+            </option>
+          </select>
+        </label>
+        <FieldError :id="`${uid}-debit-account`" :error="error" field="debit_account_id" />
+      </div>
 
-      <label>
-        開始日
-        <DateInput v-model="form.start_date" />
-        <FieldError :error="error" field="start_date" />
-      </label>
+      <div class="field">
+        <label>
+          開始日
+          <DateInput
+            v-model="form.start_date"
+            v-bind="fieldA11y(error, 'start_date', `${uid}-start-date`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-start-date`" :error="error" field="start_date" />
+      </div>
 
-      <label>
-        end date
-        <DateInput v-model="form.end_date" required />
-        <FieldError :error="error" field="end_date" />
-      </label>
+      <div class="field">
+        <label>
+          end date
+          <DateInput
+            v-model="form.end_date"
+            required
+            v-bind="fieldA11y(error, 'end_date', `${uid}-end-date`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-end-date`" :error="error" field="end_date" />
+      </div>
 
       <label>
         note1
@@ -287,11 +332,16 @@ function submit() {
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0.75rem;
 }
-label {
+label,
+.field {
   display: flex;
   flex-direction: column;
   font-size: 0.85rem;
   gap: 0.25rem;
+}
+.field > label {
+  display: contents;
+  font-size: inherit;
 }
 .wide {
   grid-column: 1 / -1;

@@ -271,24 +271,25 @@ watch(() => props.market, resetAndLoad)
     </div>
 
     <table>
+      <caption class="visually-hidden">持股總覽</caption>
       <thead>
         <tr>
-          <th aria-label="拖曳排序"></th>
-          <th>類別</th>
-          <th>股票代碼</th>
-          <th>股票</th>
-          <th class="num">股數</th>
-          <th class="num" :title="summary.average_price_definition">平均單價</th>
-          <th class="num">成本</th>
-          <th class="num">現價</th>
-          <th class="num">當前總市值</th>
-          <th class="num">未實現金額</th>
-          <th class="num">未實現報酬率</th>
-          <th class="num">累計派息</th>
-          <th class="num">累計派息%</th>
-          <th class="num">淨投入總本金</th>
-          <th class="num">淨攤薄單價</th>
-          <th class="num">實質動態總回報%</th>
+          <th scope="col" aria-label="拖曳排序"></th>
+          <th scope="col">類別</th>
+          <th scope="col">股票代碼</th>
+          <th scope="col">股票</th>
+          <th scope="col" class="num">股數</th>
+          <th scope="col" class="num" :title="summary.average_price_definition">平均單價</th>
+          <th scope="col" class="num">成本</th>
+          <th scope="col" class="num">現價</th>
+          <th scope="col" class="num">當前總市值</th>
+          <th scope="col" class="num">未實現金額</th>
+          <th scope="col" class="num">未實現報酬率</th>
+          <th scope="col" class="num">累計派息</th>
+          <th scope="col" class="num">累計派息%</th>
+          <th scope="col" class="num">淨投入總本金</th>
+          <th scope="col" class="num">淨攤薄單價</th>
+          <th scope="col" class="num">實質動態總回報%</th>
         </tr>
       </thead>
       <tbody>
@@ -396,13 +397,14 @@ watch(() => props.market, resetAndLoad)
 
     <h4>行業分佈</h4>
     <table>
+      <caption class="visually-hidden">行業分佈</caption>
       <thead>
         <tr>
-          <th>類別</th>
-          <th class="num">成本</th>
-          <th class="num">當前總市值</th>
-          <th class="num">佔市值</th>
-          <th class="num">未實現報酬率</th>
+          <th scope="col">類別</th>
+          <th scope="col" class="num">成本</th>
+          <th scope="col" class="num">當前總市值</th>
+          <th scope="col" class="num">佔市值</th>
+          <th scope="col" class="num">未實現報酬率</th>
         </tr>
       </thead>
       <tbody>
@@ -427,20 +429,21 @@ watch(() => props.market, resetAndLoad)
         年末成本與總市值為凍結值（*），年底按「凍結」或點擊儲存格輸入；其餘由交易與派息即時計算。
       </p>
       <table>
+        <caption class="visually-hidden">每年總覽</caption>
         <thead>
           <tr>
-            <th>年份</th>
-            <th class="num">淨投入</th>
-            <th class="num">賣出損益</th>
-            <th class="num">成本</th>
-            <th class="num">總市值</th>
-            <th class="num">派息 ÷ 成本</th>
-            <th class="num">派息 ÷ 市值</th>
-            <th class="num">派息</th>
-            <th class="num">月均派息</th>
-            <th class="num">派息按年</th>
-            <th class="num">淨投入按年</th>
-            <th aria-label="凍結"></th>
+            <th scope="col">年份</th>
+            <th scope="col" class="num">淨投入</th>
+            <th scope="col" class="num">賣出損益</th>
+            <th scope="col" class="num">成本</th>
+            <th scope="col" class="num">總市值</th>
+            <th scope="col" class="num">派息 ÷ 成本</th>
+            <th scope="col" class="num">派息 ÷ 市值</th>
+            <th scope="col" class="num">派息</th>
+            <th scope="col" class="num">月均派息</th>
+            <th scope="col" class="num">派息按年</th>
+            <th scope="col" class="num">淨投入按年</th>
+            <th scope="col" aria-label="凍結"></th>
           </tr>
         </thead>
         <tbody>

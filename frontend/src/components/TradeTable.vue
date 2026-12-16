@@ -77,22 +77,23 @@ async function copyTrade(trade: Trade) {
 
 <template>
   <table>
+    <caption class="visually-hidden">交易記錄</caption>
     <thead>
       <tr>
-        <th class="sortable" @click="emit('toggle-order')">
+        <th scope="col" class="sortable" @click="emit('toggle-order')">
           日期 <span aria-hidden="true">{{ props.order === 'asc' ? '▲' : '▼' }}</span>
         </th>
-        <th>股票代碼</th>
-        <th>類別</th>
-        <th class="num">股數</th>
-        <th class="num">單價</th>
-        <th class="num">手續費</th>
-        <th class="num">買入總額</th>
-        <th class="num" title="買入總額 ÷ 股數">平均單價</th>
-        <th class="num">現價</th>
-        <th class="num" title="(現價 − 平均單價（含手續費）) ÷ 平均單價（含手續費）">報酬率</th>
-        <th>備註</th>
-        <th></th>
+        <th scope="col">股票代碼</th>
+        <th scope="col">類別</th>
+        <th scope="col" class="num">股數</th>
+        <th scope="col" class="num">單價</th>
+        <th scope="col" class="num">手續費</th>
+        <th scope="col" class="num">買入總額</th>
+        <th scope="col" class="num" title="買入總額 ÷ 股數">平均單價</th>
+        <th scope="col" class="num">現價</th>
+        <th scope="col" class="num" title="(現價 − 平均單價（含手續費）) ÷ 平均單價（含手續費）">報酬率</th>
+        <th scope="col">備註</th>
+        <th scope="col"></th>
       </tr>
     </thead>
     <tbody>

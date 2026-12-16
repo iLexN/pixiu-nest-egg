@@ -71,6 +71,7 @@ Backend tests are inline `#[cfg(test)]` modules next to the code they cover. The
 
 ## Working rules
 
+- **Browser support:** current Chrome only (no Safari); modern APIs (popover, invoker commands, anchor positioning) used without polyfills or fallbacks.
 - When asking the user questions, ask one focused question at a time and wait for the answer — never batch a list of questions. This holds even when an invoked skill prescribes asking several questions per round (e.g. grilling's frontier rounds): run the skill's process but put each question to the user separately.
 - When a task changes backend or frontend-built code, restart the running backend so http://127.0.0.1:8787/ reflects it: `lsof -ti :8787 | xargs kill`, then `nohup cargo run -p wealth-backend --bin wealth-backend > /tmp/wealth-backend.log 2>&1 < /dev/null & disown` (bare `&` dies with the agent's shell), and confirm the API answers from a separate shell. The user verifies against the live `data/wealth.db` — this restart is expected, not an experiment on it.
 - The backend is the source of truth for validation, persistence, and all financial calculations. The frontend collects input, renders API responses, and formats values for display; temporary previews are never authoritative.

@@ -309,6 +309,7 @@ function undismissSuggestion(suggestion: MonthSuggestion) {
     <div v-for="category in CATEGORY_ORDER" :key="category" class="item-group">
       <h4>{{ CATEGORY_LABELS[category] }}</h4>
       <table>
+        <caption class="visually-hidden">{{ CATEGORY_LABELS[category] }}</caption>
         <tbody>
           <tr v-for="item in itemsOf(category)" :key="item.id">
             <template v-if="editingItem?.id === item.id">

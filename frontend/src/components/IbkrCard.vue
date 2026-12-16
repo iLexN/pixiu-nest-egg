@@ -135,6 +135,7 @@ function saveTransfer() {
     </form>
     <template v-else>
       <table>
+        <caption class="visually-hidden">IBKR 結餘</caption>
         <tbody>
           <tr>
             <td>累計轉入 (HKD)</td>

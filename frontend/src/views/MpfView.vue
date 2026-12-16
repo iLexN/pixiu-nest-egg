@@ -162,19 +162,20 @@ onMounted(reload)
       </div>
 
       <table>
+        <caption class="visually-hidden">MPF 帳戶</caption>
         <thead>
           <tr>
-            <th>帳戶</th>
-            <th>受託人</th>
-            <th class="num">總供款額</th>
-            <th class="num">帳戶結存</th>
-            <th class="num">回報率</th>
-            <th class="num">淨收益</th>
-            <th class="num">上月</th>
-            <th class="num">最高</th>
-            <th>計劃名稱</th>
-            <th>成員編號</th>
-            <th></th>
+            <th scope="col">帳戶</th>
+            <th scope="col">受託人</th>
+            <th scope="col" class="num">總供款額</th>
+            <th scope="col" class="num">帳戶結存</th>
+            <th scope="col" class="num">回報率</th>
+            <th scope="col" class="num">淨收益</th>
+            <th scope="col" class="num">上月</th>
+            <th scope="col" class="num">最高</th>
+            <th scope="col">計劃名稱</th>
+            <th scope="col">成員編號</th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>

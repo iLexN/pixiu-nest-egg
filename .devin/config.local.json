@@ -58,7 +58,8 @@
       "Exec(exit)",
       "Exec(disown)",
       "Exec(set)",
-      "Exec(perl)"
+      "Exec(perl)",
+      "Exec(pnpx)"
     ]
   }
 }

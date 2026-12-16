@@ -66,16 +66,17 @@ onMounted(reload)
         </select>
       </h3>
       <table>
+        <caption class="visually-hidden">記錄</caption>
         <thead>
           <tr>
-            <th>日期</th>
-            <th>帳戶</th>
-            <th class="num">總供款額</th>
-            <th class="num">帳戶結存</th>
-            <th class="num">回報率</th>
-            <th class="num">淨收益</th>
-            <th></th>
-            <th></th>
+            <th scope="col">日期</th>
+            <th scope="col">帳戶</th>
+            <th scope="col" class="num">總供款額</th>
+            <th scope="col" class="num">帳戶結存</th>
+            <th scope="col" class="num">回報率</th>
+            <th scope="col" class="num">淨收益</th>
+            <th scope="col"></th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>

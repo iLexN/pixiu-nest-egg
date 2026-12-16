@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { api, toApiError, type Market } from './api'
+import { announce } from './a11y'
 import { fmtPriceReport } from './format'
+import Announcer from './components/Announcer.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import SummaryView from './views/SummaryView.vue'
 import TradesView from './views/TradesView.vue'
 import StocksView from './views/StocksView.vue'
@@ -147,9 +150,11 @@ async function fetchPrices() {
   try {
     const report = await api.fetchPrices(market.value)
     fetchMessage.value = fmtPriceReport(report)
+    announce(fetchMessage.value, 'polite')
     viewKey.value += 1
   } catch (err) {
     fetchMessage.value = `抓取失敗：${toApiError(err).message}`
+    announce(fetchMessage.value, 'assertive')
   } finally {
     fetching.value = false
   }
@@ -157,26 +162,43 @@ async function fetchPrices() {
 </script>
 
 <template>
-  <header>
+  <header :inert="fetching">
     <h1>財富報告</h1>
-    <nav class="groups">
+    <nav class="groups" aria-label="主選單">
       <button
         v-for="g in NAV"
         :key="g.id"
         :class="{ active: group === g.id }"
+        :aria-pressed="group === g.id"
         @click="selectGroup(g)"
       >
         {{ g.label }}
       </button>
     </nav>
     <div class="subnav">
-      <nav v-if="group === 'stock'" class="markets">
-        <button :class="{ active: market === 'HK' }" @click="market = 'HK'">港股</button>
-        <button :class="{ active: market === 'US' }" @click="market = 'US'">美股</button>
+      <nav v-if="group === 'stock'" class="markets" aria-label="市場">
+        <button
+          :class="{ active: market === 'HK' }"
+          :aria-pressed="market === 'HK'"
+          @click="market = 'HK'"
+        >
+          港股
+        </button>
+        <button
+          :class="{ active: market === 'US' }"
+          :aria-pressed="market === 'US'"
+          @click="market = 'US'"
+        >
+          美股
+        </button>
       </nav>
-      <nav class="tabs">
+      <nav class="tabs" aria-label="分頁">
         <template v-for="t in visibleTabs" :key="t.id">
-          <button :class="{ active: tab === t.id }" @click="tab = t.id">
+          <button
+            :class="{ active: tab === t.id }"
+            :aria-current="tab === t.id ? 'page' : undefined"
+            @click="tab = t.id"
+          >
             {{ t.label }}
           </button>
           <button v-if="t.id === 'stocks'" :disabled="fetching" @click="fetchPrices">
@@ -198,7 +220,7 @@ async function fetchPrices() {
     </div>
   </header>
 
-  <main :key="viewKey">
+  <main :key="viewKey" :inert="fetching">
     <OverviewView v-if="tab === 'overview'" />
     <TradesView v-else-if="tab === 'trades'" :market="market" />
     <SummaryView v-else-if="tab === 'summary'" :market="market" />
@@ -218,7 +240,10 @@ async function fetchPrices() {
     <DepositHistoryView v-else />
   </main>
 
-  <div v-if="fetching" class="fetch-overlay">抓取中…</div>
+  <div v-if="fetching" class="fetch-overlay" role="status">抓取中…</div>
+
+  <ConfirmDialog />
+  <Announcer />
 </template>
 
 <style scoped>
@@ -241,6 +266,10 @@ nav button.active {
   background: var(--accent);
   color: #fff;
   border-color: var(--accent);
+}
+nav button[aria-pressed='true'],
+nav button[aria-current] {
+  font-weight: 600;
 }
 .markets button {
   min-width: 4.5rem;

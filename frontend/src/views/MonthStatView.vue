@@ -125,20 +125,21 @@ onMounted(reload)
       </div>
 
       <table v-if="summary" class="year-table">
+        <caption class="visually-hidden">年度統計</caption>
         <thead>
           <tr>
-            <th>年</th>
-            <th class="num">總數+</th>
-            <th class="num">平均總數</th>
-            <th class="num">支出</th>
-            <th class="num">平均支出</th>
-            <th class="num">生活平均支出</th>
-            <th class="num">娛樂支出</th>
-            <th class="num">利息回報</th>
-            <th class="num">平均回報</th>
-            <th class="num">投資純利</th>
-            <th class="num">開心Pool結餘</th>
-            <th class="num">Irene + 開心Pool</th>
+            <th scope="col">年</th>
+            <th scope="col" class="num">總數+</th>
+            <th scope="col" class="num">平均總數</th>
+            <th scope="col" class="num">支出</th>
+            <th scope="col" class="num">平均支出</th>
+            <th scope="col" class="num">生活平均支出</th>
+            <th scope="col" class="num">娛樂支出</th>
+            <th scope="col" class="num">利息回報</th>
+            <th scope="col" class="num">平均回報</th>
+            <th scope="col" class="num">投資純利</th>
+            <th scope="col" class="num">開心Pool結餘</th>
+            <th scope="col" class="num">Irene + 開心Pool</th>
           </tr>
         </thead>
         <tbody>
@@ -184,24 +185,25 @@ onMounted(reload)
 
 
       <table>
+        <caption class="visually-hidden">每月統計</caption>
         <thead>
           <tr>
-            <th>月份</th>
-            <th class="num">總數</th>
-            <th class="num">變動</th>
-            <th class="num">流動資產</th>
-            <th class="num">流動資產 變動</th>
-            <th class="num">月初(出糧後)</th>
-            <th class="num">調整</th>
-            <th class="num">月尾(出糧前)</th>
-            <th class="num">月支出</th>
-            <th class="num">生活支出</th>
-            <th class="num" title="與去年同月生活支出比較">生活按年</th>
-            <th class="num">存</th>
-            <th class="num">利息</th>
-            <th class="num">娛樂支出</th>
-            <th class="num">Irene+開心Pool</th>
-            <th>備註</th>
+            <th scope="col">月份</th>
+            <th scope="col" class="num">總數</th>
+            <th scope="col" class="num">變動</th>
+            <th scope="col" class="num">流動資產</th>
+            <th scope="col" class="num">流動資產 變動</th>
+            <th scope="col" class="num">月初(出糧後)</th>
+            <th scope="col" class="num">調整</th>
+            <th scope="col" class="num">月尾(出糧前)</th>
+            <th scope="col" class="num">月支出</th>
+            <th scope="col" class="num">生活支出</th>
+            <th scope="col" class="num" title="與去年同月生活支出比較">生活按年</th>
+            <th scope="col" class="num">存</th>
+            <th scope="col" class="num">利息</th>
+            <th scope="col" class="num">娛樂支出</th>
+            <th scope="col" class="num">Irene+開心Pool</th>
+            <th scope="col">備註</th>
           </tr>
         </thead>
         <tbody>
