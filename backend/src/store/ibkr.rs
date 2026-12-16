@@ -10,7 +10,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::calc::SuggestionIbkrTransfer;
 use crate::models::IbkrTransfer;
-use crate::store::{StoreError, now_timestamp, stored_date};
+use crate::store::{StoreError, now_timestamp, static_sql, stored_date};
 
 /// Σ amount over the whole `ibkr_transfers` log (the B1 cumulative figure).
 pub async fn transferred_hkd<'e, E>(exec: E) -> Result<Option<f64>, StoreError>
@@ -71,11 +71,13 @@ fn row_to_transfer(row: &SqliteRow) -> Result<IbkrTransfer, StoreError> {
 /// Every log row, newest `transfer_date` then newest id first; the source
 /// label joins `cash_accounts` (NULL for log-only rows and deleted sources).
 pub async fn list_transfers(pool: &sqlx::SqlitePool) -> Result<Vec<IbkrTransfer>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {TRANSFER_COLUMNS} FROM ibkr_transfers t \
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        TRANSFER_COLUMNS,
+        " FROM ibkr_transfers t \
          LEFT JOIN cash_accounts a ON a.id = t.from_account_id \
-         ORDER BY t.transfer_date DESC, t.id DESC"
-    )))
+         ORDER BY t.transfer_date DESC, t.id DESC",
+    ]))
     .fetch_all(pool)
     .await?;
     rows.iter().map(row_to_transfer).collect()
@@ -86,10 +88,12 @@ pub async fn load_transfer<'e, E>(exec: E, id: i64) -> Result<IbkrTransfer, Stor
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {TRANSFER_COLUMNS} FROM ibkr_transfers t \
-         LEFT JOIN cash_accounts a ON a.id = t.from_account_id WHERE t.id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        TRANSFER_COLUMNS,
+        " FROM ibkr_transfers t \
+         LEFT JOIN cash_accounts a ON a.id = t.from_account_id WHERE t.id = ?",
+    ]))
     .bind(id)
     .fetch_optional(exec)
     .await?
@@ -133,15 +137,15 @@ pub async fn transfers_in_range(
     next: &str,
     scope: TransferScope,
 ) -> Result<Vec<SuggestionIbkrTransfer>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+    let rows = sqlx::query(static_sql(&[
         "SELECT id, transfer_date, amount_hkd FROM ibkr_transfers \
-         WHERE transfer_date >= ? AND transfer_date < ?{}",
+         WHERE transfer_date >= ? AND transfer_date < ?",
         if scope == TransferScope::CashMovingOnly {
             " AND from_account_id IS NOT NULL"
         } else {
             ""
-        }
-    )))
+        },
+    ]))
     .bind(first)
     .bind(next)
     .fetch_all(pool)

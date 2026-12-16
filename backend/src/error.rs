@@ -52,7 +52,7 @@ impl From<ServiceError> for ApiError {
 pub struct ErrorBody {
     pub error: &'static str,
     pub message: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// Always present — empty unless the error carries per-field detail.
     pub fields: Vec<FieldError>,
 }
 
@@ -112,6 +112,28 @@ mod tests {
     use super::*;
     use crate::db::connect_memory;
     use axum::response::IntoResponse;
+
+    #[test]
+    fn serialized_body_always_carries_fields() {
+        let body = ErrorBody {
+            error: "not_found",
+            message: "stock 42 not found".to_string(),
+            fields: Vec::new(),
+        };
+        let json = serde_json::to_value(&body).expect("serialize");
+        assert_eq!(json["fields"], serde_json::json!([]));
+
+        let with_fields = ErrorBody {
+            error: "validation",
+            message: "x: bad".to_string(),
+            fields: vec![FieldError::new("x", "bad")],
+        };
+        let json = serde_json::to_value(&with_fields).expect("serialize");
+        assert_eq!(
+            json["fields"],
+            serde_json::json!([{"field": "x", "message": "bad"}])
+        );
+    }
 
     #[test]
     fn store_not_found_maps_to_404() {

@@ -2028,6 +2028,7 @@ export interface components {
         };
         ErrorBody: {
             error: string;
+            /** @description Always present — empty unless the error carries per-field detail. */
             fields: components["schemas"]["FieldError"][];
             message: string;
         };
@@ -3311,7 +3312,11 @@ export interface components {
             id: number;
             /** Format: double */
             rate: number | null;
-            /** @description YYYY-MM-DD. */
+            /**
+             * Format: date
+             * @description The recording day — typed because a stored value that fails to parse
+             *     is corruption (409), never a fallback date. Serializes as `YYYY-MM-DD`.
+             */
             recorded_on: string;
             synthetic: boolean;
         };

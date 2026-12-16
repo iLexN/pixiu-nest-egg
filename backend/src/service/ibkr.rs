@@ -4,7 +4,7 @@
 
 use sqlx::SqlitePool;
 
-use crate::calc::{CandidateKey, FieldError};
+use crate::calc::FieldError;
 use crate::models::{Currency, IbkrTransfer, NewIbkrTransfer};
 use crate::service::months::candidates;
 use crate::service::{ServiceError, cash_movement};
@@ -82,7 +82,7 @@ pub async fn create_transfer(
         Some(broker.id),
     )
     .await?;
-    candidates::record(&mut tx, &CandidateKey::Ibkr(id)).await?;
+    candidates::record(&mut tx, candidates::WriteCandidateKey::Ibkr(id)).await?;
     tx.commit().await?;
     ibkr_store::load_transfer(pool, id)
         .await
@@ -97,7 +97,7 @@ pub async fn create_transfer(
 pub async fn delete_transfer(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
-    candidates::unrecord(&mut tx, &CandidateKey::Ibkr(id), &now).await?;
+    candidates::unrecord(&mut tx, candidates::WriteCandidateKey::Ibkr(id), &now).await?;
     ibkr_store::delete_transfer(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())

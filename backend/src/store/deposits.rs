@@ -7,7 +7,8 @@ use crate::calc::ValidatedDeposit;
 use crate::calc::{DepositFacts, SuggestionDeposit, deposit_total, derive_rate};
 use crate::models::{Deposit, DepositStatus, NewDeposit};
 use crate::store::{
-    Credit, ReceivedFilter, SortOrder, StoreError, now_timestamp, stored_date, today,
+    Credit, ReceivedFilter, SortOrder, StoreError, now_timestamp, query_builder, static_sql,
+    stored_date, today,
 };
 
 pub const DEPOSIT_COLUMNS: &str = "id, label, bank, principal, rate, interest, start_date, \
@@ -66,36 +67,31 @@ pub async fn list(
     year: Option<i32>,
     order: SortOrder,
 ) -> Result<Vec<Deposit>, StoreError> {
-    let mut sql = format!("SELECT {DEPOSIT_COLUMNS} FROM deposits");
-    let mut conditions: Vec<&str> = Vec::new();
+    let mut qb = query_builder(&["SELECT ", DEPOSIT_COLUMNS, " FROM deposits"]);
+    let mut glue = " WHERE ";
     if let Some(received) = received {
+        qb.push(glue);
+        glue = " AND ";
         if received == ReceivedFilter::Received {
-            conditions.push("received_at IS NOT NULL");
+            qb.push("received_at IS NOT NULL");
         } else {
-            conditions.push("received_at IS NULL");
+            qb.push("received_at IS NULL");
         }
     }
-    if year.is_some() {
-        conditions.push("end_date >= ? AND end_date <= ?");
+    if let Some(year) = year {
+        qb.push(glue)
+            .push("end_date >= ")
+            .push_bind(format!("{year:04}-01-01"))
+            .push(" AND end_date <= ")
+            .push_bind(format!("{year:04}-12-31"));
     }
-    if !conditions.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&conditions.join(" AND "));
-    }
-    sql.push_str(match order {
+    qb.push(match order {
         SortOrder::Desc => " ORDER BY end_date DESC, sort_order DESC, id DESC",
         SortOrder::Asc => " ORDER BY end_date ASC, sort_order ASC, id ASC",
     });
 
-    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
-    if let Some(year) = year {
-        statement = statement
-            .bind(format!("{year:04}-01-01"))
-            .bind(format!("{year:04}-12-31"));
-    }
-
     let today = today();
-    statement
+    qb.build()
         .fetch_all(pool)
         .await?
         .iter()
@@ -272,9 +268,11 @@ pub async fn mark_received(
 }
 
 pub async fn load_one(pool: &SqlitePool, id: i64) -> Result<Deposit, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {DEPOSIT_COLUMNS} FROM deposits WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        DEPOSIT_COLUMNS,
+        " FROM deposits WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_optional(pool)
     .await?
@@ -283,9 +281,11 @@ pub async fn load_one(pool: &SqlitePool, id: i64) -> Result<Deposit, StoreError>
 }
 
 pub async fn load_all(pool: &SqlitePool) -> Result<Vec<Deposit>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {DEPOSIT_COLUMNS} FROM deposits ORDER BY sort_order, id"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        DEPOSIT_COLUMNS,
+        " FROM deposits ORDER BY sort_order, id",
+    ]))
     .fetch_all(pool)
     .await?;
     let today = today();
@@ -372,11 +372,13 @@ pub async fn suggestion_events(
 ) -> Result<Vec<SuggestionDeposit>, StoreError> {
     let rows = match &range {
         Some((first, next)) => {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "SELECT {SUGGESTION_DEPOSIT_COLUMNS} FROM deposits \
+            sqlx::query(static_sql(&[
+                "SELECT ",
+                SUGGESTION_DEPOSIT_COLUMNS,
+                " FROM deposits \
              WHERE (start_date IS NOT NULL AND start_date >= ? AND start_date < ?) \
-             OR (end_date >= ? AND end_date < ?)"
-            )))
+             OR (end_date >= ? AND end_date < ?)",
+            ]))
             .bind(first)
             .bind(next)
             .bind(first)
@@ -385,9 +387,11 @@ pub async fn suggestion_events(
             .await?
         }
         None => {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "SELECT {SUGGESTION_DEPOSIT_COLUMNS} FROM deposits"
-            )))
+            sqlx::query(static_sql(&[
+                "SELECT ",
+                SUGGESTION_DEPOSIT_COLUMNS,
+                " FROM deposits",
+            ]))
             .fetch_all(pool)
             .await?
         }
@@ -401,9 +405,11 @@ pub async fn suggestion_event(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
 ) -> Result<Option<SuggestionDeposit>, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {SUGGESTION_DEPOSIT_COLUMNS} FROM deposits WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        SUGGESTION_DEPOSIT_COLUMNS,
+        " FROM deposits WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;

@@ -9,7 +9,9 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::calc::{DepositFacts, ValidatedDeposit, deposit_total};
 use crate::models::{DepositStatus, FamilyDeposit};
-use crate::store::{ReceivedFilter, SortOrder, StoreError, now_timestamp, stored_date};
+use crate::store::{
+    ReceivedFilter, SortOrder, StoreError, now_timestamp, query_builder, static_sql, stored_date,
+};
 
 pub const FAMILY_DEPOSIT_COLUMNS: &str = "id, holder, label, bank, principal, interest, \
      start_date, end_date, received_at, note, sort_order";
@@ -65,41 +67,34 @@ pub async fn list(
     year: Option<i32>,
     order: SortOrder,
 ) -> Result<Vec<FamilyDeposit>, StoreError> {
-    let mut sql = format!("SELECT {FAMILY_DEPOSIT_COLUMNS} FROM family_deposits");
-    let mut conditions: Vec<&str> = Vec::new();
+    let mut qb = query_builder(&["SELECT ", FAMILY_DEPOSIT_COLUMNS, " FROM family_deposits"]);
+    let mut glue = " WHERE ";
     if let Some(received) = received {
+        qb.push(glue);
+        glue = " AND ";
         if received == ReceivedFilter::Received {
-            conditions.push("received_at IS NOT NULL");
+            qb.push("received_at IS NOT NULL");
         } else {
-            conditions.push("received_at IS NULL");
+            qb.push("received_at IS NULL");
         }
     }
-    if holder.is_some() {
-        conditions.push("holder = ?");
+    if let Some(holder) = holder {
+        qb.push(glue).push("holder = ").push_bind(holder);
+        glue = " AND ";
     }
-    if year.is_some() {
-        conditions.push("end_date >= ? AND end_date <= ?");
+    if let Some(year) = year {
+        qb.push(glue)
+            .push("end_date >= ")
+            .push_bind(format!("{year:04}-01-01"))
+            .push(" AND end_date <= ")
+            .push_bind(format!("{year:04}-12-31"));
     }
-    if !conditions.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&conditions.join(" AND "));
-    }
-    sql.push_str(match order {
+    qb.push(match order {
         SortOrder::Desc => " ORDER BY end_date DESC, sort_order DESC, id DESC",
         SortOrder::Asc => " ORDER BY end_date ASC, sort_order ASC, id ASC",
     });
 
-    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
-    if let Some(holder) = holder {
-        statement = statement.bind(holder);
-    }
-    if let Some(year) = year {
-        statement = statement
-            .bind(format!("{year:04}-01-01"))
-            .bind(format!("{year:04}-12-31"));
-    }
-
-    statement
+    qb.build()
         .fetch_all(pool)
         .await?
         .iter()
@@ -233,9 +228,11 @@ pub async fn mark_received(
 }
 
 pub async fn load_one(pool: &SqlitePool, id: i64) -> Result<FamilyDeposit, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {FAMILY_DEPOSIT_COLUMNS} FROM family_deposits WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        FAMILY_DEPOSIT_COLUMNS,
+        " FROM family_deposits WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_optional(pool)
     .await?
@@ -244,9 +241,11 @@ pub async fn load_one(pool: &SqlitePool, id: i64) -> Result<FamilyDeposit, Store
 }
 
 pub async fn load_all(pool: &SqlitePool) -> Result<Vec<FamilyDeposit>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {FAMILY_DEPOSIT_COLUMNS} FROM family_deposits ORDER BY sort_order, id"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        FAMILY_DEPOSIT_COLUMNS,
+        " FROM family_deposits ORDER BY sort_order, id",
+    ]))
     .fetch_all(pool)
     .await?;
     rows.iter()

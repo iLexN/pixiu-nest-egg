@@ -154,7 +154,7 @@ The system SHALL present an MPF 總覽 page showing: the portfolio totals header
 
 ### Requirement: Year-scoped history read
 
-The system SHALL expose MPF history rows only through a history read that requires a year and accepts an optional account. It SHALL return the matching rows, newest first, each with its account, date, contributions, balance, derived rate and net gain, and synthetic marker. The MPF overview read SHALL NOT include history rows.
+The system SHALL expose MPF history rows only through a history read that requires a year and accepts an optional account. It SHALL return the matching rows, newest first, each with its account, date, contributions, balance, derived rate and net gain, and synthetic marker. The MPF overview read SHALL NOT include history rows. Any integer year SHALL be answered with the matching rows or an empty list — no year value SHALL fail the read.
 
 #### Scenario: Rows of one year
 
@@ -169,6 +169,11 @@ The system SHALL expose MPF history rows only through a history read that requir
 #### Scenario: Year with no rows
 
 - **WHEN** the history is read for a year that has no rows
+- **THEN** an empty list is returned, not an error
+
+#### Scenario: Extreme year
+
+- **WHEN** the history is read for the largest representable integer year
 - **THEN** an empty list is returned, not an error
 
 #### Scenario: Missing or malformed year
@@ -223,3 +228,17 @@ The MPF 記錄 page SHALL show history rows for one selected year and an account
 
 - **WHEN** the user deletes a history row on the 記錄 page
 - **THEN** the row disappears from the list under the same selection, and the 總覽 page's last-month and max figures recompute without it on its next load
+
+### Requirement: Stored history date integrity
+
+A history row whose stored `recorded_on` is not a valid `YYYY-MM-DD` date is data corruption. Any read that loads it — the year-scoped history read or the overview derivation — SHALL surface a conflict error rather than silently substituting another date or silently dropping the row.
+
+#### Scenario: Corrupt row fails the history read
+
+- **WHEN** a history row's stored `recorded_on` is corrupt and the history is read for its year
+- **THEN** the read fails with a conflict error instead of returning rows with a substituted date
+
+#### Scenario: Corrupt row fails the overview
+
+- **WHEN** a history row's stored `recorded_on` is corrupt and the MPF overview is read
+- **THEN** the read fails with a conflict error instead of deriving figures with a substituted date or omitting the row's year from the years list

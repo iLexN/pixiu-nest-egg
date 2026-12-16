@@ -4,7 +4,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::calc::ForecastItemFacts;
 use crate::models::{ForecastItem, ForecastItemKind};
-use crate::store::{StoreError, now_timestamp, stored_date};
+use crate::store::{StoreError, now_timestamp, static_sql, stored_date};
 
 const ITEM_COLUMNS: &str = "id, month, kind, amount, return_month, note, sort_order, created_at";
 
@@ -39,9 +39,11 @@ pub fn facts_of(item: &ForecastItem) -> Result<ForecastItemFacts<'_>, StoreError
 }
 
 pub async fn load_item(pool: &SqlitePool, id: i64) -> Result<ForecastItem, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {ITEM_COLUMNS} FROM forecast_items WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        ITEM_COLUMNS,
+        " FROM forecast_items WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_optional(pool)
     .await?
@@ -50,9 +52,11 @@ pub async fn load_item(pool: &SqlitePool, id: i64) -> Result<ForecastItem, Store
 }
 
 pub async fn load_all_items(pool: &SqlitePool) -> Result<Vec<ForecastItem>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {ITEM_COLUMNS} FROM forecast_items ORDER BY month, sort_order, id"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        ITEM_COLUMNS,
+        " FROM forecast_items ORDER BY month, sort_order, id",
+    ]))
     .fetch_all(pool)
     .await?;
     rows.iter().map(row_to_item).collect()

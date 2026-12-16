@@ -6,7 +6,7 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::SqliteRow;
 
 use crate::models::{CashAccount, CashRole, Currency};
-use crate::store::{StoreError, now_timestamp};
+use crate::store::{StoreError, now_timestamp, static_sql};
 
 fn row_to_account(row: &SqliteRow) -> Result<CashAccount, StoreError> {
     let currency: String = row.try_get("currency")?;
@@ -30,9 +30,11 @@ const COLUMNS: &str =
     "id, label, currency, role, amount, is_default_receipt, sort_order, updated_at";
 
 pub async fn load_all(pool: &SqlitePool) -> Result<Vec<CashAccount>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM cash_accounts ORDER BY sort_order, id"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        COLUMNS,
+        " FROM cash_accounts ORDER BY sort_order, id",
+    ]))
     .fetch_all(pool)
     .await?;
     rows.iter().map(row_to_account).collect()
@@ -43,9 +45,11 @@ pub async fn load_one<'e, E>(exec: E, id: i64) -> Result<CashAccount, StoreError
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM cash_accounts WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        COLUMNS,
+        " FROM cash_accounts WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_optional(exec)
     .await?
@@ -61,9 +65,11 @@ pub async fn default_for<'e, E>(
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM cash_accounts WHERE currency = ? AND is_default_receipt = 1"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        COLUMNS,
+        " FROM cash_accounts WHERE currency = ? AND is_default_receipt = 1",
+    ]))
     .bind(currency.as_str())
     .fetch_optional(exec)
     .await?;
@@ -75,9 +81,11 @@ pub async fn broker<'e, E>(exec: E, currency: Currency) -> Result<Option<CashAcc
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM cash_accounts WHERE role = 'broker' AND currency = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        COLUMNS,
+        " FROM cash_accounts WHERE role = 'broker' AND currency = ?",
+    ]))
     .bind(currency.as_str())
     .fetch_optional(exec)
     .await?;
@@ -90,9 +98,11 @@ pub async fn bank_by_label<'e, E>(exec: E, label: &str) -> Result<Option<CashAcc
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM cash_accounts WHERE role = 'bank' AND label = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        COLUMNS,
+        " FROM cash_accounts WHERE role = 'bank' AND label = ?",
+    ]))
     .bind(label)
     .fetch_optional(exec)
     .await?;

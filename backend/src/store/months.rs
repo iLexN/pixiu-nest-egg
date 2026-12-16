@@ -6,7 +6,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::calc::MonthItemFacts;
 use crate::models::{MonthItem, MonthItemCategory};
-use crate::store::{StoreError, now_timestamp};
+use crate::store::{StoreError, now_timestamp, static_sql};
 
 /// The 差餉 figure the forecast falls back to while unset.
 pub const DEFAULT_BILL_AMOUNT: f64 = 2158.0;
@@ -70,9 +70,11 @@ const ITEM_COLUMNS: &str =
     "id, month, category, label, amount, exclude_from_living, auto_key, note, created_at";
 
 pub(crate) async fn load_all_months(pool: &SqlitePool) -> Result<Vec<StoredMonth>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {MONTH_COLUMNS} FROM month_stats ORDER BY month"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        MONTH_COLUMNS,
+        " FROM month_stats ORDER BY month",
+    ]))
     .fetch_all(pool)
     .await?;
     rows.iter().map(row_to_month).collect()
@@ -82,9 +84,11 @@ pub(crate) async fn load_month(
     pool: &SqlitePool,
     month: &str,
 ) -> Result<Option<StoredMonth>, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {MONTH_COLUMNS} FROM month_stats WHERE month = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        MONTH_COLUMNS,
+        " FROM month_stats WHERE month = ?",
+    ]))
     .bind(month)
     .fetch_optional(pool)
     .await?;
@@ -184,9 +188,11 @@ pub(crate) async fn load_items(
     pool: &SqlitePool,
     month: &str,
 ) -> Result<Vec<MonthItem>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {ITEM_COLUMNS} FROM month_items WHERE month = ? ORDER BY id"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        ITEM_COLUMNS,
+        " FROM month_items WHERE month = ? ORDER BY id",
+    ]))
     .bind(month)
     .fetch_all(pool)
     .await?;
@@ -329,9 +335,11 @@ pub(crate) async fn insert_item(
 }
 
 pub(crate) async fn load_item(pool: &SqlitePool, id: i64) -> Result<MonthItem, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {ITEM_COLUMNS} FROM month_items WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        ITEM_COLUMNS,
+        " FROM month_items WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_optional(pool)
     .await?
@@ -341,9 +349,11 @@ pub(crate) async fn load_item(pool: &SqlitePool, id: i64) -> Result<MonthItem, S
 
 /// Like `load_item` but `fetch_one` — used right after the row was written.
 pub(crate) async fn item_row(pool: &SqlitePool, id: i64) -> Result<MonthItem, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {ITEM_COLUMNS} FROM month_items WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        ITEM_COLUMNS,
+        " FROM month_items WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_one(pool)
     .await?;

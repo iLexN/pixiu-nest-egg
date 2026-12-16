@@ -9,9 +9,9 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::calc::{
-    ActiveMonthBucket, ActiveTotals, BankRollup, CandidateKey, DepositFacts, DepositInput,
-    ValidatedDeposit, YearRollup, active_month_rollup, active_totals, bank_rollup,
-    early_redemption, history_years, validate_deposit, year_rollups,
+    ActiveMonthBucket, ActiveTotals, BankRollup, DepositFacts, DepositInput, ValidatedDeposit,
+    YearRollup, active_month_rollup, active_totals, bank_rollup, early_redemption, history_years,
+    validate_deposit, year_rollups,
 };
 use crate::models::{Currency, Deposit, DepositPatch, NewDeposit};
 use crate::patch::{merge_num, merge_text};
@@ -56,7 +56,7 @@ async fn place(
         deposits::set_debit(&mut *conn, id, account.id, principal, &now).await?;
     }
     if deposit.principal.is_some_and(|principal| principal != 0.0) {
-        candidates::record(&mut *conn, &CandidateKey::DepStart(id)).await?;
+        candidates::record(&mut *conn, candidates::WriteCandidateKey::DepStart(id)).await?;
     }
     Ok(id)
 }
@@ -215,7 +215,7 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
         },
     )
     .await?;
-    candidates::record(&mut tx, &CandidateKey::DepEnd(id)).await?;
+    candidates::record(&mut tx, candidates::WriteCandidateKey::DepEnd(id)).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -287,7 +287,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
     }
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
-    candidates::unrecord(&mut tx, &CandidateKey::DepStart(id), &now).await?;
+    candidates::unrecord(&mut tx, candidates::WriteCandidateKey::DepStart(id), &now).await?;
     deposits::delete_deposit(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())

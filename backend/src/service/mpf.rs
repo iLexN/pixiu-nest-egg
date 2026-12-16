@@ -39,11 +39,7 @@ pub async fn overview(pool: &SqlitePool) -> Result<MpfResponse, StoreError> {
     let seed_max = crate::store::settings::mpf_seed_max(pool).await?;
     let totals = mpf_totals(&facts, today, seed_max.0, seed_max.1);
     let note = crate::store::settings::mpf_note(pool).await?;
-    let years = history.iter().filter_map(|row| {
-        chrono::NaiveDate::parse_from_str(&row.recorded_on, "%Y-%m-%d")
-            .ok()
-            .map(|date| date.year())
-    });
+    let years = history.iter().map(|row| row.recorded_on.year());
     Ok(MpfResponse {
         today: today.to_string(),
         accounts,

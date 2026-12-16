@@ -140,11 +140,7 @@ pub async fn update(
         });
     }
 
-    yearly::upsert_snapshot(pool, market, year, invested, cost, market_value, sold_pl).await?;
-
-    Ok(yearly::load_snapshot(pool, market, year)
-        .await?
-        .expect("just upserted"))
+    Ok(yearly::upsert_snapshot(pool, market, year, invested, cost, market_value, sold_pl).await?)
 }
 
 /// Freeze the year: store the currently computed cumulative 成本 and the
@@ -159,11 +155,7 @@ pub async fn freeze(
     let cost = yearly::buy_cost_sum(pool, market, year).await?;
     let market_value = super::summary::market_value_only(pool, market).await?;
 
-    yearly::upsert_frozen(pool, market, year, cost, market_value).await?;
-
-    Ok(yearly::load_snapshot(pool, market, year)
-        .await?
-        .expect("just upserted"))
+    Ok(yearly::upsert_frozen(pool, market, year, cost, market_value).await?)
 }
 
 /// Delete a (market, year) snapshot. `Err(NotFound)` while none is stored.

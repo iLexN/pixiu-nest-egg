@@ -80,6 +80,21 @@ pub struct Credit {
     pub amount: f64,
 }
 
+/// SQL assembled from compile-time-static fragments. Only `&'static str`
+/// fits, so user-controlled text cannot be concatenated in by construction —
+/// dynamic values must go through `.bind`, and genuinely dynamic assembly
+/// through `sqlx::QueryBuilder`.
+pub(crate) fn static_sql(parts: &[&'static str]) -> sqlx::AssertSqlSafe<String> {
+    sqlx::AssertSqlSafe(parts.concat())
+}
+
+/// Start a `QueryBuilder` from compile-time-static fragments — the
+/// dynamic-query twin of `static_sql`. Optional filters `.push` further
+/// static fragments and `.push_bind` every value.
+pub(crate) fn query_builder(parts: &[&'static str]) -> sqlx::QueryBuilder<sqlx::Sqlite> {
+    sqlx::QueryBuilder::new(parts.concat())
+}
+
 pub(crate) fn now_timestamp() -> String {
     chrono::Local::now().to_rfc3339()
 }

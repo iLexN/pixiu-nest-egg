@@ -93,7 +93,24 @@ pub async fn delete_snapshot(
     Ok(())
 }
 
-/// Upsert the full figure set for one snapshot row.
+fn row_to_snapshot(
+    row: &sqlx::sqlite::SqliteRow,
+    market: Market,
+    year: i32,
+) -> Result<crate::models::YearSnapshot, StoreError> {
+    Ok(crate::models::YearSnapshot {
+        market,
+        year,
+        invested: row.try_get("invested")?,
+        cost: row.try_get("cost")?,
+        market_value: row.try_get("market_value")?,
+        sold_pl: row.try_get("sold_pl")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+/// Upsert the full figure set for one snapshot row and return it — the
+/// `RETURNING` clause makes the write and the read one atomic statement.
 pub async fn upsert_snapshot(
     pool: &SqlitePool,
     market: Market,
@@ -102,14 +119,15 @@ pub async fn upsert_snapshot(
     cost: Option<f64>,
     market_value: Option<f64>,
     sold_pl: Option<f64>,
-) -> Result<(), StoreError> {
-    sqlx::query(
+) -> Result<crate::models::YearSnapshot, StoreError> {
+    let row = sqlx::query(
         "INSERT INTO year_snapshots (market, year, invested, cost, market_value, sold_pl, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT (market, year) DO UPDATE SET \
          invested = excluded.invested, cost = excluded.cost, \
          market_value = excluded.market_value, sold_pl = excluded.sold_pl, \
-         updated_at = excluded.updated_at",
+         updated_at = excluded.updated_at \
+         RETURNING invested, cost, market_value, sold_pl, updated_at",
     )
     .bind(market.as_str())
     .bind(year)
@@ -118,9 +136,9 @@ pub async fn upsert_snapshot(
     .bind(market_value)
     .bind(sold_pl)
     .bind(now_timestamp())
-    .execute(pool)
+    .fetch_one(pool)
     .await?;
-    Ok(())
+    row_to_snapshot(&row, market, year)
 }
 
 /// Computed year-end cost: Σ BUY total on or before Dec 31 of the year.
@@ -136,30 +154,31 @@ pub async fn buy_cost_sum(pool: &SqlitePool, market: Market, year: i32) -> Resul
     .await?)
 }
 
-/// Freeze the year: store the computed cumulative 成本 and the live 總市值;
-/// `invested` is left untouched.
+/// Freeze the year: store the computed cumulative 成本 and the live 總市值 and
+/// return the written row; `invested` is left untouched.
 pub async fn upsert_frozen(
     pool: &SqlitePool,
     market: Market,
     year: i32,
     cost: f64,
     market_value: Option<f64>,
-) -> Result<(), StoreError> {
-    sqlx::query(
+) -> Result<crate::models::YearSnapshot, StoreError> {
+    let row = sqlx::query(
         "INSERT INTO year_snapshots (market, year, cost, market_value, updated_at) \
          VALUES (?, ?, ?, ?, ?) \
          ON CONFLICT (market, year) DO UPDATE SET \
          cost = excluded.cost, market_value = excluded.market_value, \
-         updated_at = excluded.updated_at",
+         updated_at = excluded.updated_at \
+         RETURNING invested, cost, market_value, sold_pl, updated_at",
     )
     .bind(market.as_str())
     .bind(year)
     .bind(cost)
     .bind(market_value)
     .bind(now_timestamp())
-    .execute(pool)
+    .fetch_one(pool)
     .await?;
-    Ok(())
+    row_to_snapshot(&row, market, year)
 }
 
 /// Set the HK `sold_pl` figure, inside the caller's transaction.
