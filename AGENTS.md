@@ -62,7 +62,7 @@ Hand-written in `api.ts`: the `api` object, `request()`, and frontend-only types
 
 ```sh
 cargo test
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 cd frontend && pnpm build && pnpm exec vue-tsc --noEmit
 ```
@@ -86,6 +86,7 @@ Backend tests are inline `#[cfg(test)]` modules next to the code they cover. The
   - Stocks with no 現價, zero holdings, or no derived market value are excluded from market-value totals; the summary lists them in `totals.excluded_codes`.
 - Layer rules: no SQL in `routes/` outside tests; nothing outside `routes/` imports `routes`; `ApiError` only in `routes/`, `error.rs`, and `prices.rs` (fetch/apply logic shared with `routes/`); `calc/` has no sqlx/axum; `store/` doesn't import `service`.
 - Keep `.agents/skills/wealth-api/` in sync in the same change: the question→endpoint table when routes change (the pinned list in `routes::tests::openapi_documents_every_api_operation` diffs them), `references/glossary.md` when `GLOSSARY.md` terms change.
+- Silence clippy warnings with `#[expect(lint, reason = "...")]` on the narrowest item; use `#[allow(lint, reason = "...")]` only where `expect` can't work (e.g. per-binary `dead_code` in `tests/common`). The lint table lives in root `Cargo.toml` `[workspace.lints]` plus `clippy.toml`.
 
 ## Agent skills
 

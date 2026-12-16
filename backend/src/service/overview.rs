@@ -22,13 +22,13 @@ pub struct IbkrBlock {
     pub usd_cash: Option<f64>,
     /// US stock market value in USD (美股!E2).
     pub stock_value_usd: Option<f64>,
-    /// 美股!B7 = (stock_value_usd + usd_cash) × rate + hkd_cash — the figure
+    /// 美股!B7 = (`stock_value_usd` + `usd_cash`) × rate + `hkd_cash` — the figure
     /// Overview!B9 links to.
     pub computed_total_hkd: Option<f64>,
-    /// C1 = now_value − transferred_hkd; C2 = net ÷ transferred.
+    /// C1 = `now_value` − `transferred_hkd`; C2 = net ÷ transferred.
     pub net: Option<f64>,
     pub net_pct: Option<f64>,
-    /// computed_total_hkd − now_value: the FX-gap cross-check.
+    /// `computed_total_hkd` − `now_value`: the FX-gap cross-check.
     pub vs_now_value: Option<f64>,
 }
 
@@ -40,7 +40,7 @@ pub struct OverviewAssetRow {
     pub label: String,
     /// The row's HKD amount; absent while rate-dependent and no rate is set.
     pub amount: Option<f64>,
-    /// amount ÷ assets_sum.
+    /// amount ÷ `assets_sum`.
     pub share: Option<f64>,
     /// Set when the row is a manual balance, enabling inline edits.
     pub manual_asset_id: Option<i64>,
@@ -57,9 +57,9 @@ pub struct SemiLiquid {
     pub cash_rows: Vec<CashAccount>,
     /// 活期 (B18) = Σ cash rows.
     pub cash_sum: f64,
-    /// 半流動資金 (B14) = deposits + cash_sum.
+    /// 半流動資金 (B14) = deposits + `cash_sum`.
     pub total: f64,
-    /// C14 = total − `overview.semi_liquid_target` × liquid_assets (25%
+    /// C14 = total − `overview.semi_liquid_target` × `liquid_assets` (25%
     /// while unset).
     pub vs_quarter_liquid: f64,
     /// A13 = total ÷ (港股 + 債券 + total + IBKR); absent while a term is missing.
@@ -77,7 +77,7 @@ pub struct TwelveMonthAverages {
     pub month_spend: Option<f64>,
     /// G6 生活支出.
     pub living_spend: Option<f64>,
-    /// H6 生活預算 = ROUNDUP(living_spend × 1.05, −2).
+    /// H6 生活預算 = ROUNDUP(`living_spend` × 1.05, −2).
     pub living_budget: Option<f64>,
     /// The 預測 check: true while `living_budget < living_budget_floor`.
     pub living_budget_low: bool,
@@ -103,11 +103,11 @@ pub struct OverviewResponse {
     pub rate: Option<f64>,
     /// `overview.salary`; feeds J1.
     pub salary: Option<f64>,
-    /// B1 總數 = assets_sum + 半流動資金.
+    /// B1 總數 = `assets_sum` + 半流動資金.
     pub total_assets: f64,
     /// H1 流動資產 = 港股 + 半流動資金 + 債券 + IBKR − 開心Pool.
     pub liquid_assets: f64,
-    /// J1 = liquid_assets ÷ (salary × 100); absent without a salary.
+    /// J1 = `liquid_assets` ÷ (salary × 100); absent without a salary.
     pub liquid_ratio: Option<f64>,
     pub assets: Vec<OverviewAssetRow>,
     /// B10 Sum = Σ present asset rows.
@@ -130,8 +130,8 @@ pub struct OverviewResponse {
 }
 
 /// The IBKR block: stored inputs plus the derived 美股!B7/C1/C2 figures.
-/// The cash figures are the `broker` cash_accounts rows; the reported total
-/// is the `ibkr.reported_value` setting; the rate is the fx_rates USD row.
+/// The cash figures are the `broker` `cash_accounts` rows; the reported total
+/// is the `ibkr.reported_value` setting; the rate is the `fx_rates` USD row.
 pub async fn ibkr_block(pool: &SqlitePool) -> Result<IbkrBlock, StoreError> {
     let reads = super::wealth::ibkr_reads(pool).await?;
     let transferred_hkd = ibkr_store::transferred_hkd(pool).await?;
@@ -257,6 +257,10 @@ pub async fn build(pool: &SqlitePool) -> Result<OverviewResponse, StoreError> {
 /// `build` for a caller already holding the `LiveContext` — the context's
 /// totals input, settings and month book stand in for the loads `build`
 /// would otherwise open (the `ibkr_block_from` precedent).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the response assembly is one pass over the live context"
+)]
 pub async fn build_with_ctx(
     pool: &SqlitePool,
     ctx: &super::wealth::LiveContext,
@@ -280,7 +284,7 @@ pub async fn build_with_ctx(
     // Manual `asset` rows also feed the 策略 tiers by their liquidity.
     let mut manual_short = 0.0;
     let mut manual_long = 0.0;
-    for asset in manual.iter() {
+    for asset in &manual {
         match asset.liquidity {
             ManualAssetLiquidity::Short => manual_short += asset.amount,
             ManualAssetLiquidity::Long => manual_long += asset.amount,

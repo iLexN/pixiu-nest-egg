@@ -88,7 +88,7 @@ pub async fn update(pool: &SqlitePool, id: i64, patch: &TradePatch) -> Result<Tr
         .unwrap_or_else(|| existing.trade_type.as_str().to_string());
     let trade_date = patch.trade_date.clone().unwrap_or(existing.trade_date);
 
-    let validated = validate_trade(TradeInput {
+    let validated = validate_trade(&TradeInput {
         trade_type: &trade_type,
         trade_date: &trade_date,
         shares: patch.shares.unwrap_or(existing.shares),

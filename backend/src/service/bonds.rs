@@ -56,7 +56,7 @@ pub struct BondSummaryResponse {
     pub active: Vec<BondWithCoupons>,
     /// Matured bonds with their coupons, latest maturity first.
     pub matured: Vec<BondWithCoupons>,
-    /// Non-received coupons across active bonds, earliest pay_date first.
+    /// Non-received coupons across active bonds, earliest `pay_date` first.
     pub upcoming_coupons: Vec<UpcomingCoupon>,
 }
 
@@ -113,6 +113,7 @@ pub async fn summary(pool: &SqlitePool) -> Result<BondSummaryResponse, StoreErro
 
 /// What a `POST /api/bonds/{id}/receive` body resolves to once the route
 /// maps it.
+#[derive(Debug)]
 pub struct ReceiveInput {
     pub received_at: String,
     /// Whether the principal banks into a cash account.
@@ -140,7 +141,7 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
         &mut tx,
         Currency::Hkd,
         input.credit_amount,
-        input.bank_in,
+        input.bank_in.into(),
         input.account_id,
         &now,
     )
@@ -154,7 +155,7 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
 /// Create a bond: validate, take the next `sort_order`, insert (a past
 /// `maturity_date` auto-receives), and return the stored row.
 pub async fn create(pool: &SqlitePool, body: &NewBond) -> Result<Bond, ServiceError> {
-    let validated = validate_bond(BondInput {
+    let validated = validate_bond(&BondInput {
         label: &body.label,
         issue_no: body.issue_no.as_deref(),
         principal: body.principal,
@@ -181,7 +182,7 @@ pub async fn update(pool: &SqlitePool, id: i64, patch: &BondPatch) -> Result<Bon
         .clone()
         .unwrap_or(existing.maturity_date);
 
-    let validated = validate_bond(BondInput {
+    let validated = validate_bond(&BondInput {
         label: &label,
         issue_no: issue_no.as_deref(),
         principal,
@@ -201,7 +202,7 @@ pub async fn create_coupon(
     body: &NewBondCoupon,
 ) -> Result<BondCoupon, ServiceError> {
     bonds::load_bond(pool, body.bond_id).await?;
-    let validated = validate_coupon(CouponInput {
+    let validated = validate_coupon(&CouponInput {
         pay_date: &body.pay_date,
         fixing_date: body.fixing_date.as_deref(),
         annual_rate: body.annual_rate,
@@ -217,7 +218,7 @@ pub async fn create_coupon(
 /// The coupon PATCH transition: load (`Err(NotFound)` while `id` names no
 /// coupon), merge the patch fields — a repointed `bond_id` must name an
 /// existing bond — validate, then one transaction: the row update plus the
-/// (received_amount before, after) pair driving credit vs reversal and the
+/// (`received_amount` before, after) pair driving credit vs reversal and the
 /// `coupon:<id>` month item. Returns the reloaded row.
 pub async fn update_coupon(
     pool: &SqlitePool,
@@ -235,7 +236,7 @@ pub async fn update_coupon(
     let received_amount = merge_num(patch.received_amount, existing.received_amount);
     let note = merge_text(patch.note.clone(), existing.note);
 
-    let validated = validate_coupon(CouponInput {
+    let validated = validate_coupon(&CouponInput {
         pay_date: &pay_date,
         fixing_date: fixing_date.as_deref(),
         annual_rate,
@@ -257,7 +258,9 @@ pub async fn update_coupon(
                 &mut tx,
                 Currency::Hkd,
                 amount,
-                patch.bank_in.unwrap_or(true),
+                patch
+                    .bank_in
+                    .map_or(cash_movement::BankIn::Bank, cash_movement::BankIn::from),
                 patch.account_id,
                 &now,
             )
@@ -310,6 +313,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
 mod tests {
     use super::*;
     use crate::db::connect_memory;
+    use crate::store::{ReceivedFilter, SortOrder};
     use crate::test_support::*;
 
     /// A maturing bond suggests `bond-end:<id>` at its principal; 收訖 at the
@@ -323,7 +327,7 @@ mod tests {
         let id = seed_bond(
             &pool,
             "silver bond",
-            100000.0,
+            100_000.0,
             &format!("{}-15", &month.to_string()[..7]),
         )
         .await;
@@ -331,7 +335,7 @@ mod tests {
         let suggestion = suggestion_of(&pool, month, &format!("bond-end:{id}")).await;
         assert_eq!(suggestion.category, MonthItemCategory::Adjustment);
         assert_eq!(suggestion.label.as_deref(), Some("silver bond"));
-        assert_eq!(suggestion.amount, 100000.0);
+        assert_eq!(suggestion.amount, 100_000.0);
 
         receive(
             &pool,
@@ -340,7 +344,7 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: false,
                 account_id: None,
-                credit_amount: 100000.0,
+                credit_amount: 100_000.0,
             },
         )
         .await
@@ -363,7 +367,7 @@ mod tests {
                 month.to_string().as_str(),
                 "adjustment",
                 "silver bond",
-                100000.0
+                100_000.0
             )
         );
     }
@@ -376,7 +380,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
         seed_month(&pool, &month.to_string()).await;
-        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2100-01-15").await;
+        let bond_id = seed_bond(&pool, "silver bond", 100_000.0, "2100-01-15").await;
         let pay_date = format!("{}-15", &month.to_string()[..7]);
         let coupon_id: i64 = sqlx::query_scalar(
             "INSERT INTO bond_coupons (bond_id, pay_date, annual_rate, per_10k, \
@@ -429,7 +433,7 @@ mod tests {
         );
     }
 
-    /// One unpaid coupon on the bond — it stays in upcoming_coupons while the
+    /// One unpaid coupon on the bond — it stays in `upcoming_coupons` while the
     /// bond is active.
     async fn seed_unpaid_coupon(pool: &SqlitePool, bond_id: i64) {
         sqlx::query(
@@ -473,8 +477,8 @@ mod tests {
     async fn receive_records_bond_end_at_the_credited_amount() {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
-        seed_bank(&pool, "HS", 0.0, true).await;
-        let id = seed_bond(&pool, "silver bond", 100000.0, "2099-10-15").await;
+        seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
+        let id = seed_bond(&pool, "silver bond", 100_000.0, "2099-10-15").await;
 
         receive(
             &pool,
@@ -493,7 +497,7 @@ mod tests {
             Some(("2099-10-01".to_string(), 99500.0))
         );
 
-        let id = seed_bond(&pool, "green bond", 100000.0, "2099-10-20").await;
+        let id = seed_bond(&pool, "green bond", 100_000.0, "2099-10-20").await;
         receive(
             &pool,
             id,
@@ -501,14 +505,14 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: false,
                 account_id: None,
-                credit_amount: 100000.0,
+                credit_amount: 100_000.0,
             },
         )
         .await
         .unwrap();
         assert_eq!(
             bond_end_item(&pool, id).await,
-            Some(("2099-10-01".to_string(), 100000.0))
+            Some(("2099-10-01".to_string(), 100_000.0))
         );
     }
 
@@ -519,7 +523,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
         seed_month(&pool, "2099-11-01").await;
-        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2100-01-15").await;
+        let bond_id = seed_bond(&pool, "silver bond", 100_000.0, "2100-01-15").await;
         let coupon_id: i64 = sqlx::query_scalar(
             "INSERT INTO bond_coupons (bond_id, pay_date, annual_rate, per_10k, \
              created_at, updated_at) \
@@ -587,7 +591,7 @@ mod tests {
         assert_eq!(response.upcoming_coupons.len(), 1);
         assert_eq!(response.upcoming_coupons[0].coupon.pay_date, "2020-06-01");
 
-        let listed = bonds::list(&pool, Some(false), false)
+        let listed = bonds::list(&pool, Some(ReceivedFilter::Unreceived), SortOrder::Asc)
             .await
             .expect("active list");
         assert_eq!(listed.len(), 1);
@@ -612,7 +616,7 @@ mod tests {
         assert_eq!(response.matured.len(), 1);
         assert!(response.upcoming_coupons.is_empty());
 
-        let listed = bonds::list(&pool, Some(true), false)
+        let listed = bonds::list(&pool, Some(ReceivedFilter::Received), SortOrder::Asc)
             .await
             .expect("matured list");
         assert_eq!(listed.len(), 1);
@@ -666,8 +670,8 @@ mod tests {
     async fn delete_a_received_coupon_reverses_and_retires() {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
-        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2100-01-15").await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
+        let bond_id = seed_bond(&pool, "silver bond", 100_000.0, "2100-01-15").await;
         let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
 
         receive_coupon(&pool, bond_id, coupon_id, 1000.0).await;
@@ -692,8 +696,8 @@ mod tests {
     async fn delete_an_unreceived_coupon_retires_the_key() {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
-        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2100-01-15").await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
+        let bond_id = seed_bond(&pool, "silver bond", 100_000.0, "2100-01-15").await;
         let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
         let key = format!("coupon:{coupon_id}");
         seed_item(&pool, "2099-10-01", &key).await;
@@ -715,7 +719,7 @@ mod tests {
     async fn delete_a_coupon_after_the_credited_account_was_removed() {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
         let sc: i64 = sqlx::query_scalar(
             "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
              sort_order, updated_at) VALUES ('渣打', 'HKD', 'bank', 42.0, 0, 2, \
@@ -724,7 +728,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2100-01-15").await;
+        let bond_id = seed_bond(&pool, "silver bond", 100_000.0, "2100-01-15").await;
         let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
 
         receive_coupon(&pool, bond_id, coupon_id, 1000.0).await;
@@ -754,8 +758,8 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
         seed_month(&pool, "2099-12-01").await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
-        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2099-12-23").await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
+        let bond_id = seed_bond(&pool, "silver bond", 100_000.0, "2099-12-23").await;
         let received_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
         let pending_id = seed_coupon(&pool, bond_id, "2099-12-15").await;
 
@@ -766,7 +770,7 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: true,
                 account_id: None,
-                credit_amount: 100000.0,
+                credit_amount: 100_000.0,
             },
         )
         .await
@@ -778,7 +782,7 @@ mod tests {
         seed_dismissal(&pool, "2099-11-01", &pending_key).await;
         let bond_end_key = format!("bond-end:{bond_id}");
         seed_dismissal(&pool, "2099-11-01", &bond_end_key).await;
-        assert_eq!(account_amount(&pool, hs).await, 101000.0);
+        assert_eq!(account_amount(&pool, hs).await, 101_000.0);
 
         delete(&pool, bond_id).await.unwrap();
 
@@ -806,7 +810,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         seed_month(&pool, "2099-10-01").await;
         seed_month(&pool, "2099-12-01").await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
         let sc: i64 = sqlx::query_scalar(
             "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
              sort_order, updated_at) VALUES ('渣打', 'HKD', 'bank', 42.0, 0, 2, \
@@ -815,7 +819,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        let bond_id = seed_bond(&pool, "silver bond", 100000.0, "2099-12-23").await;
+        let bond_id = seed_bond(&pool, "silver bond", 100_000.0, "2099-12-23").await;
         let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
 
         receive(
@@ -825,13 +829,13 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: true,
                 account_id: None,
-                credit_amount: 100000.0,
+                credit_amount: 100_000.0,
             },
         )
         .await
         .unwrap();
         receive_coupon(&pool, bond_id, coupon_id, 1000.0).await;
-        assert_eq!(account_amount(&pool, hs).await, 101000.0);
+        assert_eq!(account_amount(&pool, hs).await, 101_000.0);
         crate::store::cash_accounts::delete(&pool, hs)
             .await
             .unwrap();

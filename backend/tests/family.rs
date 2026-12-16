@@ -9,7 +9,7 @@ async fn family_deposit_crud_and_filters() {
     let mum = create_family_deposit(
         &app,
         json!({ "holder": "媽媽", "label": "SC-9179", "bank": "SC",
-                "principal": 200000, "interest": 1500.0,
+                "principal": 200_000, "interest": 1500.0,
                 "start_date": "2026-01-02", "end_date": "2099-07-02",
                 "note": "01 Jan to 02 Jul: 2.50%" }),
     )
@@ -17,14 +17,14 @@ async fn family_deposit_crud_and_filters() {
     let mum_id = mum["id"].as_i64().expect("id");
     assert_eq!(mum["holder"], "媽媽");
     assert_eq!(mum["status"], "ACTIVE");
-    approx(&mum["total"], 201500.0);
+    approx(&mum["total"], 201_500.0);
     assert_eq!(mum["end_year"], 2099);
     assert_eq!(mum["end_month"], 7);
 
     let dad = create_family_deposit(
         &app,
         json!({ "holder": "爸爸", "label": "SC-9024", "bank": "SC",
-                "principal": 300000, "interest": 920.29,
+                "principal": 300_000, "interest": 920.29,
                 "start_date": "2026-07-20", "end_date": "2099-08-31" }),
     )
     .await;
@@ -66,7 +66,7 @@ async fn family_deposit_crud_and_filters() {
     assert_eq!(status, StatusCode::OK, "body = {body}");
     assert_eq!(body["holder"], "Irene");
     approx(&body["interest"], 1600.0);
-    approx(&body["total"], 201600.0);
+    approx(&body["total"], 201_600.0);
     assert!(body["note"].is_null());
     assert_eq!(body["end_date"], "2099-07-05");
 
@@ -170,7 +170,7 @@ async fn family_deposit_receive_lifecycle_touches_no_ledger() {
     // A deposit ending in the past is NOT auto-received, unlike 定期.
     let past = create_family_deposit(
         &app,
-        json!({ "holder": "爸爸", "label": "SC-9024", "principal": 300000,
+        json!({ "holder": "爸爸", "label": "SC-9024", "principal": 300_000,
                 "interest": 920.29, "end_date": "2026-01-05" }),
     )
     .await;
@@ -208,7 +208,7 @@ async fn family_holder_note_and_summary() {
 
     create_family_deposit(
         &app,
-        json!({ "holder": "媽媽", "principal": 100000, "interest": 500.0,
+        json!({ "holder": "媽媽", "principal": 100_000, "interest": 500.0,
                 "end_date": "2099-03-01" }),
     )
     .await;
@@ -258,7 +258,7 @@ async fn family_holder_note_and_summary() {
         .expect("媽媽 holder");
     assert_eq!(mum["note"], "AIA 人壽保險 B027033487 / 危疾保險");
     // Active principal counts only future end dates.
-    approx(&mum["active_principal"], 100000.0);
+    approx(&mum["active_principal"], 100_000.0);
     // Upcoming holds only the unreceived deposit.
     let upcoming = mum["upcoming"].as_array().expect("upcoming");
     assert_eq!(upcoming.len(), 1);
@@ -298,7 +298,7 @@ async fn family_deposits_do_not_touch_user_totals() {
     // Some baseline user data so the snapshots are non-trivial.
     create_deposit(
         &app,
-        json!({ "label": "SC-9632", "bank": "SC", "principal": 110000,
+        json!({ "label": "SC-9632", "bank": "SC", "principal": 110_000,
                 "interest": 993, "end_date": "2099-10-12" }),
     )
     .await;
@@ -316,7 +316,7 @@ async fn family_deposits_do_not_touch_user_totals() {
     let end_this_month = format!("{ym}-15");
     let deposit = create_family_deposit(
         &app,
-        json!({ "holder": "爸爸", "label": "SC-9024", "principal": 300000,
+        json!({ "holder": "爸爸", "label": "SC-9024", "principal": 300_000,
                 "interest": 920.29, "end_date": end_this_month }),
     )
     .await;

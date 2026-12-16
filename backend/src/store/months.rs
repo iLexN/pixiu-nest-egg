@@ -206,7 +206,7 @@ pub(crate) async fn dismissed_keys(
     Ok(keys.into_iter().collect())
 }
 
-/// The month_stats columns written by `insert_month`/`update_month`, plus the
+/// The `month_stats` columns written by `insert_month`/`update_month`, plus the
 /// row's key and audit timestamp.
 pub(crate) struct MonthFields<'a> {
     pub month_key: &'a str,
@@ -220,7 +220,7 @@ pub(crate) struct MonthFields<'a> {
     pub now: &'a str,
 }
 
-/// Insert a new month_stats row (the route computes the live snapshot first).
+/// Insert a new `month_stats` row (the route computes the live snapshot first).
 pub(crate) async fn insert_month(
     pool: &SqlitePool,
     fields: &MonthFields<'_>,
@@ -246,7 +246,7 @@ pub(crate) async fn insert_month(
     Ok(())
 }
 
-/// Update an existing month_stats row.
+/// Update an existing `month_stats` row.
 pub(crate) async fn update_month(
     pool: &SqlitePool,
     fields: &MonthFields<'_>,
@@ -293,7 +293,7 @@ pub(crate) async fn clear_dismissal(
     Ok(())
 }
 
-/// The month_items columns written by `insert_item` (`created_at` is stamped
+/// The `month_items` columns written by `insert_item` (`created_at` is stamped
 /// inside the function).
 pub(crate) struct MonthItemFields<'a> {
     pub month: &'a str,
@@ -305,7 +305,7 @@ pub(crate) struct MonthItemFields<'a> {
     pub note: Option<&'a str>,
 }
 
-/// The item's new id. A duplicate (month, auto_key) hits the partial unique
+/// The item's new id. A duplicate (month, `auto_key`) hits the partial unique
 /// index.
 pub(crate) async fn insert_item(
     conn: &mut sqlx::SqliteConnection,
@@ -319,7 +319,7 @@ pub(crate) async fn insert_item(
     .bind(fields.category)
     .bind(fields.label)
     .bind(fields.amount)
-    .bind(fields.exclude_from_living as i64)
+    .bind(i64::from(fields.exclude_from_living))
     .bind(fields.auto_key)
     .bind(fields.note)
     .bind(now_timestamp())
@@ -350,14 +350,33 @@ pub(crate) async fn item_row(pool: &SqlitePool, id: i64) -> Result<MonthItem, St
     row_to_item(&row)
 }
 
+/// Whether a month item counts toward 生活費: `Excluded` items (娛樂支出
+/// only) are left out of the living-spend rollups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LivingExclusion {
+    Included,
+    Excluded,
+}
+
+impl From<bool> for LivingExclusion {
+    /// `true` maps to `Excluded` — the `exclude_from_living` flag.
+    fn from(excluded: bool) -> Self {
+        if excluded {
+            Self::Excluded
+        } else {
+            Self::Included
+        }
+    }
+}
+
 pub(crate) async fn update_item(
     pool: &SqlitePool,
     id: i64,
     category: &str,
-    label: &Option<String>,
+    label: Option<&str>,
     amount: f64,
-    exclude_from_living: bool,
-    note: &Option<String>,
+    exclude_from_living: LivingExclusion,
+    note: Option<&str>,
 ) -> Result<(), StoreError> {
     sqlx::query(
         "UPDATE month_items SET category = ?, label = ?, amount = ?, \
@@ -366,7 +385,10 @@ pub(crate) async fn update_item(
     .bind(category)
     .bind(label)
     .bind(amount)
-    .bind(exclude_from_living as i64)
+    .bind(i64::from(matches!(
+        exclude_from_living,
+        LivingExclusion::Excluded
+    )))
     .bind(note)
     .bind(id)
     .execute(pool)

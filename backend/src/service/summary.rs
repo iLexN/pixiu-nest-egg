@@ -169,7 +169,10 @@ mod tests {
 
         build(&pool, Market::Hk).await.expect("build");
 
-        assert!(market_history_rows(&pool, "HK").await.is_empty());
+        assert_eq!(
+            market_history_rows(&pool, "HK").await,
+            Vec::<(String, f64, f64)>::new()
+        );
     }
 
     #[tokio::test]
@@ -233,7 +236,7 @@ mod tests {
 
         let max = response.max.expect("max");
         assert!(near(max.percent.unwrap(), 0.5));
-        assert!(near(max.amount, 500000.0));
+        assert!(near(max.amount, 500_000.0));
     }
 
     #[tokio::test]
@@ -245,7 +248,10 @@ mod tests {
         record_market(&pool, Market::Hk).await.expect("record");
         let response = build(&pool, Market::Hk).await.expect("build");
 
-        assert!(market_history_rows(&pool, "HK").await.is_empty());
+        assert_eq!(
+            market_history_rows(&pool, "HK").await,
+            Vec::<(String, f64, f64)>::new()
+        );
         assert!(response.last_month.is_none());
         assert!(response.max.is_none());
     }

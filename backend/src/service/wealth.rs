@@ -9,6 +9,7 @@ use crate::store::{StoreError, today};
 
 /// The Option-preserving reads `totals_input` collapses to `0.0` — the IBKR
 /// block reports each verbatim, so a missing row must stay `None`, not `0.0`.
+#[derive(Debug)]
 pub(crate) struct IbkrReads {
     pub us_market_value: Option<f64>,
     pub hkd_cash: Option<f64>,
@@ -106,6 +107,7 @@ pub async fn live_totals(pool: &SqlitePool) -> Result<LiveTotals, StoreError> {
 /// The read context the 總覽 and 預測 page builds share: what everything is
 /// worth now, the stored settings, and the month book with its live tail —
 /// loaded once so the pages stop restating the same preamble.
+#[derive(Debug)]
 pub struct LiveContext {
     pub input: LiveTotalsInput,
     pub totals: LiveTotals,

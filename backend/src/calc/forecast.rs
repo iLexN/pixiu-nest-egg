@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    InterestEvents, SuggestionDeposit, SuggestionIbkrTransfer, SuggestionTrade, in_month,
+    interest_components,
+};
 
 use chrono::Datelike;
 use serde::Serialize;
@@ -92,7 +95,7 @@ pub struct ForecastMonth {
     /// the month stat's breakdown, pending components DO count here at their
     /// expected figure; `received` marks confirmed ones.
     pub interest_components: Vec<InterestComponent>,
-    /// Row 34 繳費: −bill_amount on Jan/Apr/Jul/Oct, or Σ `bill` items when
+    /// Row 34 繳費: −`bill_amount` on Jan/Apr/Jul/Oct, or Σ `bill` items when
     /// any exist; absent otherwise.
     pub bill: Option<f64>,
     /// `true` exactly when `bill` is the recurring quarter-month default
@@ -105,7 +108,7 @@ pub struct ForecastMonth {
     pub cells: Vec<ForecastCell>,
     /// Row 35 TBC - 定期 end: Σ principal returning from earlier plans.
     pub deposit_return: f64,
-    /// Row 23 活期 = Σ(start..deposit_return) − deposit placements + trade
+    /// Row 23 活期 = `Σ(start..deposit_return)` − deposit placements + trade
     /// and IBKR transfer lines; absent while `start` is.
     pub cash: Option<f64>,
     /// Row 24 定期+SC: prior `locked` − finish − plans + placements − returns,
@@ -137,6 +140,7 @@ pub struct ForecastItemFacts<'a> {
 }
 
 /// The inputs `forecast_months` needs, resolved by the caller.
+#[derive(Debug)]
 pub struct ForecastInput<'a> {
     /// The window's first column — the current month.
     pub first_month: chrono::NaiveDate,
@@ -247,7 +251,7 @@ pub fn forecast_locked_anchor(
     )
 }
 
-/// sum() of an empty iterator is -0.0 — this collapses it to +0.0 so the
+/// `sum()` of an empty iterator is -0.0 — this collapses it to +0.0 so the
 /// UI never shows "-0.00".
 fn unsigned_zero(value: f64) -> f64 {
     value + 0.0
@@ -328,7 +332,11 @@ fn forecast_cells(
 /// nothing is stored except the items themselves. Each column's events are
 /// grouped once, and that grouping feeds the chained amounts, the cell's
 /// lines and the cell figure alike.
-pub fn forecast_grid(input: &ForecastInput) -> Vec<ForecastMonth> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "the column builder is one chained pass over the window; splitting it fragments the chain"
+)]
+pub fn forecast_grid(input: &ForecastInput<'_>) -> Vec<ForecastMonth> {
     let window: Vec<chrono::NaiveDate> = (0..FORECAST_MONTHS)
         .map(|offset| {
             input
@@ -338,10 +346,10 @@ pub fn forecast_grid(input: &ForecastInput) -> Vec<ForecastMonth> {
         })
         .collect();
     let in_window = |month: chrono::NaiveDate| {
-        month >= window[0] && month <= window[FORECAST_MONTHS as usize - 1]
+        month >= window[0] && month <= *window.last().expect("window is non-empty")
     };
 
-    let mut months = Vec::with_capacity(FORECAST_MONTHS as usize);
+    let mut months = Vec::with_capacity(window.len());
     let mut cash = input.start;
     let mut locked = Some(input.locked_base);
     for month in &window {
@@ -360,10 +368,10 @@ pub fn forecast_grid(input: &ForecastInput) -> Vec<ForecastMonth> {
                     ForecastItemKind::Interest => interest_items += item.item.amount,
                     ForecastItemKind::Bill => bill_items += item.item.amount,
                     ForecastItemKind::HsDeposit | ForecastItemKind::ScDeposit => {
-                        deposit_plans += item.item.amount
+                        deposit_plans += item.item.amount;
                     }
                     ForecastItemKind::Tax | ForecastItemKind::Stock | ForecastItemKind::Other => {
-                        plans += item.item.amount
+                        plans += item.item.amount;
                     }
                 }
             }
@@ -542,6 +550,7 @@ pub fn forecast_grid(input: &ForecastInput) -> Vec<ForecastMonth> {
 mod tests {
     use super::*;
     use crate::calc::test_helpers::*;
+    use crate::calc::{SuggestionReceipt, approx_eq};
 
     fn forecast_input<'a>(
         events: &'a InterestEvents,
@@ -634,7 +643,10 @@ mod tests {
     fn forecast_anchors_on_start_cash_and_chains() {
         let events = InterestEvents::default();
         let months = forecast_grid(&forecast_input(&events, &[]));
-        assert_eq!(months.len(), FORECAST_MONTHS as usize);
+        assert_eq!(
+            months.len(),
+            usize::try_from(FORECAST_MONTHS).expect("FORECAST_MONTHS fits usize")
+        );
         assert_eq!(months[0].month, "2026-09-01");
         assert_eq!(months[6].month, "2027-03-01");
 

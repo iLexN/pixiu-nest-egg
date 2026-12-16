@@ -35,12 +35,12 @@ async fn summary_recomputes_after_edit() {
     assert_eq!(status, StatusCode::OK);
     let row = &body["stocks"][0];
     approx(&row["shares_held"], 68000.0);
-    approx(&row["total_buy_cost"], 208746.64);
-    approx(&row["weighted_avg_buy_price"], 3.069803529);
-    approx(&row["market_value"], 401880.0);
-    approx(&row["unrealized_amount"], 193133.36);
-    approx(&row["unrealized_return"], 0.9252046404);
-    approx(&body["totals"]["buy_cost"], 208746.64);
+    approx(&row["total_buy_cost"], 208_746.64);
+    approx(&row["weighted_avg_buy_price"], 3.069_803_529);
+    approx(&row["market_value"], 401_880.0);
+    approx(&row["unrealized_amount"], 193_133.36);
+    approx(&row["unrealized_return"], 0.925_204_640_4);
+    approx(&body["totals"]["buy_cost"], 208_746.64);
     assert_eq!(body["sectors"][0]["sector"], "Banks - Diversified");
     assert!(
         body["average_price_definition"]
@@ -64,8 +64,8 @@ async fn summary_recomputes_after_edit() {
     let (_, body) = send(&app, "GET", "/api/summary?market=HK", None).await;
     let row = &body["stocks"][0];
     approx(&row["shares_held"], 58000.0);
-    approx(&row["total_buy_cost"], 208746.64);
-    approx(&row["weighted_avg_buy_price"], 3.5990800);
+    approx(&row["total_buy_cost"], 208_746.64);
+    approx(&row["weighted_avg_buy_price"], 3.599_080_0);
 }
 
 #[tokio::test]

@@ -7,7 +7,7 @@ use crate::calc::{
     dividend_variance, yield_on_cost, yield_on_price,
 };
 use crate::models::{Dividend, DividendStatus, Market, TradeType};
-use crate::store::{Credit, StoreError, now_timestamp, stored_date};
+use crate::store::{Credit, ReceivedFilter, SortOrder, StoreError, now_timestamp, stored_date};
 
 pub const DIVIDEND_SELECT: &str = "SELECT d.id, d.stock_id, s.market, s.code, d.pay_date, \
      d.per_share, d.shares_held, d.buy_cost, d.estimated_amount, d.received_amount, \
@@ -67,14 +67,14 @@ pub fn facts_of(dividend: &Dividend) -> Result<DividendFacts<'_>, StoreError> {
     })
 }
 
-/// `received`: Some(false) lists only pending rows, Some(true) only received.
+/// `received`: `Unreceived` lists only pending rows, `Received` only received.
 pub async fn list(
     pool: &SqlitePool,
     market: Option<Market>,
     stock_id: Option<i64>,
-    received: Option<bool>,
+    received: Option<ReceivedFilter>,
     year: Option<i32>,
-    descending: bool,
+    order: SortOrder,
 ) -> Result<Vec<Dividend>, StoreError> {
     let mut sql = DIVIDEND_SELECT.to_string();
     let mut conditions: Vec<&str> = Vec::new();
@@ -85,7 +85,7 @@ pub async fn list(
         conditions.push("d.stock_id = ?");
     }
     if let Some(received) = received {
-        if received {
+        if received == ReceivedFilter::Received {
             conditions.push("d.received_amount IS NOT NULL");
         } else {
             conditions.push("d.received_amount IS NULL");
@@ -98,10 +98,9 @@ pub async fn list(
         sql.push_str(" WHERE ");
         sql.push_str(&conditions.join(" AND "));
     }
-    sql.push_str(if descending {
-        " ORDER BY d.pay_date DESC, d.id DESC"
-    } else {
-        " ORDER BY d.pay_date ASC, d.id ASC"
+    sql.push_str(match order {
+        SortOrder::Desc => " ORDER BY d.pay_date DESC, d.id DESC",
+        SortOrder::Asc => " ORDER BY d.pay_date ASC, d.id ASC",
     });
 
     let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));

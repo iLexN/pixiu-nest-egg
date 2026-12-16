@@ -232,13 +232,14 @@ mod tests {
 
     #[tokio::test]
     async fn update_writes_and_cleans_the_hk_sold_pl_snapshot() {
-        let pool = crate::db::connect_memory().await.expect("memory db");
         async fn snapshot_count(pool: &SqlitePool) -> i64 {
             sqlx::query_scalar("SELECT COUNT(*) FROM year_snapshots WHERE year = 2025")
                 .fetch_one(pool)
                 .await
                 .expect("count")
         }
+
+        let pool = crate::db::connect_memory().await.expect("memory db");
 
         update(
             &pool,

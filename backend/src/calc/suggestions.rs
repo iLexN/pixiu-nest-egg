@@ -1,6 +1,10 @@
-use super::*;
+use super::{
+    SuggestionBond, aia_pay, bond_end, coupon, dep_end, dep_start, dividend, first_of_month, ibkr,
+    in_month, parse_month, pool_input, trade,
+};
 
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 
 use crate::models::{InterestComponent, MonthSuggestion, TradeType};
 
@@ -80,7 +84,7 @@ pub struct InterestEvents {
 }
 
 /// Every dated event the suggestion builder reads: the receipt trio plus
-/// the suggestion-only sources, the month's own pool_input, and the
+/// the suggestion-only sources, the month's own `pool_input`, and the
 /// USD→HKD rate.
 #[derive(Debug, Default)]
 pub struct SuggestionEvents {
@@ -94,7 +98,7 @@ pub struct SuggestionEvents {
     pub aia_payments: Vec<SuggestionAiaPayment>,
     /// Cash-moving IBKR transfers (the `ibkr:<id>` suggestion source).
     pub ibkr_transfers: Vec<SuggestionIbkrTransfer>,
-    /// The month row's own pool_input.
+    /// The month row's own `pool_input`.
     pub pool_input: f64,
     pub usd_hkd_rate: Option<f64>,
 }
@@ -115,11 +119,11 @@ pub fn suggestion_actions_enabled(month: &str, today: chrono::NaiveDate) -> bool
 /// builds its Candidate through `calc::candidates` — the same definitions
 /// the write paths record through `record_candidate`.
 /// `month` is 'YYYY-MM-01'.
-pub fn build_suggestions(
+pub fn build_suggestions<S: BuildHasher>(
     month: &str,
     events: &SuggestionEvents,
-    stored_keys: &HashSet<String>,
-    dismissed_keys: &HashSet<String>,
+    stored_keys: &HashSet<String, S>,
+    dismissed_keys: &HashSet<String, S>,
 ) -> Vec<MonthSuggestion> {
     let Some(month) = parse_month(month) else {
         return Vec::new();
@@ -235,9 +239,14 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+    use crate::calc::approx_eq;
     use crate::calc::test_helpers::*;
     use crate::models::MonthItemCategory;
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the fixture lists one of each event kind inline; splitting it scatters the scenario setup"
+    )]
     fn suggestion_events() -> SuggestionEvents {
         SuggestionEvents {
             interest: InterestEvents {
@@ -246,7 +255,7 @@ mod tests {
                         id: 1,
                         start_date: Some(ym("2026-10-05")),
                         end_date: ym("2027-04-05"),
-                        principal: 100000.0,
+                        principal: 100_000.0,
                         interest: 1200.0,
                         label: Some("SC-9632".to_string()),
                         received: false,
@@ -378,7 +387,7 @@ mod tests {
             .map(|suggestion| (suggestion.auto_key.as_str(), suggestion))
             .collect();
         // dep-start only exists for the deposit carrying a start_date.
-        assert!(approx_eq(by_key["dep-start:1"].amount, -100000.0));
+        assert!(approx_eq(by_key["dep-start:1"].amount, -100_000.0));
         assert!(!by_key.contains_key("dep-start:2"));
         assert!(approx_eq(by_key["dep-end:2"].amount, 50600.0));
         assert!(!by_key.contains_key("dep-end:1")); // ends in 2027-04

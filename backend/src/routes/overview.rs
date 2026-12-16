@@ -157,7 +157,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let mut conn = pool.acquire().await.unwrap();
         crate::store::settings::SettingsPatch {
-            goal1_amount: Some(Some(1550000.0)),
+            goal1_amount: Some(Some(1_550_000.0)),
             goal3_years: Some(Some(25.0)),
             ..Default::default()
         }
@@ -195,7 +195,7 @@ mod tests {
         .unwrap();
         let mut conn = pool.acquire().await.unwrap();
         crate::store::settings::SettingsPatch {
-            ibkr_reported_value: Some(Some(134232.01)),
+            ibkr_reported_value: Some(Some(134_232.01)),
             ..Default::default()
         }
         .apply(&mut conn)
@@ -204,7 +204,7 @@ mod tests {
         drop(conn);
         set_broker_cash(&pool, Currency::Hkd, 765.419).await;
         set_broker_cash(&pool, Currency::Usd, 1200.25).await;
-        crate::store::fx::set(&pool, Currency::Usd, 7.845135, "2026-01-05T00:00:00")
+        crate::store::fx::set(&pool, Currency::Usd, 7.845_135, "2026-01-05T00:00:00")
             .await
             .unwrap();
 
@@ -212,7 +212,7 @@ mod tests {
         // (0 stocks + 1200.25) × 7.845135 + 765.419
         assert!((block.computed_total_hkd.unwrap() - 10181.54).abs() < 0.01);
         assert!((block.net.unwrap() - 3232.01).abs() < 1e-6);
-        assert!((block.net_pct.unwrap() - 0.0246718).abs() < 1e-6);
+        assert!((block.net_pct.unwrap() - 0.024_671_8).abs() < 1e-6);
         assert!(block.vs_now_value.unwrap() < 0.0);
     }
 
@@ -234,7 +234,7 @@ mod tests {
         let _ = update_ibkr(
             State(state),
             Json(IbkrPatch {
-                now_value: Some(Some(134232.01)),
+                now_value: Some(Some(134_232.01)),
                 hkd_cash: Some(Some(765.42)),
                 usd_cash: Some(Some(1200.25)),
             }),

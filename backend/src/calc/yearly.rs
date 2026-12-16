@@ -1,6 +1,7 @@
-use super::*;
+use super::{DividendFacts, TradeFacts};
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 
 use chrono::Datelike;
 use serde::Serialize;
@@ -36,12 +37,12 @@ pub struct YearRow {
     /// 年末總市值: the snapshot value, the live total for the current year
     /// without a snapshot, or empty for a past year without one.
     pub market_value: Option<f64>,
-    /// 當年派息: Σ received_amount with pay_date in the year; pending
+    /// 當年派息: Σ `received_amount` with `pay_date` in the year; pending
     /// estimates are excluded.
     pub dividends: f64,
     /// 報酬率 1 = dividends ÷ cost; empty when cost is not positive.
     pub yield_on_cost: Option<f64>,
-    /// 報酬率 2 = dividends ÷ market_value; empty without a market value.
+    /// 報酬率 2 = dividends ÷ `market_value`; empty without a market value.
     pub yield_on_value: Option<f64>,
     /// 月均派息 = dividends ÷ 12.
     pub monthly_dividend: f64,
@@ -49,7 +50,7 @@ pub struct YearRow {
     /// empty for the first row or a zero prior year.
     pub dividend_yoy: Option<f64>,
     /// (cost − prior year's cost) ÷ prior year's cost — the sheet's
-    /// (F−F′)/F′ over the cumulative cost column; empty like dividend_yoy.
+    /// (F−F′)/F′ over the cumulative cost column; empty like `dividend_yoy`.
     pub invested_yoy: Option<f64>,
     /// 賣出損益: the year's realized sell P/L — the stored manual figure,
     /// absent while none is stored (SELL trades are not recorded).
@@ -62,10 +63,10 @@ pub struct YearRow {
 /// One market's yearly rows: from the earliest year with a trade, dividend
 /// or snapshot through `current_year`. `live_market_value` fills the current
 /// year's 總市值 when that year has no stored snapshot.
-pub fn yearly_rows(
+pub fn yearly_rows<S: BuildHasher>(
     trades: &[(chrono::NaiveDate, TradeFacts)],
     dividends: &[DividendFacts<'_>],
-    snapshots: &HashMap<i32, YearSnapshot>,
+    snapshots: &HashMap<i32, YearSnapshot, S>,
     live_market_value: Option<f64>,
     current_year: i32,
 ) -> Vec<YearRow> {
@@ -150,14 +151,15 @@ pub fn yearly_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calc::approx_eq;
     use crate::calc::test_helpers::*;
 
     #[test]
     fn yearly_rows_accumulate_cost_and_report_per_year_figures() {
         let trades = [
             dated_buy("2023-06-01", 100.0, 96523.15),
-            dated_buy("2024-03-01", 100.0, 242135.49),
-            dated_buy("2025-03-01", 100.0, 496006.18),
+            dated_buy("2024-03-01", 100.0, 242_135.49),
+            dated_buy("2025-03-01", 100.0, 496_006.18),
         ];
         let dividends = [
             dividend_fact("中國銀行", "2024-12-16", Some(20641.59)),
@@ -169,8 +171,8 @@ mod tests {
         assert!(approx_eq(rows[0].invested, 96523.15));
         assert!(approx_eq(rows[0].cost, 96523.15));
         // Cumulative 成本: each year adds its buys.
-        assert!(approx_eq(rows[1].cost, 338658.64));
-        assert!(approx_eq(rows[2].cost, 834664.82));
+        assert!(approx_eq(rows[1].cost, 338_658.64));
+        assert!(approx_eq(rows[2].cost, 834_664.82));
         assert!(approx_eq(rows[1].dividends, 20641.59));
         assert!(approx_eq(rows[2].monthly_dividend, 38209.27 / 12.0));
     }
@@ -199,8 +201,8 @@ mod tests {
     #[test]
     fn yearly_rows_first_year_has_no_yoy_and_past_years_have_no_value() {
         let trades = [
-            dated_buy("2024-01-01", 100.0, 300373.62),
-            dated_buy("2025-01-01", 100.0, 428635.41),
+            dated_buy("2024-01-01", 100.0, 300_373.62),
+            dated_buy("2025-01-01", 100.0, 428_635.41),
         ];
         let dividends = [
             dividend_fact("中國銀行", "2024-12-16", Some(20641.59)),
@@ -216,7 +218,7 @@ mod tests {
         assert_eq!(rows[0].yield_on_value, None);
         assert!(approx_eq(
             rows[0].yield_on_cost.unwrap(),
-            20641.59 / 300373.62
+            20641.59 / 300_373.62
         ));
         // No live total supplied: the current year's 總市值 stays empty too.
         assert_eq!(rows[1].market_value, None);
@@ -226,33 +228,33 @@ mod tests {
         ));
         assert!(approx_eq(
             rows[1].invested_yoy.unwrap(),
-            (729009.03 - 300373.62) / 300373.62
+            (729_009.03 - 300_373.62) / 300_373.62
         ));
     }
 
     #[test]
     fn yearly_rows_live_value_fills_current_year_and_snapshot_wins() {
-        let trades = [dated_buy("2024-01-01", 100.0, 300373.62)];
+        let trades = [dated_buy("2024-01-01", 100.0, 300_373.62)];
         let mut snapshots = HashMap::new();
-        snapshots.insert(2024, snapshot_year(None, Some(358800.34), Some(405850.0)));
-        snapshots.insert(2025, snapshot_year(Some(428635.41), None, None));
-        let rows = yearly_rows(&trades, &[], &snapshots, Some(1316299.0), 2025);
+        snapshots.insert(2024, snapshot_year(None, Some(358_800.34), Some(405_850.0)));
+        snapshots.insert(2025, snapshot_year(Some(428_635.41), None, None));
+        let rows = yearly_rows(&trades, &[], &snapshots, Some(1_316_299.0), 2025);
 
         assert_eq!(rows.len(), 2);
         // Frozen 2024: stored cost/value override the computed figures.
-        assert!(approx_eq(rows[0].cost, 358800.34));
-        assert_eq!(rows[0].market_value, Some(405850.0));
+        assert!(approx_eq(rows[0].cost, 358_800.34));
+        assert_eq!(rows[0].market_value, Some(405_850.0));
         assert!(rows[0].snapshot.is_some());
         // 2025: invested override applies; cost still computes cumulatively
         // (no 2025 trades, so it carries 2024's 300373.62), and the live
         // market value fills the current year's 總市值.
-        assert!(approx_eq(rows[1].invested, 428635.41));
-        assert!(approx_eq(rows[1].cost, 300373.62));
-        assert_eq!(rows[1].market_value, Some(1316299.0));
+        assert!(approx_eq(rows[1].invested, 428_635.41));
+        assert!(approx_eq(rows[1].cost, 300_373.62));
+        assert_eq!(rows[1].market_value, Some(1_316_299.0));
         // YoY uses the effective (override-aware) cost column.
         assert!(approx_eq(
             rows[1].invested_yoy.unwrap(),
-            (300373.62 - 358800.34) / 358800.34
+            (300_373.62 - 358_800.34) / 358_800.34
         ));
     }
 

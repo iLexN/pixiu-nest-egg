@@ -44,7 +44,7 @@ pub struct Bond {
     /// `MATURED` once the principal is 收訖'd (`received_at` set), whatever
     /// `maturity_date` is.
     pub status: BondStatus,
-    /// Earliest pay_date among this bond's non-received coupons.
+    /// Earliest `pay_date` among this bond's non-received coupons.
     pub next_pay_date: Option<String>,
 }
 
@@ -92,9 +92,9 @@ pub struct BondCoupon {
     pub credited_amount: Option<f64>,
     pub note: Option<String>,
     pub status: CouponStatus,
-    /// per_10k × bond principal ÷ 10000 (the sheet's interest column).
+    /// `per_10k` × bond principal ÷ 10000 (the sheet's interest column).
     pub expected: Option<f64>,
-    /// received_amount − expected when both are present.
+    /// `received_amount` − expected when both are present.
     pub variance: Option<f64>,
 }
 
@@ -126,7 +126,7 @@ pub struct BondCouponPatch {
     pub received_amount: Option<Option<f64>>,
     #[serde(default, deserialize_with = "nullable")]
     pub note: Option<Option<String>>,
-    /// On 收訖 (received_amount NULL → set), bank the amount into a cash
+    /// On 收訖 (`received_amount` NULL → set), bank the amount into a cash
     /// account. Defaults to on; only meaningful during the receipt transition.
     #[serde(default)]
     pub bank_in: Option<bool>,

@@ -7,7 +7,7 @@ use sqlx::SqlitePool;
 
 use crate::store::StoreError;
 
-pub async fn meta_get<'e, E>(exec: E, key: &str) -> Result<Option<String>, StoreError>
+pub(crate) async fn meta_get<'e, E>(exec: E, key: &str) -> Result<Option<String>, StoreError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
@@ -20,7 +20,11 @@ where
 }
 
 /// An empty note deletes the key rather than storing a blank row.
-pub async fn meta_put<'e, E>(exec: E, key: &str, value: Option<&str>) -> Result<(), StoreError>
+pub(crate) async fn meta_put<'e, E>(
+    exec: E,
+    key: &str,
+    value: Option<&str>,
+) -> Result<(), StoreError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
@@ -45,7 +49,7 @@ where
     Ok(())
 }
 
-pub async fn meta_f64<'e, E>(exec: E, key: &str) -> Result<Option<f64>, StoreError>
+pub(crate) async fn meta_f64<'e, E>(exec: E, key: &str) -> Result<Option<f64>, StoreError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
@@ -55,7 +59,7 @@ where
 }
 
 /// Keys matching a `LIKE` pattern, sorted — e.g. `family.note.%`.
-pub async fn keys_like(pool: &SqlitePool, pattern: &str) -> Result<Vec<String>, StoreError> {
+pub(crate) async fn keys_like(pool: &SqlitePool, pattern: &str) -> Result<Vec<String>, StoreError> {
     Ok(
         sqlx::query_scalar("SELECT key FROM app_meta WHERE key LIKE ? ORDER BY key")
             .bind(pattern)

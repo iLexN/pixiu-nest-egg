@@ -1230,7 +1230,7 @@ export interface components {
         AiaPolicy: {
             /**
              * Format: double
-             * @description (value_usd + withdrew_usd − premium_usd) ÷ premium_usd; absent at 0.
+             * @description (`value_usd` + `withdrew_usd` − `premium_usd`) ÷ `premium_usd`; absent at 0.
              */
             balance_pct: number | null;
             /** @description Not counted in the portfolio totals. */
@@ -1533,7 +1533,7 @@ export interface components {
             label: string;
             /** @description The sheet's `end` column. */
             maturity_date: string;
-            /** @description Earliest pay_date among this bond's non-received coupons. */
+            /** @description Earliest `pay_date` among this bond's non-received coupons. */
             next_pay_date: string | null;
             note: string | null;
             /** Format: double */
@@ -1575,7 +1575,7 @@ export interface components {
             credited_amount: number | null;
             /**
              * Format: double
-             * @description per_10k × bond principal ÷ 10000 (the sheet's interest column).
+             * @description `per_10k` × bond principal ÷ 10000 (the sheet's interest column).
              */
             expected: number | null;
             /** @description The sheet's 利息釐定日. */
@@ -1598,7 +1598,7 @@ export interface components {
             status: components["schemas"]["CouponStatus"];
             /**
              * Format: double
-             * @description received_amount − expected when both are present.
+             * @description `received_amount` − expected when both are present.
              */
             variance: number | null;
         };
@@ -1616,7 +1616,7 @@ export interface components {
             /** Format: double */
             annual_rate?: number | null;
             /**
-             * @description On 收訖 (received_amount NULL → set), bank the amount into a cash
+             * @description On 收訖 (`received_amount` NULL → set), bank the amount into a cash
              *     account. Defaults to on; only meaningful during the receipt transition.
              */
             bank_in?: boolean | null;
@@ -1659,7 +1659,7 @@ export interface components {
              */
             today: string;
             totals: components["schemas"]["BondTotals"];
-            /** @description Non-received coupons across active bonds, earliest pay_date first. */
+            /** @description Non-received coupons across active bonds, earliest `pay_date` first. */
             upcoming_coupons: components["schemas"]["UpcomingCoupon"][];
         };
         BondTotals: {
@@ -1869,12 +1869,12 @@ export interface components {
         Dividend: {
             /**
              * Format: double
-             * @description received_amount when present, else estimated_amount.
+             * @description `received_amount` when present, else `estimated_amount`.
              */
             amount: number | null;
             /**
              * Format: double
-             * @description 總買入成本 snapshot on or before pay_date (the sheet's L denominator).
+             * @description 總買入成本 snapshot on or before `pay_date` (the sheet's L denominator).
              */
             buy_cost: number | null;
             code: string;
@@ -1895,7 +1895,7 @@ export interface components {
             estimated_amount: number | null;
             /**
              * Format: double
-             * @description 派息 gross: received_amount + withholding_tax when both are present.
+             * @description 派息 gross: `received_amount` + `withholding_tax` when both are present.
              */
             gross_amount: number | null;
             /** Format: int64 */
@@ -1921,7 +1921,7 @@ export interface components {
             received_price: number | null;
             /**
              * Format: double
-             * @description 股數 snapshot: ΣBUY − ΣSELL shares on or before pay_date.
+             * @description 股數 snapshot: ΣBUY − ΣSELL shares on or before `pay_date`.
              */
             shares_held: number | null;
             status: components["schemas"]["DividendStatus"];
@@ -1929,7 +1929,7 @@ export interface components {
             stock_id: number;
             /**
              * Format: double
-             * @description received_amount − estimated_amount when both are present.
+             * @description `received_amount` − `estimated_amount` when both are present.
              */
             variance: number | null;
             /**
@@ -1939,19 +1939,19 @@ export interface components {
             withholding_tax: number | null;
             /**
              * Format: double
-             * @description amount ÷ buy_cost (the sheet's rate column).
+             * @description amount ÷ `buy_cost` (the sheet's rate column).
              */
             yield_on_cost: number | null;
             /**
              * Format: double
-             * @description amount ÷ (received_price × shares_held).
+             * @description amount ÷ (`received_price` × `shares_held`).
              */
             yield_on_price: number | null;
         };
         /**
          * @description Absent fields are left untouched; present fields are written, so `null`
-         *     clears an optional value. `refresh_snapshots` re-derives shares_held and
-         *     buy_cost from trades on or before the (possibly edited) pay_date.
+         *     clears an optional value. `refresh_snapshots` re-derives `shares_held` and
+         *     `buy_cost` from trades on or before the (possibly edited) `pay_date`.
          */
         DividendPatch: {
             /**
@@ -1960,7 +1960,7 @@ export interface components {
              */
             account_id?: number | null;
             /**
-             * @description On 收訖 (received_amount NULL → set), bank the amount: HK dividends go
+             * @description On 收訖 (`received_amount` NULL → set), bank the amount: HK dividends go
              *     to the default HKD account, US to the default USD (IBKR) account.
              *     Defaults to on; only meaningful during the receipt transition.
              */
@@ -1971,7 +1971,7 @@ export interface components {
             estimated_amount?: number | null;
             /**
              * Format: double
-             * @description Input-only 派息 gross; resolves to received_amount = gross − tax.
+             * @description Input-only 派息 gross; resolves to `received_amount` = gross − tax.
              */
             gross_amount?: number | null;
             note?: string | null;
@@ -2079,7 +2079,7 @@ export interface components {
         ExportMonth: {
             /**
              * Format: double
-             * @description Deposits ending this month (deposit_finish).
+             * @description Deposits ending this month (`deposit_finish`).
              */
             maturing_deposits_hkd: number;
             /** @description `YYYY-MM`. */
@@ -2265,7 +2265,7 @@ export interface components {
         ForecastMonth: {
             /**
              * Format: double
-             * @description Row 34 繳費: −bill_amount on Jan/Apr/Jul/Oct, or Σ `bill` items when
+             * @description Row 34 繳費: −`bill_amount` on Jan/Apr/Jul/Oct, or Σ `bill` items when
              *     any exist; absent otherwise.
              */
             bill: number | null;
@@ -2277,7 +2277,7 @@ export interface components {
             bill_from_default: boolean;
             /**
              * Format: double
-             * @description Row 23 活期 = Σ(start..deposit_return) − deposit placements + trade
+             * @description Row 23 活期 = `Σ(start..deposit_return)` − deposit placements + trade
              *     and IBKR transfer lines; absent while `start` is.
              */
             cash: number | null;
@@ -2467,7 +2467,7 @@ export interface components {
             eta: string | null;
             /**
              * Format: double
-             * @description K14/K20 = target − current_invest.
+             * @description K14/K20 = target − `current_invest`.
              */
             remain: number | null;
             /**
@@ -2477,7 +2477,7 @@ export interface components {
             target: number | null;
             /**
              * Format: double
-             * @description L14/L20 = remain ÷ saving_year.
+             * @description L14/L20 = remain ÷ `saving_year`.
              */
             years: number | null;
         };
@@ -2497,7 +2497,7 @@ export interface components {
         IbkrBlock: {
             /**
              * Format: double
-             * @description 美股!B7 = (stock_value_usd + usd_cash) × rate + hkd_cash — the figure
+             * @description 美股!B7 = (`stock_value_usd` + `usd_cash`) × rate + `hkd_cash` — the figure
              *     Overview!B9 links to.
              */
             computed_total_hkd: number | null;
@@ -2508,7 +2508,7 @@ export interface components {
             hkd_cash: number | null;
             /**
              * Format: double
-             * @description C1 = now_value − transferred_hkd; C2 = net ÷ transferred.
+             * @description C1 = `now_value` − `transferred_hkd`; C2 = net ÷ transferred.
              */
             net: number | null;
             /** Format: double */
@@ -2532,7 +2532,7 @@ export interface components {
             usd_cash: number | null;
             /**
              * Format: double
-             * @description computed_total_hkd − now_value: the FX-gap cross-check.
+             * @description `computed_total_hkd` − `now_value`: the FX-gap cross-check.
              */
             vs_now_value: number | null;
         };
@@ -2615,7 +2615,7 @@ export interface components {
         InvestTargetRow: {
             /**
              * Format: double
-             * @description N column: invested YoY for completed years; target vs last invested
+             * @description N column: invested `YoY` for completed years; target vs last invested
              *     for the current year.
              */
             growth: number | null;
@@ -2723,7 +2723,7 @@ export interface components {
             semi_liquid_total_hkd: number;
             /**
              * Format: double
-             * @description H1 流動資產 — identical to the overview's liquid_assets.
+             * @description H1 流動資產 — identical to the overview's `liquid_assets`.
              */
             total_liquid_assets_hkd: number;
             /**
@@ -2835,7 +2835,7 @@ export interface components {
             net_percent: number | null;
             /**
              * Format: double
-             * @description (market_value − net_invested_priced) ÷ net_invested_priced;
+             * @description (`market_value` − `net_invested_priced`) ÷ `net_invested_priced`;
              *     empty when nothing is priced or the denominator is 0.
              */
             real_total_return: number | null;
@@ -2848,12 +2848,12 @@ export interface components {
         MoneyMaster: {
             /**
              * Format: double
-             * @description M31 = saved ÷ month_now.
+             * @description M31 = saved ÷ `month_now`.
              */
             avg_per_month: number | null;
             /**
              * Format: double
-             * @description K35 = salary − coming_save; may exceed salary while coming_save < 0.
+             * @description K35 = salary − `coming_save`; may exceed salary while `coming_save` < 0.
              */
             can_use: number | null;
             /**
@@ -2875,7 +2875,7 @@ export interface components {
             months_left: number | null;
             /**
              * Format: double
-             * @description M33 = saved_progress − time_progress.
+             * @description M33 = `saved_progress` − `time_progress`.
              */
             progress_gap: number | null;
             /**
@@ -2885,7 +2885,7 @@ export interface components {
             saved: number | null;
             /**
              * Format: double
-             * @description L33 = saved ÷ target_amount.
+             * @description L33 = saved ÷ `target_amount`.
              */
             saved_progress: number | null;
             /** @description `money_master.start_date` — the challenge start `YYYY-MM-DD`. */
@@ -2899,12 +2899,12 @@ export interface components {
             target_months: number | null;
             /**
              * Format: double
-             * @description K33 = month_now ÷ target_months.
+             * @description K33 = `month_now` ÷ `target_months`.
              */
             time_progress: number | null;
             /**
              * Format: double
-             * @description N31 = avg_per_month × 12.
+             * @description N31 = `avg_per_month` × 12.
              */
             yearly_rate: number | null;
         };
@@ -2976,7 +2976,7 @@ export interface components {
             interest_avg: number | null;
             /**
              * Format: double
-             * @description AVERAGE of liquid_change (流動資產 Changed) over months that have it.
+             * @description AVERAGE of `liquid_change` (流動資產 Changed) over months that have it.
              */
             liquid_change_avg: number | null;
             /**
@@ -2986,7 +2986,7 @@ export interface components {
             saved_avg: number | null;
             /**
              * Format: double
-             * @description AVERAGE of total_change over months that have it.
+             * @description AVERAGE of `total_change` over months that have it.
              */
             total_change_avg: number | null;
         };
@@ -3006,7 +3006,7 @@ export interface components {
             created_at: string;
             /**
              * Format: double
-             * @description H 月尾(出糧前): the stored override, else next row's start_cash −
+             * @description H 月尾(出糧前): the stored override, else next row's `start_cash` −
              *     salary; absent on the latest row.
              */
             end_cash: number | null;
@@ -3023,7 +3023,7 @@ export interface components {
             entertainment_sum: number;
             /**
              * Format: double
-             * @description Σ extra_spend items (I − J on the sheet).
+             * @description Σ `extra_spend` items (I − J on the sheet).
              */
             extra_spend_sum: number;
             /**
@@ -3045,23 +3045,23 @@ export interface components {
             liquid_assets_live: boolean;
             /**
              * Format: double
-             * @description E Changed: next row's liquid_assets − this row's.
+             * @description E Changed: next row's `liquid_assets` − this row's.
              */
             liquid_change: number | null;
             /**
              * Format: double
-             * @description J 生活支出: month_spend − Σextra_spend − Σ flagged entertainment.
+             * @description J 生活支出: `month_spend` − `Σextra_spend` − Σ flagged entertainment.
              */
             living_spend: number | null;
             /**
              * Format: double
-             * @description Sheet column K: `(J − J a year earlier) / J` — YoY living-spend change.
+             * @description Sheet column K: `(J − J a year earlier) / J` — `YoY` living-spend change.
              */
             living_yoy: number | null;
             month: string;
             /**
              * Format: double
-             * @description I 月支出: start_cash + Σadjustment − end_cash.
+             * @description I 月支出: `start_cash` + Σadjustment − `end_cash`.
              */
             month_spend: number | null;
             note: string | null;
@@ -3077,7 +3077,7 @@ export interface components {
             salary: number | null;
             /**
              * Format: double
-             * @description L 存: salary − month_spend + Σincome.
+             * @description L 存: salary − `month_spend` + Σincome.
              */
             saved: number | null;
             /**
@@ -3094,7 +3094,7 @@ export interface components {
             total_assets_live: boolean;
             /**
              * Format: double
-             * @description C Changed: next row's total_assets − this row's.
+             * @description C Changed: next row's `total_assets` − this row's.
              */
             total_change: number | null;
             updated_at: string;
@@ -3161,7 +3161,7 @@ export interface components {
         /**
          * @description One year's aggregate row (the sheet's rows 2–4). Sums and averages are
          *     absent while no month of the year has the underlying figure; the scalar
-         *     columns (interest/entertainment/pool_input) always sum.
+         *     columns (`interest/entertainment/pool_input`) always sum.
          */
         MonthYearSummary: {
             /**
@@ -3171,7 +3171,7 @@ export interface components {
             entertainment_sum: number;
             /**
              * Format: double
-             * @description 平均回報: interest_sum ÷ months that carry a value — the sheet's
+             * @description 平均回報: `interest_sum` ÷ months that carry a value — the sheet's
              *     `AVERAGE(N…)` skips empty N cells, so a stored row only counts when it
              *     has a 月初 (`start_cash`) or a nonzero 利息.
              */
@@ -3190,7 +3190,7 @@ export interface components {
             months: number;
             /**
              * Format: double
-             * @description 投資純利: interest_sum + the year's HK sold P/L (`'港股'!D32`-style
+             * @description 投資純利: `interest_sum` + the year's HK sold P/L (`'港股'!D32`-style
              *     figure the app does not compute yet); absent while the year has no
              *     sold-P/L entry.
              */
@@ -3202,12 +3202,12 @@ export interface components {
             pool_balance: number;
             /**
              * Format: double
-             * @description Pool income: interest_sum × the year's rate (0 without one).
+             * @description Pool income: `interest_sum` × the year's rate (0 without one).
              */
             pool_income: number;
             /**
              * Format: double
-             * @description Irene + 開心 Pool: Σ pool_input.
+             * @description Irene + 開心 Pool: Σ `pool_input`.
              */
             pool_input_sum: number;
             /**
@@ -3217,7 +3217,7 @@ export interface components {
             spend_avg: number | null;
             /**
              * Format: double
-             * @description 支出: Σ month_spend.
+             * @description 支出: Σ `month_spend`.
              */
             spend_sum: number | null;
             /**
@@ -3227,7 +3227,7 @@ export interface components {
             total_change_avg: number | null;
             /**
              * Format: double
-             * @description 總數+: Σ total_change.
+             * @description 總數+: Σ `total_change`.
              */
             total_change_sum: number | null;
             /** Format: int32 */
@@ -3450,7 +3450,7 @@ export interface components {
             per_share?: number | null;
             /**
              * Format: double
-             * @description Snapshot overrides; derived from trades <= pay_date when absent.
+             * @description Snapshot overrides; derived from trades <= `pay_date` when absent.
              */
             shares_held?: number | null;
             /**
@@ -3591,7 +3591,7 @@ export interface components {
             note: string | null;
             /**
              * Format: double
-             * @description amount ÷ assets_sum.
+             * @description amount ÷ `assets_sum`.
              */
             share: number | null;
         };
@@ -3680,7 +3680,7 @@ export interface components {
             liquid_assets: number;
             /**
              * Format: double
-             * @description J1 = liquid_assets ÷ (salary × 100); absent without a salary.
+             * @description J1 = `liquid_assets` ÷ (salary × 100); absent without a salary.
              */
             liquid_ratio: number | null;
             /** @description J3:K7. */
@@ -3707,7 +3707,7 @@ export interface components {
             today: string;
             /**
              * Format: double
-             * @description B1 總數 = assets_sum + 半流動資金.
+             * @description B1 總數 = `assets_sum` + 半流動資金.
              */
             total_assets: number;
         };
@@ -3725,16 +3725,16 @@ export interface components {
             /** Format: int32 */
             year: number;
         };
-        /** @description The all-years 開心Pool contribution totals behind the HappyPool page. */
+        /** @description The all-years 開心Pool contribution totals behind the `HappyPool` page. */
         PoolTotals: {
             /**
              * Format: double
-             * @description (ilex_input + irene_input) ÷ active years.
+             * @description (`ilex_input` + `irene_input`) ÷ active years.
              */
             avg_input: number;
             /**
              * Format: double
-             * @description Σ 娛樂支出 ÷ active years (a year with any pool income, pool_input or
+             * @description Σ 娛樂支出 ÷ active years (a year with any pool income, `pool_input` or
              *     娛樂支出 counts, including the in-progress one).
              */
             avg_spend: number;
@@ -3745,12 +3745,12 @@ export interface components {
             ilex_input: number;
             /**
              * Format: double
-             * @description Irene: Σ pool_input.
+             * @description Irene: Σ `pool_input`.
              */
             irene_input: number;
             /**
              * Format: double
-             * @description ilex_input ÷ 2 − irene_input (may be negative).
+             * @description `ilex_input` ÷ 2 − `irene_input` (may be negative).
              */
             irene_payable: number;
         };
@@ -3907,12 +3907,12 @@ export interface components {
             share: number | null;
             /**
              * Format: double
-             * @description 半流動資金 (B14) = deposits + cash_sum.
+             * @description 半流動資金 (B14) = deposits + `cash_sum`.
              */
             total: number;
             /**
              * Format: double
-             * @description C14 = total − `overview.semi_liquid_target` × liquid_assets (25%
+             * @description C14 = total − `overview.semi_liquid_target` × `liquid_assets` (25%
              *     while unset).
              */
             vs_quarter_liquid: number;
@@ -4094,7 +4094,7 @@ export interface components {
             interest: number | null;
             /**
              * Format: double
-             * @description H6 生活預算 = ROUNDUP(living_spend × 1.05, −2).
+             * @description H6 生活預算 = ROUNDUP(`living_spend` × 1.05, −2).
              */
             living_budget: number | null;
             /**
@@ -4182,7 +4182,7 @@ export interface components {
             deposit_overridden: boolean;
             /**
              * Format: double
-             * @description 定期: principal and interest of deposits whose end_date is in the
+             * @description 定期: principal and interest of deposits whose `end_date` is in the
              *     year and not after today (the sheet's `End` filter) — the stored
              *     overrides win where set.
              */
@@ -4213,7 +4213,7 @@ export interface components {
             income_value_rate: number | null;
             /**
              * Format: double
-             * @description The L-column YoY on 收入.
+             * @description The L-column `YoY` on 收入.
              */
             income_yoy: number | null;
             /**
@@ -4248,7 +4248,7 @@ export interface components {
             stock_rate: number | null;
             /**
              * Format: double
-             * @description dividends ÷ now_value.
+             * @description dividends ÷ `now_value`.
              */
             stock_value_rate: number | null;
             /**
@@ -4264,7 +4264,7 @@ export interface components {
             us_stock_cost: number | null;
             /**
              * Format: double
-             * @description us_stock_cost × the stored USD→HKD rate — the cell's HKD sub-line;
+             * @description `us_stock_cost` × the stored USD→HKD rate — the cell's HKD sub-line;
              *     absent while the USD figure or the rate is missing.
              */
             us_stock_cost_hkd: number | null;
@@ -4274,17 +4274,17 @@ export interface components {
             us_stock_now_value: number | null;
             /**
              * Format: double
-             * @description us_stock_now_value × the stored USD→HKD rate.
+             * @description `us_stock_now_value` × the stored USD→HKD rate.
              */
             us_stock_now_value_hkd: number | null;
             /**
              * Format: double
-             * @description us_stock_dividends ÷ us_stock_cost.
+             * @description `us_stock_dividends` ÷ `us_stock_cost`.
              */
             us_stock_rate: number | null;
             /**
              * Format: double
-             * @description us_stock_dividends ÷ us_stock_now_value.
+             * @description `us_stock_dividends` ÷ `us_stock_now_value`.
              */
             us_stock_value_rate: number | null;
         };
@@ -4302,12 +4302,12 @@ export interface components {
             interest_avg: number;
             /**
              * Format: double
-             * @description The G-column YoY deltas on 平均回報 and invested.
+             * @description The G-column `YoY` deltas on 平均回報 and invested.
              */
             interest_avg_yoy: number | null;
             /**
              * Format: double
-             * @description invested: HK net invested + the year's IBKR 轉入 + invested_adjustment;
+             * @description invested: HK net invested + the year's IBKR 轉入 + `invested_adjustment`;
              *     absent while none of the three exists.
              */
             invested: number | null;
@@ -4320,12 +4320,12 @@ export interface components {
             invested_yoy: number | null;
             /**
              * Format: double
-             * @description Irene + 開心 Pool: Σ pool_input.
+             * @description Irene + 開心 Pool: Σ `pool_input`.
              */
             irene_pool: number;
             /**
              * Format: double
-             * @description 投資純利: interest + sold_pl; absent without sold_pl.
+             * @description 投資純利: interest + `sold_pl`; absent without `sold_pl`.
              */
             net_investment: number | null;
             /**
@@ -4336,7 +4336,7 @@ export interface components {
             raise: number | null;
             /**
              * Format: double
-             * @description 投資P/L: the year's stored HK sold_pl; absent while none is stored.
+             * @description 投資P/L: the year's stored HK `sold_pl`; absent while none is stored.
              */
             sold_pl: number | null;
             /**
@@ -4346,35 +4346,35 @@ export interface components {
             transferred: number | null;
             /**
              * Format: double
-             * @description 美股P/L: the year's stored US sold_pl (USD, display-only); absent
-             *     while none is stored. Never feeds net_investment.
+             * @description 美股P/L: the year's stored US `sold_pl` (USD, display-only); absent
+             *     while none is stored. Never feeds `net_investment`.
              */
             us_sold_pl: number | null;
         };
         /**
          * @description The sheet's A–D ledger group for one year: the Month Stat yearly block
          *     re-averaged the sheet's way (`=C/12` flat, not AVERAGE over the months
-         *     present) plus the 開心Pool trio and the D-column YoY deltas.
+         *     present) plus the 開心Pool trio and the D-column `YoY` deltas.
          */
         YearReviewLedger: {
             /**
              * Format: double
-             * @description 總數+: Σ total_change.
+             * @description 總數+: Σ `total_change`.
              */
             asset_gain: number | null;
             /**
              * Format: double
-             * @description 平均總數+: asset_gain ÷ 12.
+             * @description 平均總數+: `asset_gain` ÷ 12.
              */
             asset_gain_avg: number | null;
             /**
              * Format: double
-             * @description The D-column YoY deltas; absent without a usable prior row.
+             * @description The D-column `YoY` deltas; absent without a usable prior row.
              */
             asset_gain_yoy: number | null;
             /**
              * Format: double
-             * @description 生活平均支出: mean living_spend.
+             * @description 生活平均支出: mean `living_spend`.
              */
             living_avg: number | null;
             /** Format: double */
@@ -4398,7 +4398,7 @@ export interface components {
             pool_spend: number;
             /**
              * Format: double
-             * @description 支出: Σ month_spend.
+             * @description 支出: Σ `month_spend`.
              */
             spend: number | null;
             /**
@@ -4485,7 +4485,7 @@ export interface components {
             years: components["schemas"]["YearReviewRow"][];
         };
         /**
-         * @description One row of the 年結 → 回顧 page: the YearInReview sheet's three groups for
+         * @description One row of the 年結 → 回顧 page: the `YearInReview` sheet's three groups for
          *     one year, plus the stored record behind the manual/overridden cells.
          */
         YearReviewRow: {
@@ -4522,7 +4522,7 @@ export interface components {
             dividend_yoy: number | null;
             /**
              * Format: double
-             * @description 當年派息: Σ received_amount with pay_date in the year; pending
+             * @description 當年派息: Σ `received_amount` with `pay_date` in the year; pending
              *     estimates are excluded.
              */
             dividends: number;
@@ -4535,7 +4535,7 @@ export interface components {
             /**
              * Format: double
              * @description (cost − prior year's cost) ÷ prior year's cost — the sheet's
-             *     (F−F′)/F′ over the cumulative cost column; empty like dividend_yoy.
+             *     (F−F′)/F′ over the cumulative cost column; empty like `dividend_yoy`.
              */
             invested_yoy: number | null;
             /**
@@ -4565,7 +4565,7 @@ export interface components {
             yield_on_cost: number | null;
             /**
              * Format: double
-             * @description 報酬率 2 = dividends ÷ market_value; empty without a market value.
+             * @description 報酬率 2 = dividends ÷ `market_value`; empty without a market value.
              */
             yield_on_value: number | null;
         };

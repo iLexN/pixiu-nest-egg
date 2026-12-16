@@ -4,7 +4,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::calc::{SuggestionTrade, TradeFacts, ValidatedTrade, unit_price_incl_fee};
 use crate::models::{InputMode, Market, Trade, TradeType};
-use crate::store::{StoreError, now_timestamp, stored_date};
+use crate::store::{SortOrder, StoreError, now_timestamp, stored_date};
 
 pub const TRADE_SELECT: &str = "SELECT t.id, t.stock_id, s.market, s.code, t.trade_type, \
      t.trade_date, t.shares, t.unit_price, t.fee, t.total, t.input_mode, t.note \
@@ -45,7 +45,7 @@ pub async fn list(
     code: Option<&str>,
     from: Option<&str>,
     to: Option<&str>,
-    descending: bool,
+    order: SortOrder,
 ) -> Result<Vec<Trade>, StoreError> {
     let mut sql = TRADE_SELECT.to_string();
     let mut conditions: Vec<&str> = Vec::new();
@@ -68,10 +68,9 @@ pub async fn list(
         sql.push_str(" WHERE ");
         sql.push_str(&conditions.join(" AND "));
     }
-    sql.push_str(if descending {
-        " ORDER BY t.trade_date DESC, t.id DESC"
-    } else {
-        " ORDER BY t.trade_date ASC, t.id ASC"
+    sql.push_str(match order {
+        SortOrder::Desc => " ORDER BY t.trade_date DESC, t.id DESC",
+        SortOrder::Asc => " ORDER BY t.trade_date ASC, t.id ASC",
     });
 
     let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));

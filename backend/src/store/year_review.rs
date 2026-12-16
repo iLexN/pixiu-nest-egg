@@ -73,6 +73,7 @@ pub async fn delete_record(conn: &mut sqlx::SqliteConnection, year: i32) -> Resu
 
 /// The year's stored manual figures written by `upsert_record` (`updated_at`
 /// is stamped inside the function).
+#[derive(Debug)]
 pub struct YearReviewFields {
     pub year: i32,
     pub income: Option<f64>,

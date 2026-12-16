@@ -1,4 +1,4 @@
-use super::*;
+use super::FieldError;
 
 use crate::models::CouponStatus;
 
@@ -21,7 +21,7 @@ pub struct ValidatedBond {
 }
 
 /// Validate user input for a bond record.
-pub fn validate_bond(input: BondInput<'_>) -> Result<ValidatedBond, Vec<FieldError>> {
+pub fn validate_bond(input: &BondInput<'_>) -> Result<ValidatedBond, Vec<FieldError>> {
     let mut errors = Vec::new();
 
     let label = input.label.trim();
@@ -79,7 +79,7 @@ pub struct ValidatedCoupon {
 
 /// Validate user input for a coupon record. `annual_rate`/`per_10k` may both
 /// be absent — that is the sheet's 待定 (rate not yet fixed).
-pub fn validate_coupon(input: CouponInput<'_>) -> Result<ValidatedCoupon, Vec<FieldError>> {
+pub fn validate_coupon(input: &CouponInput<'_>) -> Result<ValidatedCoupon, Vec<FieldError>> {
     let mut errors = Vec::new();
 
     if chrono::NaiveDate::parse_from_str(input.pay_date, "%Y-%m-%d").is_err() {
@@ -174,6 +174,7 @@ pub fn coupon_variance(received_amount: Option<f64>, expected: Option<f64>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calc::approx_eq;
 
     #[test]
     fn bond_active_until_principal_received() {
@@ -237,7 +238,7 @@ mod tests {
 
     #[test]
     fn validate_bond_rejects_bad_input() {
-        let good = validate_bond(BondInput {
+        let good = validate_bond(&BondInput {
             label: "silver bond",
             issue_no: Some("03GB2710R"),
             principal: 50000.0,
@@ -253,7 +254,7 @@ mod tests {
             ("silver bond", 50000.0, "23/10/2027"),
         ] {
             assert!(
-                validate_bond(BondInput {
+                validate_bond(&BondInput {
                     label,
                     issue_no: None,
                     principal,
@@ -268,7 +269,7 @@ mod tests {
     #[test]
     fn validate_coupon_allows_unfixed_and_rejects_bad_input() {
         // 待定 coupon: no rate, no per-10k — still valid.
-        let unfixed = validate_coupon(CouponInput {
+        let unfixed = validate_coupon(&CouponInput {
             pay_date: "2027-10-23",
             fixing_date: None,
             annual_rate: None,
@@ -279,7 +280,7 @@ mod tests {
         assert_eq!(unfixed.annual_rate, None);
 
         assert!(
-            validate_coupon(CouponInput {
+            validate_coupon(&CouponInput {
                 pay_date: "not-a-date",
                 fixing_date: None,
                 annual_rate: None,
@@ -289,7 +290,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            validate_coupon(CouponInput {
+            validate_coupon(&CouponInput {
                 pay_date: "2027-10-23",
                 fixing_date: Some("bad"),
                 annual_rate: None,
@@ -299,7 +300,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            validate_coupon(CouponInput {
+            validate_coupon(&CouponInput {
                 pay_date: "2027-10-23",
                 fixing_date: None,
                 annual_rate: Some(1.5),
@@ -309,7 +310,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            validate_coupon(CouponInput {
+            validate_coupon(&CouponInput {
                 pay_date: "2027-10-23",
                 fixing_date: None,
                 annual_rate: None,

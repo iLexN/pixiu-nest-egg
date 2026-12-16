@@ -1,6 +1,10 @@
-use super::*;
+use super::{
+    DepositFacts, MonthDerived, MonthItemFacts, MonthStatRow, MonthYearSummary, ToF64, YearRow,
+    month_derived,
+};
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::BuildHasher;
 
 use chrono::Datelike;
 use serde::Serialize;
@@ -42,24 +46,24 @@ pub struct BondYearFacts {
     /// start date). Falls back to the maturity year.
     pub first_coupon_year: Option<i32>,
     pub maturity_date: chrono::NaiveDate,
-    /// (pay year, received_amount) of the received coupons.
+    /// (pay year, `received_amount`) of the received coupons.
     pub received: Vec<(i32, f64)>,
 }
 
 /// The sheet's A–D ledger group for one year: the Month Stat yearly block
 /// re-averaged the sheet's way (`=C/12` flat, not AVERAGE over the months
-/// present) plus the 開心Pool trio and the D-column YoY deltas.
+/// present) plus the 開心Pool trio and the D-column `YoY` deltas.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, ToSchema)]
 pub struct YearReviewLedger {
-    /// 總數+: Σ total_change.
+    /// 總數+: Σ `total_change`.
     pub asset_gain: Option<f64>,
-    /// 平均總數+: asset_gain ÷ 12.
+    /// 平均總數+: `asset_gain` ÷ 12.
     pub asset_gain_avg: Option<f64>,
-    /// 支出: Σ month_spend.
+    /// 支出: Σ `month_spend`.
     pub spend: Option<f64>,
     /// 平均支出: spend ÷ 12.
     pub spend_avg: Option<f64>,
-    /// 生活平均支出: mean living_spend.
+    /// 生活平均支出: mean `living_spend`.
     pub living_avg: Option<f64>,
     /// 開心 Pool 收入: Σ interest × the year's pool rate.
     pub pool_income: f64,
@@ -67,7 +71,7 @@ pub struct YearReviewLedger {
     pub pool_spend: f64,
     /// 開心 Pool 結餘: the chained closing balance.
     pub pool_balance: f64,
-    /// The D-column YoY deltas; absent without a usable prior row.
+    /// The D-column `YoY` deltas; absent without a usable prior row.
     pub asset_gain_yoy: Option<f64>,
     pub spend_yoy: Option<f64>,
     pub living_yoy: Option<f64>,
@@ -81,26 +85,26 @@ pub struct YearReviewInvestment {
     pub interest: f64,
     /// 平均回報: interest ÷ 12 flat (the sheet's `=F/12`).
     pub interest_avg: f64,
-    /// 投資P/L: the year's stored HK sold_pl; absent while none is stored.
+    /// 投資P/L: the year's stored HK `sold_pl`; absent while none is stored.
     pub sold_pl: Option<f64>,
-    /// 投資純利: interest + sold_pl; absent without sold_pl.
+    /// 投資純利: interest + `sold_pl`; absent without `sold_pl`.
     pub net_investment: Option<f64>,
     /// IBKR 轉入: Σ the year's `ibkr_transfers`; absent while none.
     pub transferred: Option<f64>,
-    /// invested: HK net invested + the year's IBKR 轉入 + invested_adjustment;
+    /// invested: HK net invested + the year's IBKR 轉入 + `invested_adjustment`;
     /// absent while none of the three exists.
     pub invested: Option<f64>,
     /// invested %: invested ÷ (income + interest); absent without income.
     pub invested_pct: Option<f64>,
-    /// 美股P/L: the year's stored US sold_pl (USD, display-only); absent
-    /// while none is stored. Never feeds net_investment.
+    /// 美股P/L: the year's stored US `sold_pl` (USD, display-only); absent
+    /// while none is stored. Never feeds `net_investment`.
     pub us_sold_pl: Option<f64>,
-    /// Irene + 開心 Pool: Σ pool_input.
+    /// Irene + 開心 Pool: Σ `pool_input`.
     pub irene_pool: f64,
     /// 月薪增幅: the stored `raise` override, else the salary-derived figure;
     /// absent while neither exists. Feeds the Overview 投資目標 target.
     pub raise: Option<f64>,
-    /// The G-column YoY deltas on 平均回報 and invested.
+    /// The G-column `YoY` deltas on 平均回報 and invested.
     pub interest_avg_yoy: Option<f64>,
     pub invested_yoy: Option<f64>,
 }
@@ -122,23 +126,23 @@ pub struct YearReviewAssets {
     /// dividends ÷ cost.
     pub stock_rate: Option<f64>,
     pub stock_now_value: Option<f64>,
-    /// dividends ÷ now_value.
+    /// dividends ÷ `now_value`.
     pub stock_value_rate: Option<f64>,
     /// 美股 (USD figures, not HKD-converted): the same five figures derived
     /// from the US yearly table. Only the blended 回報率 convert them.
     pub us_stock_cost: Option<f64>,
     pub us_stock_dividends: Option<f64>,
-    /// us_stock_dividends ÷ us_stock_cost.
+    /// `us_stock_dividends` ÷ `us_stock_cost`.
     pub us_stock_rate: Option<f64>,
     pub us_stock_now_value: Option<f64>,
-    /// us_stock_dividends ÷ us_stock_now_value.
+    /// `us_stock_dividends` ÷ `us_stock_now_value`.
     pub us_stock_value_rate: Option<f64>,
-    /// us_stock_cost × the stored USD→HKD rate — the cell's HKD sub-line;
+    /// `us_stock_cost` × the stored USD→HKD rate — the cell's HKD sub-line;
     /// absent while the USD figure or the rate is missing.
     pub us_stock_cost_hkd: Option<f64>,
-    /// us_stock_now_value × the stored USD→HKD rate.
+    /// `us_stock_now_value` × the stored USD→HKD rate.
     pub us_stock_now_value_hkd: Option<f64>,
-    /// 定期: principal and interest of deposits whose end_date is in the
+    /// 定期: principal and interest of deposits whose `end_date` is in the
     /// year and not after today (the sheet's `End` filter) — the stored
     /// overrides win where set.
     pub deposit_principal: Option<f64>,
@@ -157,7 +161,7 @@ pub struct YearReviewAssets {
     pub income: Option<f64>,
     /// 收入 ÷ 12.
     pub income_avg: Option<f64>,
-    /// The L-column YoY on 收入.
+    /// The L-column `YoY` on 收入.
     pub income_yoy: Option<f64>,
     /// 存: income − spend.
     pub saved: Option<f64>,
@@ -170,7 +174,7 @@ pub struct YearReviewAssets {
     pub deposit_overridden: bool,
 }
 
-/// One row of the 年結 → 回顧 page: the YearInReview sheet's three groups for
+/// One row of the 年結 → 回顧 page: the `YearInReview` sheet's three groups for
 /// one year, plus the stored record behind the manual/overridden cells.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, ToSchema)]
 pub struct YearReviewRow {
@@ -224,7 +228,7 @@ fn bond_year_principal(bonds: &[BondYearFacts], year: i32) -> Option<f64> {
     (principal != 0.0).then_some(principal)
 }
 
-/// Σ received coupon amounts whose pay_date falls in `year`.
+/// Σ received coupon amounts whose `pay_date` falls in `year`.
 fn bond_year_interest(bonds: &[BondYearFacts], year: i32) -> Option<f64> {
     let interest: f64 = bonds
         .iter()
@@ -235,7 +239,7 @@ fn bond_year_interest(bonds: &[BondYearFacts], year: i32) -> Option<f64> {
     (interest != 0.0).then_some(interest)
 }
 
-/// Σ principal / Σ interest of deposits whose end_date is in `year` and not
+/// Σ principal / Σ interest of deposits whose `end_date` is in `year` and not
 /// after `today` — the sheet's `End` status filter. None when nothing ends.
 fn deposit_year_figures(
     deposits: &[DepositFacts<'_>],
@@ -275,30 +279,16 @@ pub struct YearReviewInputs<'a> {
     pub last_salaries: &'a BTreeMap<i32, f64>,
 }
 
-/// Assemble the YearInReview blocks: one row per year that has a month
+/// Assemble the `YearInReview` blocks: one row per year that has a month
 /// summary or a stored `year_review` record, ascending.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the row assembler is one pass per year; splitting it fragments the YoY chain"
+)]
 pub fn year_review_rows(
     inputs: &YearReviewInputs<'_>,
     today: chrono::NaiveDate,
 ) -> Vec<YearReviewRow> {
-    let YearReviewInputs {
-        summaries,
-        hk_years,
-        us_years,
-        usd_hkd_rate,
-        records,
-        bonds,
-        deposits,
-        transfers,
-        last_salaries,
-    } = *inputs;
-    let years: BTreeMap<i32, ()> = summaries
-        .iter()
-        .map(|summary| summary.year)
-        .chain(records.keys().copied())
-        .map(|year| (year, ()))
-        .collect();
-
     // The fields a row's YoY deltas read off the previous row.
     struct Prior {
         asset_gain: Option<f64>,
@@ -310,9 +300,26 @@ pub fn year_review_rows(
         income: Option<f64>,
     }
 
+    let YearReviewInputs {
+        summaries,
+        hk_years,
+        us_years,
+        usd_hkd_rate,
+        records,
+        bonds,
+        deposits,
+        transfers,
+        last_salaries,
+    } = *inputs;
+    let years: BTreeSet<i32> = summaries
+        .iter()
+        .map(|summary| summary.year)
+        .chain(records.keys().copied())
+        .collect();
+
     let mut rows = Vec::with_capacity(years.len());
     let mut prior: Option<Prior> = None;
-    for &year in years.keys() {
+    for &year in &years {
         let summary = summaries.iter().find(|summary| summary.year == year);
         let stored_record = records.get(&year).copied();
         let record = stored_record.unwrap_or_default();
@@ -320,7 +327,7 @@ pub fn year_review_rows(
         let us = us_years.iter().find(|row| row.year == year);
 
         let income = record.income;
-        let interest = summary.map(|s| s.interest_sum).unwrap_or(0.0);
+        let interest = summary.map_or(0.0, |s| s.interest_sum);
         let interest_avg = interest / 12.0;
         let sold_pl = hk.and_then(|row| row.sold_pl);
         let transferred = transfers.get(&year).copied();
@@ -416,9 +423,9 @@ pub fn year_review_rows(
                 spend,
                 spend_avg: monthly(spend),
                 living_avg: summary.and_then(|s| s.living_avg),
-                pool_income: summary.map(|s| s.pool_income).unwrap_or(0.0),
-                pool_spend: summary.map(|s| s.entertainment_sum).unwrap_or(0.0),
-                pool_balance: summary.map(|s| s.pool_balance).unwrap_or(0.0),
+                pool_income: summary.map_or(0.0, |s| s.pool_income),
+                pool_spend: summary.map_or(0.0, |s| s.entertainment_sum),
+                pool_balance: summary.map_or(0.0, |s| s.pool_balance),
                 asset_gain_yoy: yoy(
                     summary.and_then(|s| s.total_change_sum),
                     prior.as_ref().and_then(|p| p.asset_gain),
@@ -447,7 +454,7 @@ pub fn year_review_rows(
                     _ => None,
                 },
                 us_sold_pl: us.and_then(|row| row.sold_pl),
-                irene_pool: summary.map(|s| s.pool_input_sum).unwrap_or(0.0),
+                irene_pool: summary.map_or(0.0, |s| s.pool_input_sum),
                 raise,
                 interest_avg_yoy: yoy(
                     summary.map(|_| interest_avg),
@@ -530,7 +537,7 @@ pub struct InvestTargetRow {
     pub target: Option<f64>,
     /// M column: target − invested, on the current year only.
     pub remain: Option<f64>,
-    /// N column: invested YoY for completed years; target vs last invested
+    /// N column: invested `YoY` for completed years; target vs last invested
     /// for the current year.
     pub growth: Option<f64>,
     /// The six contributions `target` sums — the footnote's terms.
@@ -563,7 +570,7 @@ pub struct InvestTargetTerms {
 ///
 /// — last year's organic invested (with its embedded entertainment match
 /// stripped), plus half the year's salary raise annualized, plus this year's
-/// returns reinvested, plus 70% of the YoY increase in entertainment spend.
+/// returns reinvested, plus 70% of the `YoY` increase in entertainment spend.
 /// `avg_invested` is the sheet's J22: the mean of `invested` over the last
 /// three completed years.
 pub fn invest_targets(rows: &[YearReviewRow], current_year: i32) -> InvestTargets {
@@ -626,7 +633,7 @@ pub fn invest_targets(rows: &[YearReviewRow], current_year: i32) -> InvestTarget
         .filter_map(|row| row.investment.invested)
         .collect();
     let avg_invested =
-        (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64);
+        (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len().to_f64());
 
     InvestTargets {
         avg_invested,
@@ -647,7 +654,7 @@ pub struct TrailingAverages {
     pub saved: Option<f64>,
     /// G8 利息 (N).
     pub interest: Option<f64>,
-    /// H6 生活預算 = ROUNDUP(living_spend × 1.05, −2) — away from zero to the
+    /// H6 生活預算 = ROUNDUP(`living_spend` × 1.05, −2) — away from zero to the
     /// nearest 100. Absent while the window has no living-spend values.
     pub living_budget: Option<f64>,
     /// Window bounds: the earliest and latest month rows in the window.
@@ -655,9 +662,9 @@ pub struct TrailingAverages {
     pub window_end: Option<chrono::NaiveDate>,
 }
 
-pub fn trailing_averages(
+pub fn trailing_averages<S: BuildHasher>(
     rows: &[MonthStatRow],
-    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>>,
+    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>, S>,
     current_month: chrono::NaiveDate,
 ) -> TrailingAverages {
     // Derive over the full row set first so Changed/end_cash see the next row.
@@ -671,7 +678,7 @@ pub fn trailing_averages(
     window.truncate(12);
 
     let avg = |values: Vec<f64>| {
-        (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+        (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len().to_f64())
     };
     let living_spend = avg(window
         .iter()
@@ -706,8 +713,15 @@ pub fn trailing_averages(
 mod tests {
     use super::*;
     use crate::calc::test_helpers::*;
+    use crate::calc::{
+        ToF64, YearSnapshot, approx_eq, month_running_averages, month_year_summaries, yearly_rows,
+    };
     use crate::models::MonthItemCategory;
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the scenario walks the year window in order; splitting it scatters the fixture"
+    )]
     #[test]
     fn year_review_combines_summaries_yearly_rows_and_overrides() {
         // 2025-12 → 2026-02: totals step by 60; January spends 400.
@@ -758,10 +772,10 @@ mod tests {
             (
                 2025,
                 YearReviewRecord {
-                    income: Some(720000.0),
-                    bond_principal: Some(160000.0),
+                    income: Some(720_000.0),
+                    bond_principal: Some(160_000.0),
                     bond_interest: Some(7486.0),
-                    deposit_principal: Some(932899.0),
+                    deposit_principal: Some(932_899.0),
                     deposit_interest: Some(6228.4),
                     ..YearReviewRecord::default()
                 },
@@ -769,8 +783,8 @@ mod tests {
             (
                 2026,
                 YearReviewRecord {
-                    income: Some(737020.0),
-                    invested_adjustment: Some(-110000.0),
+                    income: Some(737_020.0),
+                    invested_adjustment: Some(-110_000.0),
                     ..YearReviewRecord::default()
                 },
             ),
@@ -784,7 +798,7 @@ mod tests {
         let deposits = [
             DepositFacts {
                 bank: None,
-                principal: Some(573266.77),
+                principal: Some(573_266.77),
                 interest: Some(6199.51),
                 end_date: ym("2026-06-01"),
                 received: true,
@@ -800,7 +814,7 @@ mod tests {
         ];
         let today = ym("2026-09-22");
         // 2026's IBKR 轉入: the year's transfer-log sum joins invested.
-        let transfers = BTreeMap::from([(2026, 131000.0)]);
+        let transfers = BTreeMap::from([(2026, 131_000.0)]);
 
         // The April step-ups in the stored month salaries: 47850 → 50810 →
         // 52700, so the derived raises are the sheet's 2960 and 1890.
@@ -825,25 +839,28 @@ mod tests {
         // 2025: the seeded overrides win over the coupon/deposit derivations.
         let y2025 = &rows_out[0];
         assert_eq!(y2025.year, 2025);
-        assert!(approx_eq(y2025.assets.bond_principal.unwrap(), 160000.0));
+        assert!(approx_eq(y2025.assets.bond_principal.unwrap(), 160_000.0));
         assert!(approx_eq(y2025.assets.bond_interest.unwrap(), 7486.0));
         assert!(y2025.assets.bond_overridden);
-        assert!(approx_eq(y2025.assets.deposit_principal.unwrap(), 932899.0));
+        assert!(approx_eq(
+            y2025.assets.deposit_principal.unwrap(),
+            932_899.0
+        ));
         // Snapshot cost wins over the trade-derived cumulative 1000.
         assert!(approx_eq(y2025.assets.stock_cost.unwrap(), 900.0));
         // 投資純利 = interest 0 + sold_pl −40.
         assert!(approx_eq(y2025.investment.net_investment.unwrap(), -40.0));
         // 存 = income − spend; 2025's spend is 0 (start == end + salary).
-        assert!(approx_eq(y2025.assets.saved.unwrap(), 720000.0));
+        assert!(approx_eq(y2025.assets.saved.unwrap(), 720_000.0));
         assert!(approx_eq(y2025.assets.saved_pct.unwrap(), 1.0));
 
         // 2026: derived live. invested = HK net invested + 轉入 + adjustment.
         let y2026 = &rows_out[1];
         assert_eq!(y2025.investment.transferred, None);
-        assert_eq!(y2026.investment.transferred, Some(131000.0));
+        assert_eq!(y2026.investment.transferred, Some(131_000.0));
         assert!(approx_eq(
             y2026.investment.invested.unwrap(),
-            500.0 + 131000.0 - 110000.0
+            500.0 + 131_000.0 - 110_000.0
         ));
         assert!(approx_eq(y2026.investment.interest, 360.0));
         // 平均回報 divides by 12 flat, not the months present.
@@ -851,7 +868,7 @@ mod tests {
         assert!(approx_eq(y2026.investment.net_investment.unwrap(), 360.0));
         assert!(approx_eq(
             y2026.investment.invested_pct.unwrap(),
-            21500.0 / (737020.0 + 360.0)
+            21500.0 / (737_020.0 + 360.0)
         ));
         // Bond derives from the held-in-year rule; the 2027-01 deposit is
         // excluded by the End filter.
@@ -860,7 +877,7 @@ mod tests {
         assert!(!y2026.assets.bond_overridden);
         assert!(approx_eq(
             y2026.assets.deposit_principal.unwrap(),
-            573266.77
+            573_266.77
         ));
         // Blends: (bond i + div) ÷ (bond p + cost) = 1030 ÷ 51500.
         assert!(approx_eq(
@@ -868,7 +885,7 @@ mod tests {
             1030.0 / 51500.0
         ));
         // 存 = income − spend = 737020 − 400.
-        assert!(approx_eq(y2026.assets.saved.unwrap(), 736620.0));
+        assert!(approx_eq(y2026.assets.saved.unwrap(), 736_620.0));
         // Pool: income = 360 × 0.5 = 180; spend = 60.
         assert!(approx_eq(y2026.ledger.pool_income, 180.0));
         assert!(approx_eq(y2026.ledger.pool_spend, 60.0));
@@ -879,7 +896,7 @@ mod tests {
         // income YoY: (737020 − 720000) ÷ 720000.
         assert!(approx_eq(
             y2026.assets.income_yoy.unwrap(),
-            17020.0 / 720000.0
+            17020.0 / 720_000.0
         ));
         // 月薪增幅 derives from the last salaries: 50810−47850 / 52700−50810.
         assert!(approx_eq(y2025.investment.raise.unwrap(), 2960.0));
@@ -937,7 +954,7 @@ mod tests {
         // sold_pl 0. US: cost 1000 USD, dividends 200 USD, live value 5000
         // USD, stored sold_pl 500 USD.
         let hk_years = yearly_rows(
-            &[dated_buy("2026-03-01", 1.0, 1323946.0)],
+            &[dated_buy("2026-03-01", 1.0, 1_323_946.0)],
             &[dividend_fact("中國銀行", "2026-08-01", Some(49330.19))],
             &HashMap::from([(
                 2026,
@@ -946,7 +963,7 @@ mod tests {
                     ..snapshot_year(None, None, None)
                 },
             )]),
-            Some(1323946.0),
+            Some(1_323_946.0),
             2026,
         );
         let us_years = yearly_rows(
@@ -996,12 +1013,12 @@ mod tests {
         // income ÷ (hk cost + us cost × rate): (49330.19 + 200×7.8) ÷ (1323946 + 7800).
         assert!(approx_eq(
             row.assets.income_cost_rate.unwrap(),
-            (49330.19 + 200.0 * 7.8) / (1323946.0 + 1000.0 * 7.8)
+            (49330.19 + 200.0 * 7.8) / (1_323_946.0 + 1000.0 * 7.8)
         ));
         // (49330.19 + 200×7.8) ÷ (1323946 + 5000×7.8) ≈ 0.03734.
         assert!(approx_eq(
             row.assets.income_value_rate.unwrap(),
-            (49330.19 + 200.0 * 7.8) / (1323946.0 + 5000.0 * 7.8)
+            (49330.19 + 200.0 * 7.8) / (1_323_946.0 + 5000.0 * 7.8)
         ));
         // No deposit interest: total_value_rate shares the same figures.
         assert!(approx_eq(
@@ -1030,43 +1047,43 @@ mod tests {
                 ..Default::default()
             },
             investment: YearReviewInvestment {
-                invested,
                 interest,
+                invested,
                 raise,
                 ..Default::default()
             },
             ..Default::default()
         };
         let rows = vec![
-            row(2023, Some(206523.15), 0.0, 0.0, None),
-            row(2024, Some(345365.11), 36577.86, 17719.0, Some(2350.0)),
-            row(2025, Some(428635.41), 51900.65, 38729.5, Some(2960.0)),
-            row(2026, Some(182935.39), 62753.15, 9593.0, Some(1890.0)),
+            row(2023, Some(206_523.15), 0.0, 0.0, None),
+            row(2024, Some(345_365.11), 36577.86, 17719.0, Some(2350.0)),
+            row(2025, Some(428_635.41), 51900.65, 38729.5, Some(2960.0)),
+            row(2026, Some(182_935.39), 62753.15, 9593.0, Some(1890.0)),
         ];
         let targets = invest_targets(&rows, 2026);
 
         // J22 = the mean of the three completed years' invested.
         assert!(approx_eq(
             targets.avg_invested.unwrap(),
-            (206523.15 + 345365.11 + 428635.41) / 3.0
+            (206_523.15 + 345_365.11 + 428_635.41) / 3.0
         ));
 
         // target = 428635.41 − 51900.65 − 38729.5×0.7 + 1890×6 + 62753.15
         //          + 9593×0.7 = 430432.36.
         let y2026 = &targets.rows[3];
-        assert!(approx_eq(y2026.target.unwrap(), 430432.36));
-        assert!(approx_eq(y2026.remain.unwrap(), 430432.36 - 182935.39));
+        assert!(approx_eq(y2026.target.unwrap(), 430_432.36));
+        assert!(approx_eq(y2026.remain.unwrap(), 430_432.36 - 182_935.39));
         // Current-year growth measures the target against last year's invested.
         assert!(approx_eq(
             y2026.growth.unwrap(),
-            (430432.36 - 428635.41) / 428635.41
+            (430_432.36 - 428_635.41) / 428_635.41
         ));
 
         // Completed years grow on actual invested and carry no remain.
         let y2025 = &targets.rows[2];
         assert!(approx_eq(
             y2025.growth.unwrap(),
-            (428635.41 - 345365.11) / 345365.11
+            (428_635.41 - 345_365.11) / 345_365.11
         ));
         assert_eq!(y2025.remain, None);
 
@@ -1096,7 +1113,7 @@ mod tests {
         // Fewer than three completed years averages what's there; none → absent.
         assert!(approx_eq(
             invest_targets(&rows[..2], 2025).avg_invested.unwrap(),
-            (206523.15 + 345365.11) / 2.0
+            f64::midpoint(206_523.15, 345_365.11)
         ));
         assert_eq!(invest_targets(&rows[..1], 2023).avg_invested, None);
     }
@@ -1112,23 +1129,23 @@ mod tests {
                 ..Default::default()
             },
             investment: YearReviewInvestment {
-                invested,
                 interest,
+                invested,
                 raise,
                 ..Default::default()
             },
             ..Default::default()
         };
         let rows = vec![
-            row(2023, Some(206523.15), 0.0, 0.0, None),
-            row(2025, Some(428635.41), 51900.65, 38729.5, Some(2960.0)),
-            row(2026, Some(182935.39), 62753.15, 9593.0, Some(1890.0)),
+            row(2023, Some(206_523.15), 0.0, 0.0, None),
+            row(2025, Some(428_635.41), 51900.65, 38729.5, Some(2960.0)),
+            row(2026, Some(182_935.39), 62753.15, 9593.0, Some(1890.0)),
         ];
         let targets = invest_targets(&rows, 2026);
 
         let y2026 = &targets.rows[2];
         let terms = &y2026.terms;
-        assert_eq!(terms.prior_invested, Some(428635.41));
+        assert_eq!(terms.prior_invested, Some(428_635.41));
         assert_eq!(terms.prior_interest, Some(51900.65));
         assert!(approx_eq(terms.prior_pool.unwrap(), 27110.65));
         assert_eq!(terms.raise_term, 11340.0);
@@ -1141,7 +1158,7 @@ mod tests {
             + terms.interest
             + terms.pool;
         assert_eq!(y2026.target, Some(sum));
-        assert!(approx_eq(sum, 430432.36));
+        assert!(approx_eq(sum, 430_432.36));
 
         let first = &targets.rows[0];
         assert_eq!(first.terms.prior_invested, None);
@@ -1159,8 +1176,8 @@ mod tests {
             month_row("2026-10-01", Some(1.0), Some(1.0)),
         ];
         for (index, row) in rows.iter_mut().enumerate() {
-            row.total_assets = Some((index * 100) as f64);
-            row.interest = 10.0 * (index + 1) as f64;
+            row.total_assets = Some((index * 100).to_f64());
+            row.interest = 10.0 * (index + 1).to_f64();
         }
         let averages = month_running_averages(&rows, &HashMap::new(), None);
         // total_change exists on the first two rows: 100 and 100.
@@ -1201,9 +1218,9 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, month)| {
-                let mut row = month_row(month, Some(1000.0 + index as f64), Some(100.0));
-                row.total_assets = Some((index as f64 + 1.0) * 100.0);
-                row.interest = (index + 1) as f64;
+                let mut row = month_row(month, Some(1000.0 + index.to_f64()), Some(100.0));
+                row.total_assets = Some((index.to_f64() + 1.0) * 100.0);
+                row.interest = (index + 1).to_f64();
                 row
             })
             .collect();

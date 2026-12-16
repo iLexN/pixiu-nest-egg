@@ -160,7 +160,7 @@ async fn forecast_convert_turns_a_plan_into_a_deposit() {
         &app,
         "POST",
         &format!("/api/forecast/{ym}/items"),
-        Some(json!({ "kind": "sc_deposit", "amount": -180000, "note": "高息馬拉松" })),
+        Some(json!({ "kind": "sc_deposit", "amount": -180_000, "note": "高息馬拉松" })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {body}");

@@ -26,9 +26,9 @@ async fn dividend_lifecycle_freezes_its_snapshots() {
     let id = body["id"].as_i64().expect("id");
     assert_eq!(body["status"], "PENDING");
     approx(&body["shares_held"], 68000.0);
-    approx(&body["buy_cost"], 208746.64);
+    approx(&body["buy_cost"], 208_746.64);
     approx(&body["estimated_amount"], 13600.0);
-    approx(&body["yield_on_cost"], 13600.0 / 208746.64);
+    approx(&body["yield_on_cost"], 13600.0 / 208_746.64);
     assert!(body["yield_on_price"].is_null());
 
     // A later buy must not rewrite the recorded dividend's snapshot.
@@ -36,7 +36,7 @@ async fn dividend_lifecycle_freezes_its_snapshots() {
     let (_, body) = send(&app, "GET", "/api/dividends?market=HK", None).await;
     let row = &body.as_array().expect("array")[0];
     approx(&row["shares_held"], 68000.0);
-    approx(&row["buy_cost"], 208746.64);
+    approx(&row["buy_cost"], 208_746.64);
 
     // Receiving flips the status and unlocks the second rate; the estimate
     // stays for comparison.
@@ -64,7 +64,7 @@ async fn dividend_lifecycle_freezes_its_snapshots() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
     approx(&body["shares_held"], 69000.0);
-    approx(&body["buy_cost"], 213746.64);
+    approx(&body["buy_cost"], 213_746.64);
 
     let (_, body) = send(&app, "GET", "/api/dividends?status=received", None).await;
     assert_eq!(body.as_array().expect("array").len(), 1);
@@ -176,6 +176,10 @@ async fn dividend_receipt_without_stock_price_stores_null() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test walks one scenario end to end"
+)]
 async fn dividend_us_receipt_with_withholding_tax() {
     let app = app().await;
     create_stock(&app, "US", "VOO", None).await;

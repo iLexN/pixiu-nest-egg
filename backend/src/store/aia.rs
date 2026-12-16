@@ -155,8 +155,8 @@ pub async fn insert_policy(
     .bind(policy.withdrew_usd)
     .bind(policy.note.as_deref())
     .bind(policy.link.as_deref())
-    .bind(policy.excluded as i64)
-    .bind(policy.in_account as i64)
+    .bind(i64::from(policy.excluded))
+    .bind(i64::from(policy.in_account))
     .bind(sort_order)
     .bind(&now)
     .bind(&now)
@@ -186,8 +186,8 @@ pub async fn update_policy(
     .bind(validated.withdrew_usd)
     .bind(validated.note.as_deref())
     .bind(validated.link.as_deref())
-    .bind(validated.excluded as i64)
-    .bind(validated.in_account as i64)
+    .bind(i64::from(validated.excluded))
+    .bind(i64::from(validated.in_account))
     .bind(now_timestamp())
     .bind(id)
     .execute(pool)
@@ -257,8 +257,9 @@ pub async fn load_policy_events(
     rows.iter().map(row_to_event).collect::<Result<Vec<_>, _>>()
 }
 
-/// The aia_events columns written by `insert_event`: the event itself plus
+/// The `aia_events` columns written by `insert_event`: the event itself plus
 /// the undo snapshot of the policy fields it is about to touch.
+#[derive(Debug)]
 pub struct AiaEventFields<'a> {
     pub policy_id: i64,
     pub kind: &'a str,

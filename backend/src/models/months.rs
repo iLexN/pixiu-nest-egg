@@ -130,24 +130,24 @@ pub struct MonthStat {
     pub note: Option<String>,
     pub created_at: String,
     pub updated_at: String,
-    /// H 月尾(出糧前): the stored override, else next row's start_cash −
+    /// H 月尾(出糧前): the stored override, else next row's `start_cash` −
     /// salary; absent on the latest row.
     pub end_cash: Option<f64>,
-    /// I 月支出: start_cash + Σadjustment − end_cash.
+    /// I 月支出: `start_cash` + Σadjustment − `end_cash`.
     pub month_spend: Option<f64>,
-    /// J 生活支出: month_spend − Σextra_spend − Σ flagged entertainment.
+    /// J 生活支出: `month_spend` − `Σextra_spend` − Σ flagged entertainment.
     pub living_spend: Option<f64>,
-    /// L 存: salary − month_spend + Σincome.
+    /// L 存: salary − `month_spend` + Σincome.
     pub saved: Option<f64>,
-    /// C Changed: next row's total_assets − this row's.
+    /// C Changed: next row's `total_assets` − this row's.
     pub total_change: Option<f64>,
-    /// E Changed: next row's liquid_assets − this row's.
+    /// E Changed: next row's `liquid_assets` − this row's.
     pub liquid_change: Option<f64>,
-    /// Sheet column K: `(J − J a year earlier) / J` — YoY living-spend change.
+    /// Sheet column K: `(J − J a year earlier) / J` — `YoY` living-spend change.
     pub living_yoy: Option<f64>,
     /// G 調整: Σ adjustment items.
     pub adjustment_sum: f64,
-    /// Σ extra_spend items (I − J on the sheet).
+    /// Σ `extra_spend` items (I − J on the sheet).
     pub extra_spend_sum: f64,
     /// Σ income items (the L tail beyond salary − I).
     pub income_sum: f64,

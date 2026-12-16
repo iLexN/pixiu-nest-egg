@@ -10,7 +10,7 @@ use serde::Deserialize;
 use super::{AppState, finite_or, parse_order, parse_received_at, parse_status};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{FamilyDeposit, FamilyDepositPatch, MpfNotePatch, NewFamilyDeposit};
-use crate::store::family as store;
+use crate::store::{ReceivedFilter, family as store};
 
 pub use crate::service::family::{FamilyDepositSummary, FamilyHolderSummary, HolderNoteResponse};
 
@@ -41,13 +41,13 @@ pub async fn list(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<FamilyDeposit>>, ApiError> {
     let received = parse_status(query.status.as_deref(), "active", "ended")?;
-    let descending = parse_order(query.order.as_deref());
+    let order = parse_order(query.order.as_deref());
     store::list(
         &state.pool,
-        received,
+        received.map(ReceivedFilter::from),
         query.holder.as_deref(),
         query.year,
-        descending,
+        order,
     )
     .await
     .map(Json)

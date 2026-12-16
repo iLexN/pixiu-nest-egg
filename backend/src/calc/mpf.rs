@@ -1,4 +1,4 @@
-use super::*;
+use super::{FieldError, first_of_month};
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -50,7 +50,7 @@ pub struct MpfAccountInput<'a> {
     pub balance: f64,
 }
 
-pub fn validate_mpf_account(input: MpfAccountInput<'_>) -> Result<(), Vec<FieldError>> {
+pub fn validate_mpf_account(input: &MpfAccountInput<'_>) -> Result<(), Vec<FieldError>> {
     let mut errors = Vec::new();
     if input.label.trim().is_empty() {
         errors.push(FieldError::new("label", "label is required"));
@@ -220,6 +220,7 @@ pub fn mpf_totals(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calc::approx_eq;
     use crate::calc::test_helpers::*;
 
     fn mpf_point(date: &str, contributions: f64, balance: f64) -> MpfPoint {

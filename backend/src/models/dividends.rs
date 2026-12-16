@@ -25,9 +25,9 @@ pub struct Dividend {
     pub pay_date: String,
     /// Announced 每股派息.
     pub per_share: Option<f64>,
-    /// 股數 snapshot: ΣBUY − ΣSELL shares on or before pay_date.
+    /// 股數 snapshot: ΣBUY − ΣSELL shares on or before `pay_date`.
     pub shares_held: Option<f64>,
-    /// 總買入成本 snapshot on or before pay_date (the sheet's L denominator).
+    /// 總買入成本 snapshot on or before `pay_date` (the sheet's L denominator).
     pub buy_cost: Option<f64>,
     /// 預期派息.
     pub estimated_amount: Option<f64>,
@@ -37,7 +37,7 @@ pub struct Dividend {
     pub received_price: Option<f64>,
     /// Tax withheld from the gross 派息; NULL when none was recorded.
     pub withholding_tax: Option<f64>,
-    /// 派息 gross: received_amount + withholding_tax when both are present.
+    /// 派息 gross: `received_amount` + `withholding_tax` when both are present.
     pub gross_amount: Option<f64>,
     /// The cash account the dividend banked into; NULL when nothing was banked.
     pub credited_account_id: Option<i64>,
@@ -45,13 +45,13 @@ pub struct Dividend {
     pub credited_amount: Option<f64>,
     pub note: Option<String>,
     pub status: DividendStatus,
-    /// received_amount when present, else estimated_amount.
+    /// `received_amount` when present, else `estimated_amount`.
     pub amount: Option<f64>,
-    /// amount ÷ buy_cost (the sheet's rate column).
+    /// amount ÷ `buy_cost` (the sheet's rate column).
     pub yield_on_cost: Option<f64>,
-    /// amount ÷ (received_price × shares_held).
+    /// amount ÷ (`received_price` × `shares_held`).
     pub yield_on_price: Option<f64>,
-    /// received_amount − estimated_amount when both are present.
+    /// `received_amount` − `estimated_amount` when both are present.
     pub variance: Option<f64>,
 }
 
@@ -64,15 +64,15 @@ pub struct NewDividend {
     pub pay_date: String,
     pub per_share: Option<f64>,
     pub estimated_amount: Option<f64>,
-    /// Snapshot overrides; derived from trades <= pay_date when absent.
+    /// Snapshot overrides; derived from trades <= `pay_date` when absent.
     pub shares_held: Option<f64>,
     pub buy_cost: Option<f64>,
     pub note: Option<String>,
 }
 
 /// Absent fields are left untouched; present fields are written, so `null`
-/// clears an optional value. `refresh_snapshots` re-derives shares_held and
-/// buy_cost from trades on or before the (possibly edited) pay_date.
+/// clears an optional value. `refresh_snapshots` re-derives `shares_held` and
+/// `buy_cost` from trades on or before the (possibly edited) `pay_date`.
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 pub struct DividendPatch {
     pub stock_id: Option<i64>,
@@ -89,7 +89,7 @@ pub struct DividendPatch {
     pub received_amount: Option<Option<f64>>,
     #[serde(default, deserialize_with = "nullable")]
     pub received_price: Option<Option<f64>>,
-    /// Input-only 派息 gross; resolves to received_amount = gross − tax.
+    /// Input-only 派息 gross; resolves to `received_amount` = gross − tax.
     #[serde(default)]
     pub gross_amount: Option<f64>,
     #[serde(default, deserialize_with = "nullable")]
@@ -98,7 +98,7 @@ pub struct DividendPatch {
     pub note: Option<Option<String>>,
     #[serde(default)]
     pub refresh_snapshots: bool,
-    /// On 收訖 (received_amount NULL → set), bank the amount: HK dividends go
+    /// On 收訖 (`received_amount` NULL → set), bank the amount: HK dividends go
     /// to the default HKD account, US to the default USD (IBKR) account.
     /// Defaults to on; only meaningful during the receipt transition.
     #[serde(default)]

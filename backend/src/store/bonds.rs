@@ -7,7 +7,9 @@ use crate::calc::{
     coupon_expected, coupon_status, coupon_variance,
 };
 use crate::models::{Bond, BondCoupon, BondStatus, NewBond, NewBondCoupon};
-use crate::store::{Credit, StoreError, now_timestamp, stored_date, today};
+use crate::store::{
+    Credit, ReceivedFilter, SortOrder, StoreError, now_timestamp, stored_date, today,
+};
 
 /// `next_pay_date` comes from a scalar subquery on non-received coupons.
 pub const BOND_SELECT: &str = "SELECT b.id, b.label, b.issue_no, b.principal, b.maturity_date, \
@@ -69,26 +71,25 @@ pub fn row_to_coupon(row: &SqliteRow) -> Result<BondCoupon, StoreError> {
     })
 }
 
-/// `matured`: Some(false) lists only bonds still on the books
-/// (`received_at IS NULL`), Some(true) only 收訖'd ones — the receipt rule,
+/// `received`: `Unreceived` lists only bonds still on the books
+/// (`received_at IS NULL`), `Received` only 收訖'd ones — the receipt rule,
 /// not the maturity date.
 pub async fn list(
     pool: &SqlitePool,
-    matured: Option<bool>,
-    descending: bool,
+    received: Option<ReceivedFilter>,
+    order: SortOrder,
 ) -> Result<Vec<Bond>, StoreError> {
     let mut sql = BOND_SELECT.to_string();
-    if let Some(matured) = matured {
-        sql.push_str(if matured {
+    if let Some(received) = received {
+        sql.push_str(if received == ReceivedFilter::Received {
             " WHERE b.received_at IS NOT NULL"
         } else {
             " WHERE b.received_at IS NULL"
         });
     }
-    sql.push_str(if descending {
-        " ORDER BY b.maturity_date DESC, b.sort_order DESC, b.id DESC"
-    } else {
-        " ORDER BY b.maturity_date ASC, b.sort_order ASC, b.id ASC"
+    sql.push_str(match order {
+        SortOrder::Desc => " ORDER BY b.maturity_date DESC, b.sort_order DESC, b.id DESC",
+        SortOrder::Asc => " ORDER BY b.maturity_date ASC, b.sort_order ASC, b.id ASC",
     });
 
     sqlx::query(sqlx::AssertSqlSafe(sql))

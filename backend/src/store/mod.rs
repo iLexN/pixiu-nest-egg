@@ -37,6 +37,41 @@ pub enum StoreError {
     Conflict(String),
 }
 
+/// Sort direction for the store list functions: ascending or descending on
+/// each list's date column (then `sort_order`, then `id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortOrder {
+    Asc,
+    Desc,
+}
+
+impl From<bool> for SortOrder {
+    /// `true` maps to `Desc` — the `?order=desc` flag the routes parse.
+    fn from(descending: bool) -> Self {
+        if descending { Self::Desc } else { Self::Asc }
+    }
+}
+
+/// The `received` filter the store list functions share: `Unreceived`
+/// selects rows still open (the received column `IS NULL`), `Received` only
+/// receipt-recorded ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceivedFilter {
+    Unreceived,
+    Received,
+}
+
+impl From<bool> for ReceivedFilter {
+    /// `true` maps to `Received` — `parse_status`'s "done" arm.
+    fn from(received: bool) -> Self {
+        if received {
+            Self::Received
+        } else {
+            Self::Unreceived
+        }
+    }
+}
+
 /// A recorded receipt credit: the cash account it banked into and the amount
 /// added there, so a reversal subtracts from the same account.
 #[derive(Debug, Clone, Copy)]

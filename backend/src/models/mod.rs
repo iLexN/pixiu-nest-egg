@@ -34,6 +34,10 @@ pub use trades::*;
 use serde::{Deserialize, Deserializer};
 
 /// For PATCH bodies, distinguishes "field absent" from "field present as null".
+#[expect(
+    clippy::option_option,
+    reason = "the nested Option is the point: absent vs. present-as-null"
+)]
 fn nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,

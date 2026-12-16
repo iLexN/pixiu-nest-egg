@@ -92,6 +92,7 @@ pub async fn next_sort_order(pool: &SqlitePool, market: Market) -> Result<i64, S
 /// The writable `stocks` columns shared by `insert_stock` and `update_stock`;
 /// `market`/`sort_order`/`is_active`/`id` stay regular args since each
 /// signature needs a different subset.
+#[derive(Debug)]
 pub struct StockFields<'a> {
     pub code: &'a str,
     pub ticker: Option<&'a str>,
@@ -144,7 +145,13 @@ pub async fn reorder(
 ) -> Result<(), StoreError> {
     let mut tx = pool.begin().await?;
     for (index, stock_id) in stock_ids.iter().enumerate() {
-        set_sort_order(&mut tx, index as i64 + 1, *stock_id, market).await?;
+        set_sort_order(
+            &mut tx,
+            i64::try_from(index + 1).expect("index fits i64"),
+            *stock_id,
+            market,
+        )
+        .await?;
     }
     tx.commit().await?;
     Ok(())

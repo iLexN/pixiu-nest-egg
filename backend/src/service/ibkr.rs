@@ -124,8 +124,8 @@ mod tests {
     #[tokio::test]
     async fn create_debits_hs_credits_the_broker_and_records_the_item() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 65608.15, false).await;
-        let sc = seed_bank(&pool, "渣打", 500.0, false).await;
+        let hs = seed_bank(&pool, "HS", 65608.15, IsDefault::No).await;
+        let sc = seed_bank(&pool, "渣打", 500.0, IsDefault::No).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let month = format!("{}-01", &today().to_string()[..7]);
         seed_month(&pool, &month).await;
@@ -166,8 +166,8 @@ mod tests {
     #[tokio::test]
     async fn create_honours_an_explicit_source() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 65608.15, false).await;
-        let sc = seed_bank(&pool, "渣打", 800.0, false).await;
+        let hs = seed_bank(&pool, "HS", 65608.15, IsDefault::No).await;
+        let sc = seed_bank(&pool, "渣打", 800.0, IsDefault::No).await;
 
         let transfer = create_transfer(
             &pool,
@@ -188,7 +188,7 @@ mod tests {
     #[tokio::test]
     async fn create_without_hs_or_an_explicit_source_is_a_validation_error() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "渣打", 800.0, false).await;
+        seed_bank(&pool, "渣打", 800.0, IsDefault::No).await;
         let err = create_transfer(&pool, &body(100.0))
             .await
             .expect_err("no HS");
@@ -214,11 +214,11 @@ mod tests {
         assert_eq!(account_amount(&pool, broker).await, 0.0);
     }
 
-    /// An unknown `from_account_id` maps to NotFound.
+    /// An unknown `from_account_id` maps to `NotFound`.
     #[tokio::test]
     async fn create_with_an_unknown_source_is_not_found() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 1000.0, false).await;
+        seed_bank(&pool, "HS", 1000.0, IsDefault::No).await;
         let err = create_transfer(
             &pool,
             &NewIbkrTransfer {
@@ -237,7 +237,7 @@ mod tests {
     #[tokio::test]
     async fn create_rejects_non_positive_amounts() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 1000.0, false).await;
+        seed_bank(&pool, "HS", 1000.0, IsDefault::No).await;
         for amount in [0.0, -5.0, f64::NAN, f64::INFINITY] {
             let err = create_transfer(&pool, &body(amount))
                 .await
@@ -255,7 +255,7 @@ mod tests {
     #[tokio::test]
     async fn create_rejects_bad_and_future_dates() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 1000.0, false).await;
+        seed_bank(&pool, "HS", 1000.0, IsDefault::No).await;
         let future = (today() + chrono::Days::new(1)).to_string();
         for date in ["not-a-date", "2026-13-40", future.as_str()] {
             let err = create_transfer(
@@ -277,7 +277,7 @@ mod tests {
     #[tokio::test]
     async fn create_rejects_an_overdraft_and_changes_nothing() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 1000.0, false).await;
+        let hs = seed_bank(&pool, "HS", 1000.0, IsDefault::No).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let month = format!("{}-01", &today().to_string()[..7]);
         seed_month(&pool, &month).await;
@@ -311,7 +311,7 @@ mod tests {
     async fn parity_ibkr() {
         use crate::models::MonthItemCategory;
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 200000.0, false).await;
+        seed_bank(&pool, "HS", 200_000.0, IsDefault::No).await;
         let first = format!("{}-01", &today().to_string()[..7]);
 
         let created = create_transfer(&pool, &body(50000.0)).await.unwrap();
@@ -355,7 +355,7 @@ mod tests {
     #[tokio::test]
     async fn missing_month_row_falls_back_to_a_suggestion() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 200000.0, false).await;
+        seed_bank(&pool, "HS", 200_000.0, IsDefault::No).await;
         let first = format!("{}-01", &today().to_string()[..7]);
 
         let created = create_transfer(&pool, &body(50000.0)).await.unwrap();
@@ -396,7 +396,7 @@ mod tests {
     #[tokio::test]
     async fn delete_reverses_the_movement_and_removes_the_item() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 65608.15, false).await;
+        let hs = seed_bank(&pool, "HS", 65608.15, IsDefault::No).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let month = format!("{}-01", &today().to_string()[..7]);
         seed_month(&pool, &month).await;
@@ -419,9 +419,9 @@ mod tests {
     #[tokio::test]
     async fn delete_a_log_only_row_moves_no_cash() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 1000.0, false).await;
+        let hs = seed_bank(&pool, "HS", 1000.0, IsDefault::No).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
-        let id = ibkr_store::insert_transfer(&pool, "2026-06-02", 131000.0, None, None)
+        let id = ibkr_store::insert_transfer(&pool, "2026-06-02", 131_000.0, None, None)
             .await
             .unwrap();
 
@@ -434,7 +434,7 @@ mod tests {
     #[tokio::test]
     async fn delete_with_a_deleted_source_reverses_only_the_broker() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 1000.0, false).await;
+        let hs = seed_bank(&pool, "HS", 1000.0, IsDefault::No).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let transfer = create_transfer(
             &pool,

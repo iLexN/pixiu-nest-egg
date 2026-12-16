@@ -66,12 +66,12 @@ pub async fn history(
     Ok(mpf::load_history_year(pool, year, account_id).await?)
 }
 
-/// Create an account at the market's next sort_order and return it
+/// Create an account at the market's next `sort_order` and return it
 /// presented. `Err(Validation)` on invalid figures.
 pub async fn create(pool: &SqlitePool, body: &NewMpfAccount) -> Result<MpfAccount, ServiceError> {
     let contributions = body.contributions.unwrap_or(0.0);
     let balance = body.balance.unwrap_or(0.0);
-    validate_mpf_account(MpfAccountInput {
+    validate_mpf_account(&MpfAccountInput {
         label: &body.label,
         contributions,
         balance,
@@ -149,13 +149,17 @@ pub async fn update(
         .unwrap_or(existing.contributions);
     let balance = patch.balance.flatten().unwrap_or(existing.balance);
 
-    validate_mpf_account(MpfAccountInput {
+    validate_mpf_account(&MpfAccountInput {
         label: &label,
         contributions,
         balance,
     })
     .map_err(ServiceError::Validation)?;
 
+    #[expect(
+        clippy::float_cmp,
+        reason = "any stored-vs-input difference marks the account changed"
+    )]
     let values_changed = contributions != existing.contributions || balance != existing.balance;
 
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
@@ -276,7 +280,7 @@ mod tests {
         assert!(history_count(&pool, id).await >= 1);
     }
 
-    /// create lands the account at the next sort_order; invalid figures are
+    /// create lands the account at the next `sort_order`; invalid figures are
     /// `Err(Validation)`.
     #[tokio::test]
     async fn create_assigns_sort_order_and_validates() {

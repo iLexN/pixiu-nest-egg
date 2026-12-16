@@ -30,8 +30,9 @@ impl From<StoreError> for ApiError {
         match err {
             StoreError::Database(err) => ApiError::Database(err),
             StoreError::NotFound(message) => ApiError::NotFound(message),
-            StoreError::Corrupt(message) => ApiError::Conflict(message),
-            StoreError::Conflict(message) => ApiError::Conflict(message),
+            StoreError::Corrupt(message) | StoreError::Conflict(message) => {
+                ApiError::Conflict(message)
+            }
         }
     }
 }

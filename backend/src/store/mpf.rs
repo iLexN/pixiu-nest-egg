@@ -225,6 +225,7 @@ pub async fn next_sort_order(pool: &SqlitePool) -> Result<i64, StoreError> {
 
 /// The writable `mpf_accounts` columns shared by `insert_account` and
 /// `update_account`; `sort_order` and `id` stay regular args.
+#[derive(Debug)]
 pub struct MpfAccountFields<'a> {
     pub label: &'a str,
     pub trustee: Option<&'a str>,

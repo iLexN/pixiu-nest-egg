@@ -2,7 +2,7 @@
 //! derives the seven month columns, and buckets each column's lines into its
 //! plan-row cells — the whole grid is derived on read; only
 //! `forecast_items` is stored. `create_item`/`update_item`/`remove_item` own
-//! the items' write rules (month parse, amount/return_month validation,
+//! the items' write rules (month parse, `amount/return_month` validation,
 //! note trim, sort order).
 
 use serde::Serialize;
@@ -65,9 +65,13 @@ pub async fn build_with_ctx(
         crate::store::trades::hk_suggestion_trades(pool, &first.to_string(), &window_end).await?;
     // Every `ibkr_transfers` row in the window is a 活期 flow in its month —
     // log-only legacy rows moved cash the same way.
-    let ibkr_transfers =
-        crate::store::ibkr::transfers_in_range(pool, &first.to_string(), &window_end, false)
-            .await?;
+    let ibkr_transfers = crate::store::ibkr::transfers_in_range(
+        pool,
+        &first.to_string(),
+        &window_end,
+        crate::store::ibkr::TransferScope::All,
+    )
+    .await?;
 
     let items = forecast::load_all_items(pool).await?;
     let facts = items
@@ -137,8 +141,8 @@ fn validate_amount(amount: f64) -> Result<(), Vec<FieldError>> {
 }
 
 /// Create a forecast item in `ym`'s month: parse the month key, collect the
-/// amount/return_month field errors together, then insert at the month's
-/// next sort_order. Returns the stored row.
+/// `amount/return_month` field errors together, then insert at the month's
+/// next `sort_order`. Returns the stored row.
 pub async fn create_item(
     pool: &SqlitePool,
     ym: &str,
@@ -286,9 +290,9 @@ mod tests {
         assert_eq!(stock_cell(&response.months[0]).figure, Some(-50000.0));
     }
 
-    /// The item write seam: bad month/amount/return_month collect into one
+    /// The item write seam: bad `month/amount/return_month` collect into one
     /// `Validation`, and a valid body lands a row at the month's next
-    /// sort_order.
+    /// `sort_order`.
     #[tokio::test]
     async fn create_item_collects_field_errors_and_inserts() {
         let pool = connect_memory().await.expect("memory db");
@@ -348,7 +352,7 @@ mod tests {
     }
 
     /// Switching a deposit plan to a non-deposit kind clears the stored
-    /// return_month override; patching a deposit kind without return_month
+    /// `return_month` override; patching a deposit kind without `return_month`
     /// keeps it.
     #[tokio::test]
     async fn update_item_clears_return_month_on_a_non_deposit_kind() {
@@ -467,7 +471,7 @@ mod tests {
             .find(|cell| cell.kind == ForecastItemKind::HsDeposit)
             .expect("hs cell");
         assert_eq!(hs.placements.len(), 1);
-        assert_eq!(hs.figure, Some(-130000.0));
+        assert_eq!(hs.figure, Some(-130_000.0));
         let sc = cells
             .iter()
             .find(|cell| cell.kind == ForecastItemKind::ScDeposit)

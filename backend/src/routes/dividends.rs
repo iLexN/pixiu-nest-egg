@@ -6,7 +6,7 @@ use serde::Deserialize;
 use super::{AppState, parse_order, parse_status};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{Dividend, DividendPatch, NewDividend};
-use crate::store::dividends as store;
+use crate::store::{ReceivedFilter, dividends as store};
 
 pub use crate::service::dividends::DividendSummaryResponse;
 
@@ -42,14 +42,14 @@ pub async fn list(
         .as_deref()
         .map(super::parse_market)
         .transpose()?;
-    let descending = parse_order(query.order.as_deref());
+    let order = parse_order(query.order.as_deref());
     store::list(
         &state.pool,
         market,
         query.stock_id,
-        received,
+        received.map(ReceivedFilter::from),
         query.year,
-        descending,
+        order,
     )
     .await
     .map(Json)

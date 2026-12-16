@@ -6,7 +6,7 @@ use serde::Deserialize;
 use super::{AppState, finite_or, parse_order, parse_received_at, parse_status};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{Deposit, DepositPatch, NewDeposit};
-use crate::store::deposits as store;
+use crate::store::{ReceivedFilter, deposits as store};
 
 pub use crate::service::deposits::DepositSummaryResponse;
 
@@ -35,11 +35,16 @@ pub async fn list(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Deposit>>, ApiError> {
     let received = parse_status(query.status.as_deref(), "active", "ended")?;
-    let descending = parse_order(query.order.as_deref());
-    store::list(&state.pool, received, query.year, descending)
-        .await
-        .map(Json)
-        .map_err(ApiError::from)
+    let order = parse_order(query.order.as_deref());
+    store::list(
+        &state.pool,
+        received.map(ReceivedFilter::from),
+        query.year,
+        order,
+    )
+    .await
+    .map(Json)
+    .map_err(ApiError::from)
 }
 
 #[utoipa::path(
@@ -238,7 +243,7 @@ mod tests {
         let (_, created) = create(
             State(state.clone()),
             Json(new_deposit(
-                Some(140000.0),
+                Some(140_000.0),
                 None,
                 Some(1279.0),
                 Some("2026-10-13"),
@@ -248,7 +253,7 @@ mod tests {
         .await
         .expect("create blank-rate deposit");
         let id = created.id;
-        let expected = 1279.0 / 140000.0 * 365.0 / 112.0;
+        let expected = 1279.0 / 140_000.0 * 365.0 / 112.0;
         assert!((created.rate.expect("derived rate") - expected).abs() < 1e-9);
         assert!(created.rate_derived);
         assert_eq!(stored_rate(&pool, id).await, None);
@@ -265,7 +270,7 @@ mod tests {
         .await
         .expect("patch interest")
         .0;
-        let expected = 1300.0 / 140000.0 * 365.0 / 112.0;
+        let expected = 1300.0 / 140_000.0 * 365.0 / 112.0;
         assert!((updated.rate.expect("re-derived rate") - expected).abs() < 1e-9);
         assert!(updated.rate_derived);
         assert_eq!(stored_rate(&pool, id).await, None);
@@ -296,7 +301,7 @@ mod tests {
         let (_, created) = create(
             State(state.clone()),
             Json(new_deposit(
-                Some(110000.0),
+                Some(110_000.0),
                 None,
                 Some(993.0),
                 None,
@@ -327,13 +332,13 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(amount, 1000.0 + 111000.0);
+        assert_eq!(amount, 1000.0 + 111_000.0);
         let credited: f64 = sqlx::query_scalar("SELECT credited_amount FROM deposits WHERE id = ?")
             .bind(id)
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(credited, 111000.0);
+        assert_eq!(credited, 111_000.0);
         let item: f64 = sqlx::query_scalar(
             "SELECT amount FROM month_items WHERE month = '2099-10-01' AND auto_key = ?",
         )
@@ -341,7 +346,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(item, 111000.0);
+        assert_eq!(item, 111_000.0);
     }
 
     #[tokio::test]
@@ -352,7 +357,7 @@ mod tests {
         let (_, created) = create(
             State(state),
             Json(new_deposit(
-                Some(140000.0),
+                Some(140_000.0),
                 None,
                 Some(1279.0),
                 None,

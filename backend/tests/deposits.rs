@@ -10,7 +10,7 @@ async fn deposit_crud_and_filters() {
     let active = create_deposit(
         &app,
         json!({
-            "label": "SC-9632", "bank": "SC", "principal": 110000, "rate": 0.028,
+            "label": "SC-9632", "bank": "SC", "principal": 110_000, "rate": 0.028,
             "interest": 993, "end_date": "2099-10-12", "note2": "rate schedule"
         }),
     )
@@ -20,7 +20,7 @@ async fn deposit_crud_and_filters() {
     assert_eq!(active["bank"], "SC");
     assert_eq!(active["end_year"], 2099);
     assert_eq!(active["end_month"], 10);
-    approx(&active["total"], 110993.0);
+    approx(&active["total"], 110_993.0);
     assert_eq!(active["sort_order"], 1);
 
     // An ended deposit and an interest-only row.
@@ -62,7 +62,7 @@ async fn deposit_crud_and_filters() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
     approx(&body["interest"], 1000.0);
-    approx(&body["total"], 111000.0);
+    approx(&body["total"], 111_000.0);
     assert!(body["note2"].is_null());
 
     let (status, _) = send(&app, "DELETE", &format!("/api/deposits/{active_id}"), None).await;
@@ -148,7 +148,7 @@ async fn deposit_summary_reports_upcoming_rollups_and_year_tables() {
     // interest-only ended row.
     create_deposit(
         &app,
-        json!({ "label": "SC-9632", "bank": "SC", "principal": 110000, "rate": 0.028,
+        json!({ "label": "SC-9632", "bank": "SC", "principal": 110_000, "rate": 0.028,
                 "interest": 993, "end_date": "2099-10-12" }),
     )
     .await;
@@ -172,19 +172,19 @@ async fn deposit_summary_reports_upcoming_rollups_and_year_tables() {
     let upcoming = body["upcoming"].as_array().expect("upcoming");
     assert_eq!(upcoming.len(), 2);
     assert_eq!(upcoming[0]["end_date"], "2099-10-12");
-    approx(&body["active_totals"]["principal"], 190000.0);
+    approx(&body["active_totals"]["principal"], 190_000.0);
 
     let months = body["months"].as_array().expect("months");
     assert_eq!(months.len(), 2);
     assert_eq!(months[0]["month"], 10);
-    approx(&months[0]["principal"], 110000.0);
+    approx(&months[0]["principal"], 110_000.0);
     approx(&months[0]["interest"], 993.0);
-    approx(&months[0]["total"], 110993.0);
+    approx(&months[0]["total"], 110_993.0);
 
     let banks = body["banks"].as_array().expect("banks");
     assert_eq!(banks.len(), 2);
     assert_eq!(banks[0]["bank"], "SC");
-    approx(&banks[0]["principal"], 110000.0);
+    approx(&banks[0]["principal"], 110_000.0);
     assert_eq!(banks[1]["bank"], "HS");
 
     // Year tables cover every deposit ending that year, ended or not.
@@ -208,21 +208,21 @@ async fn deposit_summary_reports_upcoming_rollups_and_year_tables() {
 #[tokio::test]
 async fn deposit_placement_debits_the_account_and_delete_restores_it() {
     let (app, pool) = app_with_pool().await;
-    let hs = seed_cash(&pool, "HS", 200000.0).await;
+    let hs = seed_cash(&pool, "HS", 200_000.0).await;
 
     let deposit = create_deposit(
         &app,
-        json!({ "label": "HS-1", "bank": "HS", "principal": 130000,
+        json!({ "label": "HS-1", "bank": "HS", "principal": 130_000,
                 "interest": 1200, "start_date": "2099-10-13",
                 "end_date": "2100-02-02", "debit_account_id": hs }),
     )
     .await;
     let id = deposit["id"].as_i64().expect("id");
     assert_eq!(deposit["debited_account_id"], hs);
-    approx(&deposit["debited_amount"], 130000.0);
+    approx(&deposit["debited_amount"], 130_000.0);
     approx(&account_amount(&pool, hs).await.into(), 70000.0);
 
     let (status, _) = send(&app, "DELETE", &format!("/api/deposits/{id}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    approx(&account_amount(&pool, hs).await.into(), 200000.0);
+    approx(&account_amount(&pool, hs).await.into(), 200_000.0);
 }

@@ -6,7 +6,9 @@ use sqlx::sqlite::SqliteRow;
 use crate::calc::ValidatedDeposit;
 use crate::calc::{DepositFacts, SuggestionDeposit, deposit_total, derive_rate};
 use crate::models::{Deposit, DepositStatus, NewDeposit};
-use crate::store::{Credit, StoreError, now_timestamp, stored_date, today};
+use crate::store::{
+    Credit, ReceivedFilter, SortOrder, StoreError, now_timestamp, stored_date, today,
+};
 
 pub const DEPOSIT_COLUMNS: &str = "id, label, bank, principal, rate, interest, start_date, \
      end_date, received_at, credited_account_id, credited_amount, \
@@ -56,18 +58,18 @@ pub fn row_to_deposit(row: &SqliteRow, _today: chrono::NaiveDate) -> Result<Depo
     })
 }
 
-/// `received`: Some(false) lists only 未收訖 rows (received_at IS NULL),
-/// Some(true) only received rows.
+/// `received`: `Unreceived` lists only 未收訖 rows (`received_at` IS NULL),
+/// `Received` only received rows.
 pub async fn list(
     pool: &SqlitePool,
-    received: Option<bool>,
+    received: Option<ReceivedFilter>,
     year: Option<i32>,
-    descending: bool,
+    order: SortOrder,
 ) -> Result<Vec<Deposit>, StoreError> {
     let mut sql = format!("SELECT {DEPOSIT_COLUMNS} FROM deposits");
     let mut conditions: Vec<&str> = Vec::new();
     if let Some(received) = received {
-        if received {
+        if received == ReceivedFilter::Received {
             conditions.push("received_at IS NOT NULL");
         } else {
             conditions.push("received_at IS NULL");
@@ -80,10 +82,9 @@ pub async fn list(
         sql.push_str(" WHERE ");
         sql.push_str(&conditions.join(" AND "));
     }
-    sql.push_str(if descending {
-        " ORDER BY end_date DESC, sort_order DESC, id DESC"
-    } else {
-        " ORDER BY end_date ASC, sort_order ASC, id ASC"
+    sql.push_str(match order {
+        SortOrder::Desc => " ORDER BY end_date DESC, sort_order DESC, id DESC",
+        SortOrder::Asc => " ORDER BY end_date ASC, sort_order ASC, id ASC",
     });
 
     let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
@@ -238,6 +239,7 @@ pub async fn next_sort_order(pool: &SqlitePool) -> Result<i64, StoreError> {
 }
 
 /// The field values 收訖 stamps on a deposit row.
+#[derive(Debug)]
 pub struct MarkReceived<'a> {
     pub received_at: &'a str,
     pub interest: Option<f64>,
@@ -292,7 +294,7 @@ pub async fn load_all(pool: &SqlitePool) -> Result<Vec<Deposit>, StoreError> {
         .collect::<Result<Vec<_>, _>>()
 }
 
-/// The deposits reduced to principal/interest/end_date for the year review —
+/// The deposits reduced to `principal/interest/end_date` for the year review —
 /// unordered, exactly as the original `deposit_facts` loader.
 pub async fn year_facts(pool: &SqlitePool) -> Result<Vec<DepositFacts<'static>>, StoreError> {
     let rows = sqlx::query("SELECT principal, interest, end_date, received_at FROM deposits")

@@ -1,4 +1,4 @@
-use super::*;
+use super::{FieldError, TradeFacts};
 
 use chrono::Datelike;
 use serde::Serialize;
@@ -45,7 +45,7 @@ pub fn net_from_gross(gross: f64, tax: Option<f64>) -> f64 {
 }
 
 /// Validate user input for a dividend record.
-pub fn validate_dividend(input: DividendInput<'_>) -> Result<ValidatedDividend, Vec<FieldError>> {
+pub fn validate_dividend(input: &DividendInput<'_>) -> Result<ValidatedDividend, Vec<FieldError>> {
     let mut errors = Vec::new();
 
     if chrono::NaiveDate::parse_from_str(input.pay_date, "%Y-%m-%d").is_err() {
@@ -264,6 +264,7 @@ pub fn dividend_year_rollups(dividends: &[DividendFacts<'_>]) -> Vec<DividendYea
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calc::approx_eq;
     use crate::calc::test_helpers::*;
 
     #[test]
@@ -281,7 +282,7 @@ mod tests {
         // Later rows see the full position.
         let (shares, cost) = holdings_snapshot(&trades, day("2025-12-16"));
         assert!(approx_eq(shares, 68000.0));
-        assert!(approx_eq(cost, 208746.64));
+        assert!(approx_eq(cost, 208_746.64));
     }
 
     #[test]
@@ -300,7 +301,7 @@ mod tests {
             pay_date: "2026-09-30",
             per_share: Some(0.25),
             shares_held: Some(68000.0),
-            buy_cost: Some(208746.64),
+            buy_cost: Some(208_746.64),
             estimated_amount: None,
             received_amount: None,
             received_price: None,
@@ -311,7 +312,7 @@ mod tests {
 
     #[test]
     fn dividend_per_share_only_derives_the_estimate() {
-        let validated = validate_dividend(dividend_input()).expect("valid dividend");
+        let validated = validate_dividend(&dividend_input()).expect("valid dividend");
         assert_eq!(validated.pay_date, "2026-09-30");
         assert!(approx_eq(
             validated.estimated_amount.expect("derived"),
@@ -321,7 +322,7 @@ mod tests {
 
     #[test]
     fn dividend_estimate_only_derives_the_per_share() {
-        let validated = validate_dividend(DividendInput {
+        let validated = validate_dividend(&DividendInput {
             per_share: None,
             estimated_amount: Some(17000.0),
             ..dividend_input()
@@ -332,7 +333,7 @@ mod tests {
 
     #[test]
     fn dividend_received_only_derives_the_per_share() {
-        let validated = validate_dividend(DividendInput {
+        let validated = validate_dividend(&DividendInput {
             per_share: None,
             estimated_amount: None,
             received_amount: Some(17000.0),
@@ -344,7 +345,7 @@ mod tests {
 
     #[test]
     fn dividend_per_share_stays_empty_when_no_shares() {
-        let validated = validate_dividend(DividendInput {
+        let validated = validate_dividend(&DividendInput {
             per_share: None,
             shares_held: Some(0.0),
             estimated_amount: Some(17000.0),
@@ -356,7 +357,7 @@ mod tests {
 
     #[test]
     fn dividend_rejects_malformed_dates() {
-        let errors = validate_dividend(DividendInput {
+        let errors = validate_dividend(&DividendInput {
             pay_date: "2026/13/45",
             ..dividend_input()
         })
@@ -366,7 +367,7 @@ mod tests {
 
     #[test]
     fn dividend_rejects_negative_amounts() {
-        let errors = validate_dividend(DividendInput {
+        let errors = validate_dividend(&DividendInput {
             per_share: Some(-0.1),
             ..dividend_input()
         })
@@ -376,7 +377,7 @@ mod tests {
 
     #[test]
     fn dividend_rejects_a_record_with_no_amount_info() {
-        let errors = validate_dividend(DividendInput {
+        let errors = validate_dividend(&DividendInput {
             per_share: None,
             estimated_amount: None,
             received_amount: None,
@@ -394,7 +395,7 @@ mod tests {
 
     #[test]
     fn dividend_rejects_tax_larger_than_gross() {
-        let errors = validate_dividend(DividendInput {
+        let errors = validate_dividend(&DividendInput {
             received_amount: Some(0.0),
             gross_amount: Some(10.0),
             withholding_tax: Some(12.0),
@@ -406,7 +407,7 @@ mod tests {
 
     #[test]
     fn dividend_rejects_tax_on_a_pending_record() {
-        let errors = validate_dividend(DividendInput {
+        let errors = validate_dividend(&DividendInput {
             withholding_tax: Some(3.83),
             ..dividend_input()
         })
@@ -416,7 +417,7 @@ mod tests {
 
     #[test]
     fn dividend_rejects_negative_tax() {
-        let errors = validate_dividend(DividendInput {
+        let errors = validate_dividend(&DividendInput {
             received_amount: Some(8.93),
             withholding_tax: Some(-3.83),
             ..dividend_input()
@@ -430,8 +431,8 @@ mod tests {
         // 中國銀行 2025-12-16 row: L = M/208746.64, N = M/(4.46*68000).
         let amount = Some(8219.65);
         assert!(approx_eq(
-            yield_on_cost(amount, Some(208746.64)).unwrap(),
-            0.03937620265
+            yield_on_cost(amount, Some(208_746.64)).unwrap(),
+            0.039_376_202_65
         ));
         assert!(approx_eq(
             yield_on_price(amount, Some(4.46), Some(68000.0)).unwrap(),

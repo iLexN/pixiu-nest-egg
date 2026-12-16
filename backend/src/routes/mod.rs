@@ -25,7 +25,7 @@ use utoipa::OpenApi;
 use crate::error::ApiError;
 use crate::models::Market;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct AppState {
     pub pool: SqlitePool,
 }
@@ -34,7 +34,7 @@ pub struct AppState {
 #[openapi(info(title = "Wealth Report API", version = "0.1.0"))]
 struct ApiDoc;
 
-/// Build the API router and the OpenAPI document describing it. Routes MUST be
+/// Build the API router and the `OpenAPI` document describing it. Routes MUST be
 /// registered via `routes!` — a plain `.route()` on an `OpenApiRouter` compiles
 /// but silently leaves the endpoint out of the doc.
 pub fn api_router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
@@ -168,8 +168,8 @@ pub fn parse_status(raw: Option<&str>, active: &str, done: &str) -> Result<Optio
 
 /// The `?order=` flag the list endpoints share: `desc` (any case) sorts
 /// descending; anything else, or absent, ascending.
-pub fn parse_order(raw: Option<&str>) -> bool {
-    raw.is_some_and(|order| order.eq_ignore_ascii_case("desc"))
+pub fn parse_order(raw: Option<&str>) -> crate::store::SortOrder {
+    crate::store::SortOrder::from(raw.is_some_and(|order| order.eq_ignore_ascii_case("desc")))
 }
 
 /// A `received_at` body field: `YYYY-MM-DD` when supplied, today when absent.
@@ -204,6 +204,10 @@ mod tests {
     /// The doc is generated from the same `routes!` registrations that serve
     /// requests, so an undocumented endpoint is impossible — this instead pins
     /// the exact surface so a route change always updates this list.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pinned literal list of the API surface; splitting it defeats the pin"
+    )]
     #[tokio::test]
     async fn openapi_documents_every_api_operation() {
         let pool = connect_memory().await.expect("memory db");

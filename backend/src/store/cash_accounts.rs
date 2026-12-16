@@ -123,6 +123,7 @@ pub async fn next_sort_order(pool: &SqlitePool) -> Result<i64, StoreError> {
 
 /// The writable `cash_accounts` columns shared by `insert` and `update`;
 /// `id` stays a regular arg on `update`.
+#[derive(Debug)]
 pub struct CashAccountFields<'a> {
     pub label: &'a str,
     pub currency: Currency,
@@ -150,7 +151,7 @@ pub async fn insert(pool: &SqlitePool, fields: &CashAccountFields<'_>) -> Result
     .bind(fields.currency.as_str())
     .bind(fields.role.as_str())
     .bind(fields.amount)
-    .bind(fields.is_default_receipt as i64)
+    .bind(i64::from(fields.is_default_receipt))
     .bind(fields.sort_order)
     .bind(now_timestamp())
     .fetch_one(&mut *tx)
@@ -184,7 +185,7 @@ pub async fn update(
     .bind(fields.currency.as_str())
     .bind(fields.role.as_str())
     .bind(fields.amount)
-    .bind(fields.is_default_receipt as i64)
+    .bind(i64::from(fields.is_default_receipt))
     .bind(fields.sort_order)
     .bind(now_timestamp())
     .bind(id)
@@ -232,7 +233,7 @@ pub async fn set_amount(
 /// on them. Past receipts and placements stay readable: deposits/bonds lose
 /// their `credited_account_id`, deposits lose `debited_account_id` (the
 /// amount stays so the record keeps what was debited), and the
-/// bond_coupons/dividends FKs clear themselves via `ON DELETE SET NULL`.
+/// `bond_coupons/dividends` FKs clear themselves via `ON DELETE SET NULL`.
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
     let mut tx = pool.begin().await?;
     let account = load_one(&mut *tx, id).await?;
@@ -272,8 +273,8 @@ mod tests {
     #[tokio::test]
     async fn setting_a_new_default_clears_the_old_one() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
-        let sc = seed_bank(&pool, "渣打", 100.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
+        let sc = seed_bank(&pool, "渣打", 100.0, IsDefault::No).await;
 
         update(
             &pool,
@@ -299,7 +300,7 @@ mod tests {
     #[tokio::test]
     async fn demand_sum_nets_bank_and_card_rows() {
         let pool = connect_memory().await.expect("memory db");
-        seed_bank(&pool, "HS", 100.0, true).await;
+        seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
         let before = demand_sum(&pool).await.unwrap();
         assert_eq!(before, 100.0);
 
@@ -325,7 +326,7 @@ mod tests {
     #[tokio::test]
     async fn bank_by_label_matches_bank_rows_only() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
         assert_eq!(
             bank_by_label(&pool, "HS").await.unwrap().map(|a| a.id),
             Some(hs)
@@ -346,7 +347,7 @@ mod tests {
         let err = delete(&pool, broker.id).await.expect_err("broker refused");
         assert!(matches!(err, StoreError::Conflict(_)));
 
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
         sqlx::query(
             "INSERT INTO deposits (label, bank, principal, interest, end_date, \
              received_at, credited_account_id, credited_amount, debited_account_id, \

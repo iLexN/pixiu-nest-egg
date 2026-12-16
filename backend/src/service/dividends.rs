@@ -97,19 +97,19 @@ pub async fn create(pool: &SqlitePool, body: &NewDividend) -> Result<Dividend, S
 
     // Snapshots come from the request when given, else from trades on or
     // before the pay date — the values are then frozen on the record.
-    let (shares_held, buy_cost) = match (body.shares_held, body.buy_cost) {
-        (Some(shares), Some(cost)) => (shares, cost),
-        _ => {
+    let (shares_held, buy_cost) =
+        if let (Some(shares), Some(cost)) = (body.shares_held, body.buy_cost) {
+            (shares, cost)
+        } else {
             let (shares, cost) =
                 derive_snapshots(pool, stock_id, request_pay_date(&body.pay_date)?).await?;
             (
                 body.shares_held.unwrap_or(shares),
                 body.buy_cost.unwrap_or(cost),
             )
-        }
-    };
+        };
 
-    let validated = validate_dividend(DividendInput {
+    let validated = validate_dividend(&DividendInput {
         pay_date: &body.pay_date,
         per_share: body.per_share,
         shares_held: Some(shares_held),
@@ -127,7 +127,7 @@ pub async fn create(pool: &SqlitePool, body: &NewDividend) -> Result<Dividend, S
 }
 
 /// The dividend PATCH transition: load, merge, validate, then one
-/// transaction — the row update plus the (received_amount before, after)
+/// transaction — the row update plus the (`received_amount` before, after)
 /// pair driving credit vs reversal and the `div:<id>` month item.
 /// `Err(NotFound)` while `id` names no dividend. Returns the reloaded row.
 pub async fn update(
@@ -188,7 +188,7 @@ pub async fn update(
     }
     let note = merge_text(patch.note.clone(), existing.note);
 
-    let validated = validate_dividend(DividendInput {
+    let validated = validate_dividend(&DividendInput {
         pay_date: &pay_date,
         per_share: merge_num(patch.per_share, existing.per_share),
         shares_held,
@@ -216,7 +216,9 @@ pub async fn update(
                 &mut tx,
                 credit_currency(market),
                 amount,
-                patch.bank_in.unwrap_or(true),
+                patch
+                    .bank_in
+                    .map_or(cash_movement::BankIn::Bank, cash_movement::BankIn::from),
                 patch.account_id,
                 &now,
             )
@@ -427,7 +429,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
         seed_month(&pool, &month.to_string()).await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
         let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
         let pay_date = format!("{}-05", &month.to_string()[..7]);
         let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
@@ -519,7 +521,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
         seed_month(&pool, &month.to_string()).await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
         let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
         let pay_date = format!("{}-05", &month.to_string()[..7]);
         let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
@@ -544,7 +546,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
         seed_month(&pool, &month.to_string()).await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
         let sc: i64 = sqlx::query_scalar(
             "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
              sort_order, updated_at) VALUES ('渣打', 'HKD', 'bank', 42.0, 0, 2, \

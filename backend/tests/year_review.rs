@@ -22,21 +22,21 @@ async fn year_review_reports_manual_figures_and_feeds_sold_pl() {
         "PATCH",
         "/api/year-review/2026",
         Some(json!({
-            "income": 120000.0,
+            "income": 120_000.0,
             "invested_adjustment": 21000.0,
             "sold_pl": -1500.0,
-            "bond_principal": 160000.0,
+            "bond_principal": 160_000.0,
             "bond_interest": 6503.0,
         })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {row}");
-    approx(&row["assets"]["income"], 120000.0);
+    approx(&row["assets"]["income"], 120_000.0);
     // invested = HK net invested (500) + the manual adjustment.
     approx(&row["investment"]["invested"], 21500.0);
     // 投資純利 = Σ interest (0 here) + sold_pl.
     approx(&row["investment"]["net_investment"], -1500.0);
-    approx(&row["assets"]["bond_principal"], 160000.0);
+    approx(&row["assets"]["bond_principal"], 160_000.0);
     assert!(row["assets"]["bond_overridden"].as_bool().unwrap());
 
     // The seeded figures surface on the yearly summary and the Month Stat

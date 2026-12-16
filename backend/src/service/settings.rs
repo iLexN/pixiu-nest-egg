@@ -47,6 +47,10 @@ pub async fn get(pool: &SqlitePool) -> Result<AppSettings, StoreError> {
 
 /// Apply a settings patch after validating every supplied field; `null`
 /// clears a key (the effective value falls back to its default).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one validated field block per setting keeps the patch in field order"
+)]
 pub async fn update(
     pool: &SqlitePool,
     patch: &AppSettingsPatch,
