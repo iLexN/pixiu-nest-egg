@@ -107,4 +107,6 @@ Single-context layout: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/a
 
 ### Agent-facing API
 
-`.agents/skills/wealth-api/` — the `wealth-api` skill teaches external agents (Hermes on the user's other machine, reached over Signal) read-only access to the local API at `127.0.0.1:8787` plus the price-refresh write. Its endpoint table and `references/glossary.md` are a deliberate cache — sync them per the working rule above.
+`.agents/skills/wealth-api/` — the `wealth-api` skill teaches external agents (Hermes running on whichever machine holds the checkout, reached over Signal) read-only access to the local API at `127.0.0.1:8787` plus the price-refresh write. Its endpoint table and `references/glossary.md` are a deliberate cache — sync them per the working rule above.
+
+`.agents/skills/wealth-ops/` — the `wealth-ops` skill lets Hermes start/stop/update (git pull) the app and back up/restore the DB through `scripts/wealthctl.sh`. Keep its subcommand table in sync with the script.

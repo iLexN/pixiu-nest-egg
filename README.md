@@ -98,3 +98,12 @@ WEALTH_DB=/tmp/wealth-test.db WEALTH_ADDR=127.0.0.1:8790 cargo run -p wealth-bac
 ## Privacy
 
 `data/` and `portfolio.csv` are gitignored because they contain personal financial data. Do not commit them, and do not point `WEALTH_DB` at a path inside the repository other than `data/`. Back up `data/wealth.db` — it is the only copy of the data.
+
+### Operations script
+
+`scripts/wealthctl.sh start | stop | status | app-update | backup | list | restore <name>` runs the app and manages backups (used by the `wealth-ops` agent skill):
+
+- `start` builds the frontend and launches the backend detached on `0.0.0.0:8787` (LAN-reachable; override with `WEALTH_ADDR`).
+- `app-update` fast-forwards `main` from `origin` (refusing on local changes or divergence, and doing nothing when already up to date), backing up the DB before the pull and starting the app after; a failed build leaves the app stopped.
+- `backup` stops the app, copies the DB to `~/Documents/backup/wealth-db/wealth-<timestamp>.db` (override with `WEALTH_BACKUP_DIR`), keeps the newest 7, and starts it again.
+- `restore <name>` first saves the current DB as `wealth-pre-restore-<timestamp>.db` (its own newest-7 pool), swaps in the named backup, and rolls back automatically if the app fails to start on it.

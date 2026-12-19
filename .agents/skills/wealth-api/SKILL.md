@@ -9,7 +9,7 @@ The user's wealth data lives behind a local HTTP API at `http://127.0.0.1:8787`.
 
 ## Ground rules
 
-- If :8787 doesn't answer, the backend isn't running — say so; the user starts it from their own checkout.
+- If :8787 doesn't answer, the backend isn't running — start it with the `wealth-ops` skill.
 - If `curl` returns 4xx/5xx or non-JSON, report the HTTP status and the short error body; don't invent or smooth over an answer.
 - The table below is the whole surface this skill covers — stay inside it. A question needing anything else gets answered from the closest endpoint or declined.
 - The DB travels by manual Google Drive sync between two machines — figures may be as of the last sync rather than now; say so when freshness matters.
@@ -53,6 +53,7 @@ Reads plus this one write are the whole surface. A request to record a trade, ma
 ## Reading the numbers
 
 - Money 2dp; prices/averages up to 4dp; percentages 3dp; dates `YYYY-MM-DD`. HKD unless stated; USD figures blend at the stored fx rate and are absent while unset.
+- HTTP `Date` headers are GMT; convert to HKT (GMT+8) before reporting a Hong Kong local time, and never label the raw header time as HKT.
 - 待定/pending figures are estimates — label them; never present them as received money.
 - In a month row, `total_assets_live`/`liquid_assets_live` = `true` means 即時 (derived from current data); `false` means the value was frozen/recaptured into the row. Say "live" or "as of last recapture" accordingly.
 - 現價, 收訖, 已到期未收, 活期, 加權平均買入單價 carry precise meanings — the repo's `GLOSSARY.md` is canonical when a checkout is in reach; otherwise read `references/glossary.md` (the portable excerpt).
