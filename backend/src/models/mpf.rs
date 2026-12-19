@@ -49,8 +49,9 @@ pub struct MpfAccount {
 pub struct MpfHistoryRow {
     pub id: i64,
     pub account_id: i64,
-    /// YYYY-MM-DD.
-    pub recorded_on: String,
+    /// The recording day — typed because a stored value that fails to parse
+    /// is corruption (409), never a fallback date. Serializes as `YYYY-MM-DD`.
+    pub recorded_on: chrono::NaiveDate,
     pub contributions: f64,
     pub balance: f64,
     pub synthetic: bool,

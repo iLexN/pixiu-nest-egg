@@ -3,7 +3,7 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::SqliteRow;
 
 use crate::models::{ManualAsset, ManualAssetLiquidity};
-use crate::store::{StoreError, now_timestamp};
+use crate::store::{StoreError, now_timestamp, static_sql};
 
 fn row_to_asset(row: &SqliteRow) -> Result<ManualAsset, StoreError> {
     let liquidity: String = row.try_get("liquidity")?;
@@ -23,9 +23,11 @@ fn row_to_asset(row: &SqliteRow) -> Result<ManualAsset, StoreError> {
 const COLUMNS: &str = "id, label, liquidity, amount, note, sort_order, updated_at";
 
 pub(crate) async fn load_one(pool: &SqlitePool, id: i64) -> Result<ManualAsset, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM manual_assets WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        COLUMNS,
+        " FROM manual_assets WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_optional(pool)
     .await?
@@ -34,9 +36,11 @@ pub(crate) async fn load_one(pool: &SqlitePool, id: i64) -> Result<ManualAsset, 
 }
 
 pub async fn load_all(pool: &SqlitePool) -> Result<Vec<ManualAsset>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM manual_assets ORDER BY sort_order, id"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        COLUMNS,
+        " FROM manual_assets ORDER BY sort_order, id",
+    ]))
     .fetch_all(pool)
     .await?;
     rows.iter().map(row_to_asset).collect::<Result<Vec<_>, _>>()

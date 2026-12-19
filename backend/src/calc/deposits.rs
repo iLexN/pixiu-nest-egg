@@ -1,4 +1,4 @@
-use super::*;
+use super::{FieldError, ToF64};
 
 use chrono::Datelike;
 use serde::Serialize;
@@ -35,7 +35,7 @@ pub struct ValidatedDeposit {
 }
 
 /// Validate user input for a deposit record.
-pub fn validate_deposit(input: DepositInput<'_>) -> Result<ValidatedDeposit, Vec<FieldError>> {
+pub fn validate_deposit(input: &DepositInput<'_>) -> Result<ValidatedDeposit, Vec<FieldError>> {
     let mut errors = Vec::new();
 
     if chrono::NaiveDate::parse_from_str(input.end_date, "%Y-%m-%d").is_err() {
@@ -138,7 +138,7 @@ pub fn derive_rate(
     if days <= 0 {
         return None;
     }
-    Some(interest / principal * 365.0 / days as f64)
+    Some(interest / principal * 365.0 / days.to_f64())
 }
 
 /// The sheet's total column: `利息 + input`, blanks counting as 0.
@@ -329,7 +329,8 @@ pub fn year_rollups(deposits: &[DepositFacts<'_>]) -> Vec<YearRollup> {
                 years.len() - 1
             });
         let rollup = &mut years[index];
-        let month = &mut rollup.months[(deposit.end_date.month() - 1) as usize];
+        let month = &mut rollup.months
+            [usize::try_from(deposit.end_date.month() - 1).expect("month is 1..=12")];
         month.interest += deposit.interest.unwrap_or(0.0);
         month.payout += deposit.principal.unwrap_or(0.0);
         month.total = month.interest + month.payout;
@@ -341,17 +342,31 @@ pub fn year_rollups(deposits: &[DepositFacts<'_>]) -> Vec<YearRollup> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calc::approx_eq;
     use crate::calc::test_helpers::*;
 
     fn deposit_input<'a>() -> DepositInput<'a> {
         DepositInput {
             label: Some("SC-9632"),
             bank: Some("SC"),
-            principal: Some(110000.0),
+            principal: Some(110_000.0),
             rate: Some(0.028),
             interest: Some(993.0),
             start_date: None,
             end_date: "2026-10-12",
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Received {
+        No,
+        Yes,
+    }
+
+    impl From<bool> for Received {
+        /// `true` maps to `Yes` — the deposit is already 收訖.
+        fn from(received: bool) -> Self {
+            if received { Self::Yes } else { Self::No }
         }
     }
 
@@ -360,23 +375,23 @@ mod tests {
         principal: Option<f64>,
         interest: Option<f64>,
         end_date: &str,
-        received: bool,
+        received: Received,
     ) -> DepositFacts<'a> {
         DepositFacts {
             bank,
             principal,
             interest,
             end_date: day(end_date),
-            received,
+            received: matches!(received, Received::Yes),
         }
     }
 
     #[test]
     fn deposit_validates_a_full_row() {
-        let validated = validate_deposit(deposit_input()).expect("valid deposit");
+        let validated = validate_deposit(&deposit_input()).expect("valid deposit");
         assert_eq!(validated.label.as_deref(), Some("SC-9632"));
         assert_eq!(validated.bank.as_deref(), Some("SC"));
-        assert_eq!(validated.principal, Some(110000.0));
+        assert_eq!(validated.principal, Some(110_000.0));
         assert_eq!(validated.end_date, "2026-10-12");
     }
 
@@ -391,7 +406,7 @@ mod tests {
             start_date: None,
             end_date: "2026-05-14",
         };
-        assert!(validate_deposit(interest_only).is_ok());
+        assert!(validate_deposit(&interest_only).is_ok());
 
         let label_only = DepositInput {
             label: Some("SC-4900"),
@@ -402,12 +417,12 @@ mod tests {
             start_date: None,
             end_date: "2026-06-30",
         };
-        assert!(validate_deposit(label_only).is_ok());
+        assert!(validate_deposit(&label_only).is_ok());
     }
 
     #[test]
     fn deposit_rejects_malformed_end_date() {
-        let errors = validate_deposit(DepositInput {
+        let errors = validate_deposit(&DepositInput {
             end_date: "2026/13/45",
             ..deposit_input()
         })
@@ -417,7 +432,7 @@ mod tests {
 
     #[test]
     fn deposit_rejects_an_empty_record() {
-        let errors = validate_deposit(DepositInput {
+        let errors = validate_deposit(&DepositInput {
             label: None,
             bank: None,
             principal: None,
@@ -432,14 +447,14 @@ mod tests {
 
     #[test]
     fn deposit_rejects_negative_amounts_and_whole_rates() {
-        let errors = validate_deposit(DepositInput {
+        let errors = validate_deposit(&DepositInput {
             principal: Some(-5000.0),
             ..deposit_input()
         })
         .expect_err("negative principal must fail");
         assert!(errors.iter().any(|e| e.field == "principal"));
 
-        let errors = validate_deposit(DepositInput {
+        let errors = validate_deposit(&DepositInput {
             rate: Some(3.0),
             ..deposit_input()
         })
@@ -451,23 +466,23 @@ mod tests {
     fn deposit_status_follows_receipt_not_the_end_date() {
         assert!(deposit_active(&deposit(
             None,
-            Some(110000.0),
+            Some(110_000.0),
             None,
             "2026-01-05",
-            false
+            Received::No
         )));
         assert!(!deposit_active(&deposit(
             None,
-            Some(110000.0),
+            Some(110_000.0),
             None,
             "2027-01-05",
-            true
+            Received::Yes
         )));
     }
 
     #[test]
     fn deposit_total_counts_blanks_as_zero() {
-        assert!(approx_eq(deposit_total(Some(140000.0), None), 140000.0));
+        assert!(approx_eq(deposit_total(Some(140_000.0), None), 140_000.0));
         assert!(approx_eq(deposit_total(None, Some(539.25)), 539.25));
         assert!(approx_eq(deposit_total(None, None), 0.0));
     }
@@ -485,15 +500,15 @@ mod tests {
                 principal,
                 interest,
                 end_date,
-                day(end_date) <= snapshot,
+                Received::from(day(end_date) <= snapshot),
             )
         };
         vec![
             row(Some("HS"), Some(60000.0), Some(362.96), "2026-01-05"),
             row(None, None, Some(15.27), "2026-04-20"),
-            row(Some("SC"), Some(110000.0), Some(993.0), "2026-10-12"),
+            row(Some("SC"), Some(110_000.0), Some(993.0), "2026-10-12"),
             row(Some("SC"), Some(35000.0), Some(285.0), "2026-10-12"),
-            row(Some("SC"), Some(140000.0), None, "2026-11-02"),
+            row(Some("SC"), Some(140_000.0), None, "2026-11-02"),
             row(Some("HS"), Some(80000.0), Some(604.93), "2026-11-17"),
             row(None, None, Some(2097.0), "2026-08-18"),
             row(Some("SC"), Some(80000.0), Some(807.0), "2027-01-04"),
@@ -503,39 +518,54 @@ mod tests {
     #[test]
     fn matured_unreceived_deposit_counts_in_every_aggregate() {
         let deposits = vec![
-            deposit(Some("SC"), Some(110000.0), Some(993.0), "2026-01-05", false),
-            deposit(Some("SC"), Some(80000.0), Some(807.0), "2027-01-04", false),
+            deposit(
+                Some("SC"),
+                Some(110_000.0),
+                Some(993.0),
+                "2026-01-05",
+                Received::No,
+            ),
+            deposit(
+                Some("SC"),
+                Some(80000.0),
+                Some(807.0),
+                "2027-01-04",
+                Received::No,
+            ),
         ];
         let totals = active_totals(&deposits);
-        assert!(approx_eq(totals.principal, 190000.0));
+        assert!(approx_eq(totals.principal, 190_000.0));
         let months = active_month_rollup(&deposits);
         assert_eq!(months.len(), 2);
-        assert!(approx_eq(months[0].principal, 110000.0));
+        assert!(approx_eq(months[0].principal, 110_000.0));
         let banks = bank_rollup(&deposits);
         assert_eq!(banks.len(), 1);
-        assert!(approx_eq(banks[0].principal, 190000.0));
+        assert!(approx_eq(banks[0].principal, 190_000.0));
     }
 
     #[test]
     fn received_deposit_with_a_future_end_date_counts_in_no_aggregate() {
         let deposits = vec![deposit(
             Some("SC"),
-            Some(110000.0),
+            Some(110_000.0),
             Some(993.0),
             "2027-01-04",
-            true,
+            Received::Yes,
         )];
         assert_eq!(active_totals(&deposits).principal, 0.0);
-        assert!(active_month_rollup(&deposits).is_empty());
-        assert!(bank_rollup(&deposits).is_empty());
+        assert_eq!(
+            active_month_rollup(&deposits),
+            Vec::<ActiveMonthBucket>::new()
+        );
+        assert_eq!(bank_rollup(&deposits), Vec::<BankRollup>::new());
     }
 
     #[test]
     fn active_totals_match_the_workbook() {
         let totals = active_totals(&workbook_deposits());
-        assert!(approx_eq(totals.principal, 445000.0));
+        assert!(approx_eq(totals.principal, 445_000.0));
         assert!(approx_eq(totals.interest, 2689.93));
-        assert!(approx_eq(totals.total, 447689.93));
+        assert!(approx_eq(totals.total, 447_689.93));
     }
 
     #[test]
@@ -543,11 +573,11 @@ mod tests {
         let months = active_month_rollup(&workbook_deposits());
         assert_eq!(months.len(), 3);
         assert_eq!((months[0].year, months[0].month), (2026, 10));
-        assert!(approx_eq(months[0].principal, 145000.0));
+        assert!(approx_eq(months[0].principal, 145_000.0));
         assert!(approx_eq(months[0].interest, 1278.0));
-        assert!(approx_eq(months[0].total, 146278.0));
+        assert!(approx_eq(months[0].total, 146_278.0));
         assert_eq!((months[1].year, months[1].month), (2026, 11));
-        assert!(approx_eq(months[1].principal, 220000.0));
+        assert!(approx_eq(months[1].principal, 220_000.0));
         assert_eq!((months[2].year, months[2].month), (2027, 1));
         assert!(approx_eq(months[2].principal, 80000.0));
     }
@@ -557,9 +587,9 @@ mod tests {
         let banks = bank_rollup(&workbook_deposits());
         assert_eq!(banks.len(), 2);
         assert_eq!(banks[0].bank, "SC");
-        assert!(approx_eq(banks[0].principal, 365000.0));
+        assert!(approx_eq(banks[0].principal, 365_000.0));
         assert!(approx_eq(banks[0].interest, 2085.0));
-        assert!(approx_eq(banks[0].total, 367085.0));
+        assert!(approx_eq(banks[0].total, 367_085.0));
         assert_eq!(banks[1].bank, "HS");
         assert!(approx_eq(banks[1].principal, 80000.0));
     }
@@ -587,13 +617,13 @@ mod tests {
     #[test]
     fn derive_rate_matches_bank_quoted_rows() {
         let rate = derive_rate(
-            Some(140000.0),
+            Some(140_000.0),
             Some(1279.0),
             Some("2026-10-13"),
             "2027-02-02",
         )
         .expect("derivable");
-        assert!(approx_eq(rate, 1279.0 / 140000.0 * 365.0 / 112.0));
+        assert!(approx_eq(rate, 1279.0 / 140_000.0 * 365.0 / 112.0));
 
         let rate = derive_rate(Some(55000.0), Some(435.0), Some("2026-09-30"), "2027-01-05")
             .expect("derivable");
@@ -603,7 +633,7 @@ mod tests {
     #[test]
     fn derive_rate_returns_none_without_enough_inputs() {
         assert_eq!(
-            derive_rate(Some(140000.0), Some(1279.0), None, "2027-02-02"),
+            derive_rate(Some(140_000.0), Some(1279.0), None, "2027-02-02"),
             None
         );
         assert_eq!(
@@ -615,12 +645,12 @@ mod tests {
             None
         );
         assert_eq!(
-            derive_rate(Some(140000.0), None, Some("2026-10-13"), "2027-02-02"),
+            derive_rate(Some(140_000.0), None, Some("2026-10-13"), "2027-02-02"),
             None
         );
         assert_eq!(
             derive_rate(
-                Some(140000.0),
+                Some(140_000.0),
                 Some(1279.0),
                 Some("2027-02-02"),
                 "2027-02-02"
@@ -629,7 +659,7 @@ mod tests {
         );
         assert_eq!(
             derive_rate(
-                Some(140000.0),
+                Some(140_000.0),
                 Some(1279.0),
                 Some("2027-02-03"),
                 "2027-02-02"
@@ -638,7 +668,7 @@ mod tests {
         );
         assert_eq!(
             derive_rate(
-                Some(140000.0),
+                Some(140_000.0),
                 Some(1279.0),
                 Some("13/10/2026"),
                 "2027-02-02"
@@ -650,7 +680,7 @@ mod tests {
     #[test]
     fn derive_rate_allows_zero_interest() {
         assert_eq!(
-            derive_rate(Some(140000.0), Some(0.0), Some("2026-10-13"), "2027-02-02"),
+            derive_rate(Some(140_000.0), Some(0.0), Some("2026-10-13"), "2027-02-02"),
             Some(0.0)
         );
     }
@@ -662,19 +692,19 @@ mod tests {
         let base = DepositInput {
             label: Some("SC-9632"),
             bank: None,
-            principal: Some(110000.0),
+            principal: Some(110_000.0),
             rate: Some(0.028),
             interest: Some(993.0),
             start_date: None,
             end_date: "2026-10-12",
         };
         assert_eq!(
-            validate_deposit(base.clone()).expect("valid").start_date,
+            validate_deposit(&base.clone()).expect("valid").start_date,
             None
         );
         // A blank string counts as absent.
         assert_eq!(
-            validate_deposit(DepositInput {
+            validate_deposit(&DepositInput {
                 start_date: Some("  "),
                 ..base.clone()
             })
@@ -683,7 +713,7 @@ mod tests {
             None
         );
         assert_eq!(
-            validate_deposit(DepositInput {
+            validate_deposit(&DepositInput {
                 start_date: Some("2026-06-17"),
                 ..base.clone()
             })
@@ -692,7 +722,7 @@ mod tests {
             .as_deref(),
             Some("2026-06-17")
         );
-        let errors = validate_deposit(DepositInput {
+        let errors = validate_deposit(&DepositInput {
             start_date: Some("12/10/2026"),
             ..base
         })

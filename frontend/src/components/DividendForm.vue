@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, useId, watch } from 'vue'
 import { api, type Dividend, type SummaryStock } from '../api'
+import { fieldA11y } from '../a11y'
 import FieldError from './FieldError.vue'
 import DateInput from './DateInput.vue'
 import { fmtMoney, fmtPrice, fmtShares, todayIso } from '../format'
@@ -43,6 +44,7 @@ function emptyForm(): FormState {
 
 const form = reactive<FormState>(emptyForm())
 const { error, busy, run } = usePage()
+const uid = useId()
 
 watch(
   () => props.stocks,
@@ -179,87 +181,123 @@ function submit() {
     </h3>
 
     <div class="grid">
-      <label>
-        股票
-        <select v-model="form.stock_id" :disabled="!!props.editing" required>
-          <option v-for="stock in props.stocks" :key="stock.id" :value="stock.id">
-            {{ stock.code }}
-          </option>
-        </select>
-        <FieldError :error="error" field="code" />
-      </label>
+      <div class="field">
+        <label>
+          股票
+          <select
+            v-model="form.stock_id"
+            :disabled="!!props.editing"
+            required
+            v-bind="fieldA11y(error, 'code', `${uid}-code`)"
+          >
+            <option v-for="stock in props.stocks" :key="stock.id" :value="stock.id">
+              {{ stock.code }}
+            </option>
+          </select>
+        </label>
+        <FieldError :id="`${uid}-code`" :error="error" field="code" />
+      </div>
 
-      <label>
-        派息日
-        <DateInput v-model="form.pay_date" required />
-        <FieldError :error="error" field="pay_date" />
-      </label>
+      <div class="field">
+        <label>
+          派息日
+          <DateInput
+            v-model="form.pay_date"
+            required
+            v-bind="fieldA11y(error, 'pay_date', `${uid}-pay-date`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-pay-date`" :error="error" field="pay_date" />
+      </div>
 
-      <label>
-        每股派息
-        <input
-          v-model="form.per_share"
-          type="number"
-          step="any"
-          inputmode="decimal"
-          :placeholder="perSharePreview === null ? '' : fmtPrice(perSharePreview)"
-        />
-        <FieldError :error="error" field="per_share" />
-      </label>
+      <div class="field">
+        <label>
+          每股派息
+          <input
+            v-model="form.per_share"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            :placeholder="perSharePreview === null ? '' : fmtPrice(perSharePreview)"
+            v-bind="fieldA11y(error, 'per_share', `${uid}-per-share`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-per-share`" :error="error" field="per_share" />
+      </div>
 
-      <label>
-        預期派息
-        <input
-          v-model="form.estimated_amount"
-          type="number"
-          step="any"
-          inputmode="decimal"
-          :placeholder="preview === null ? '' : fmtMoney(preview)"
-        />
-        <FieldError :error="error" field="estimated_amount" />
-      </label>
+      <div class="field">
+        <label>
+          預期派息
+          <input
+            v-model="form.estimated_amount"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            :placeholder="preview === null ? '' : fmtMoney(preview)"
+            v-bind="fieldA11y(error, 'estimated_amount', `${uid}-estimated-amount`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-estimated-amount`" :error="error" field="estimated_amount" />
+      </div>
 
       <template v-if="props.editing?.status === 'RECEIVED'">
         <template v-if="props.editing.market === 'US'">
-          <label>
-            派息
-            <input v-model="form.gross_amount" type="number" step="any" inputmode="decimal" />
-            <FieldError :error="error" field="gross_amount" />
-          </label>
+          <div class="field">
+            <label>
+              派息
+              <input
+                v-model="form.gross_amount"
+                type="number"
+                step="any"
+                inputmode="decimal"
+                v-bind="fieldA11y(error, 'gross_amount', `${uid}-gross-amount`)"
+              />
+            </label>
+            <FieldError :id="`${uid}-gross-amount`" :error="error" field="gross_amount" />
+          </div>
 
+          <div class="field">
+            <label>
+              Tax
+              <input
+                v-model="form.withholding_tax"
+                type="number"
+                step="any"
+                inputmode="decimal"
+                v-bind="fieldA11y(error, 'withholding_tax', `${uid}-withholding-tax`)"
+              />
+            </label>
+            <FieldError :id="`${uid}-withholding-tax`" :error="error" field="withholding_tax" />
+          </div>
+        </template>
+
+        <div v-else class="field">
           <label>
-            Tax
+            實收派息
             <input
-              v-model="form.withholding_tax"
+              v-model="form.received_amount"
               type="number"
               step="any"
               inputmode="decimal"
+              v-bind="fieldA11y(error, 'received_amount', `${uid}-received-amount`)"
             />
-            <FieldError :error="error" field="withholding_tax" />
           </label>
-        </template>
+          <FieldError :id="`${uid}-received-amount`" :error="error" field="received_amount" />
+        </div>
 
-        <label v-else>
-          實收派息
-          <input
-            v-model="form.received_amount"
-            type="number"
-            step="any"
-            inputmode="decimal"
-          />
-          <FieldError :error="error" field="received_amount" />
-        </label>
-
-        <label>
-          當時現價
-          <input
-            v-model="form.received_price"
-            type="number"
-            step="any"
-            inputmode="decimal"
-          />
-          <FieldError :error="error" field="received_price" />
-        </label>
+        <div class="field">
+          <label>
+            當時現價
+            <input
+              v-model="form.received_price"
+              type="number"
+              step="any"
+              inputmode="decimal"
+              v-bind="fieldA11y(error, 'received_price', `${uid}-received-price`)"
+            />
+          </label>
+          <FieldError :id="`${uid}-received-price`" :error="error" field="received_price" />
+        </div>
       </template>
 
       <label class="wide">
@@ -308,11 +346,16 @@ function submit() {
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0.75rem;
 }
-label {
+label,
+.field {
   display: flex;
   flex-direction: column;
   font-size: 0.85rem;
   gap: 0.25rem;
+}
+.field > label {
+  display: contents;
+  font-size: inherit;
 }
 .wide {
   grid-column: 1 / -1;

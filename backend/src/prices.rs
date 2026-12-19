@@ -335,7 +335,7 @@ mod tests {
 
         let report = fetch_market_inner(&pool, Market::Us, |symbol| async move {
             match symbol.as_str() {
-                "USDHKD=X" => Ok(7.84304567),
+                "USDHKD=X" => Ok(7.843_045_67),
                 _ => Ok(699.304),
             }
         })
@@ -343,9 +343,9 @@ mod tests {
         .expect("fetch");
 
         assert_eq!(report.updated[0].price, 699.3);
-        assert_eq!(report.fx, Some(7.84304567));
+        assert_eq!(report.fx, Some(7.843_045_67));
         let rate = crate::store::fx::usd_rate(&pool).await.expect("rate");
-        assert_eq!(rate, Some(7.84304567));
+        assert_eq!(rate, Some(7.843_045_67));
     }
 
     #[tokio::test]
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(report.updated[0].code, "中國銀行");
         assert_eq!(report.updated[0].symbol, "3988.HK");
         assert_eq!(report.updated[0].price, 5.975);
-        assert!(report.unmatched.is_empty());
+        assert_eq!(report.unmatched, Vec::<String>::new());
         // A fetched price that rounds to nothing usable is reported, not stored.
         assert_eq!(report.invalid.len(), 1);
         assert_eq!(report.invalid[0].symbol.as_deref(), Some("9999.HK"));

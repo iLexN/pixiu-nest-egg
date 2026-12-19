@@ -1,6 +1,6 @@
 //! The `ibkr_transfers` log and the reported IBKR totals — the 美股 sheet's
 //! IBKR account block (A1:B5). The cash figures are the `broker`
-//! cash_accounts rows; the reported total is the `ibkr.reported_value`
+//! `cash_accounts` rows; the reported total is the `ibkr.reported_value`
 //! settings key.
 
 use std::collections::BTreeMap;
@@ -10,7 +10,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::calc::SuggestionIbkrTransfer;
 use crate::models::IbkrTransfer;
-use crate::store::{StoreError, now_timestamp, stored_date};
+use crate::store::{StoreError, now_timestamp, static_sql, stored_date};
 
 /// Σ amount over the whole `ibkr_transfers` log (the B1 cumulative figure).
 pub async fn transferred_hkd<'e, E>(exec: E) -> Result<Option<f64>, StoreError>
@@ -71,11 +71,13 @@ fn row_to_transfer(row: &SqliteRow) -> Result<IbkrTransfer, StoreError> {
 /// Every log row, newest `transfer_date` then newest id first; the source
 /// label joins `cash_accounts` (NULL for log-only rows and deleted sources).
 pub async fn list_transfers(pool: &sqlx::SqlitePool) -> Result<Vec<IbkrTransfer>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {TRANSFER_COLUMNS} FROM ibkr_transfers t \
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        TRANSFER_COLUMNS,
+        " FROM ibkr_transfers t \
          LEFT JOIN cash_accounts a ON a.id = t.from_account_id \
-         ORDER BY t.transfer_date DESC, t.id DESC"
-    )))
+         ORDER BY t.transfer_date DESC, t.id DESC",
+    ]))
     .fetch_all(pool)
     .await?;
     rows.iter().map(row_to_transfer).collect()
@@ -86,10 +88,12 @@ pub async fn load_transfer<'e, E>(exec: E, id: i64) -> Result<IbkrTransfer, Stor
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {TRANSFER_COLUMNS} FROM ibkr_transfers t \
-         LEFT JOIN cash_accounts a ON a.id = t.from_account_id WHERE t.id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        TRANSFER_COLUMNS,
+        " FROM ibkr_transfers t \
+         LEFT JOIN cash_accounts a ON a.id = t.from_account_id WHERE t.id = ?",
+    ]))
     .bind(id)
     .fetch_optional(exec)
     .await?
@@ -115,25 +119,33 @@ fn row_to_suggestion_transfer(row: &SqliteRow) -> Result<SuggestionIbkrTransfer,
     })
 }
 
+/// Which transfers `transfers_in_range` returns: `CashMovingOnly` keeps rows
+/// carrying a source account, `All` returns every recorded transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferScope {
+    All,
+    CashMovingOnly,
+}
+
 /// Transfers dated in `[first, next)` as suggestion/forecast sources. The
-/// 月結 candidates pass `cash_moving_only` (rows carrying a source account —
-/// log-only rows already have their manual items); the forecast passes
-/// `false` because every recorded transfer moved cash.
+/// 月結 candidates pass `CashMovingOnly` (rows carrying a source account —
+/// log-only rows already have their manual items); the forecast passes `All`
+/// because every recorded transfer moved cash.
 pub async fn transfers_in_range(
     pool: &sqlx::SqlitePool,
     first: &str,
     next: &str,
-    cash_moving_only: bool,
+    scope: TransferScope,
 ) -> Result<Vec<SuggestionIbkrTransfer>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+    let rows = sqlx::query(static_sql(&[
         "SELECT id, transfer_date, amount_hkd FROM ibkr_transfers \
-         WHERE transfer_date >= ? AND transfer_date < ?{}",
-        if cash_moving_only {
+         WHERE transfer_date >= ? AND transfer_date < ?",
+        if scope == TransferScope::CashMovingOnly {
             " AND from_account_id IS NOT NULL"
         } else {
             ""
-        }
-    )))
+        },
+    ]))
     .bind(first)
     .bind(next)
     .fetch_all(pool)
@@ -193,7 +205,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let hs = seed_bank(&pool, "HS", 1000.0, true).await;
+        let hs = seed_bank(&pool, "HS", 1000.0, IsDefault::Yes).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let older = insert_transfer(&pool, "2026-11-03", 10000.0, Some(hs), Some(broker))
             .await
@@ -250,7 +262,7 @@ mod tests {
     #[tokio::test]
     async fn transfers_in_range_filters_dates_and_cash_moving() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 1000.0, true).await;
+        let hs = seed_bank(&pool, "HS", 1000.0, IsDefault::Yes).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let cash = insert_transfer(&pool, "2026-10-03", 50000.0, Some(hs), Some(broker))
             .await
@@ -262,13 +274,18 @@ mod tests {
             .await
             .unwrap();
 
-        let all = transfers_in_range(&pool, "2026-10-01", "2026-11-01", false)
+        let all = transfers_in_range(&pool, "2026-10-01", "2026-11-01", TransferScope::All)
             .await
             .unwrap();
         assert_eq!(all.len(), 2);
-        let cash_only = transfers_in_range(&pool, "2026-10-01", "2026-11-01", true)
-            .await
-            .unwrap();
+        let cash_only = transfers_in_range(
+            &pool,
+            "2026-10-01",
+            "2026-11-01",
+            TransferScope::CashMovingOnly,
+        )
+        .await
+        .unwrap();
         assert_eq!(cash_only.len(), 1);
         assert_eq!(cash_only[0].id, cash);
         assert_eq!(cash_only[0].amount, 50000.0);

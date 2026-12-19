@@ -61,8 +61,9 @@ function save() {
       step="any"
       inputmode="decimal"
       class="cell-input"
-      @keyup.enter="save"
-      @keyup.esc="cancel"
+      :aria-label="label"
+      @keydown.enter="(e) => !e.isComposing && save()"
+      @keydown.esc="cancel"
     />
     <button type="button" class="link" @click="save">儲存</button>
     <button type="button" class="link" @click="cancel">取消</button>

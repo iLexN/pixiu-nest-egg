@@ -77,10 +77,10 @@ pub async fn summary(pool: &SqlitePool) -> Result<AiaSummaryResponse, StoreError
     })
 }
 
-/// Create a policy: validate, then insert at the next sort_order. Returns
+/// Create a policy: validate, then insert at the next `sort_order`. Returns
 /// the stored row.
 pub async fn create(pool: &SqlitePool, body: &NewAiaPolicy) -> Result<AiaPolicy, ServiceError> {
-    let validated = validate_aia_policy(AiaPolicyInput {
+    let validated = validate_aia_policy(&AiaPolicyInput {
         label: &body.label,
         policy_no: body.policy_no.as_deref(),
         next_pay_date: body.next_pay_date.as_deref(),
@@ -122,7 +122,7 @@ pub async fn update(
     let excluded = patch.excluded.unwrap_or(existing.excluded);
     let in_account = patch.in_account.unwrap_or(existing.in_account);
 
-    let validated = validate_aia_policy(AiaPolicyInput {
+    let validated = validate_aia_policy(&AiaPolicyInput {
         label: &label,
         policy_no: policy_no.as_deref(),
         next_pay_date: next_pay_date.as_deref(),
@@ -138,6 +138,10 @@ pub async fn update(
     .map_err(ServiceError::Validation)?;
 
     // A new current value is like a new manual price: restamp its timestamp.
+    #[expect(
+        clippy::float_cmp,
+        reason = "any stored-vs-input difference restamps the timestamp"
+    )]
     let value_updated_at = if patch.value_usd.is_some() && value_usd != existing.value_usd {
         Some(now_timestamp())
     } else {
@@ -385,7 +389,7 @@ mod tests {
         assert_eq!(untouched.value_updated_at.as_deref(), Some(stamp.as_str()));
     }
 
-    /// Update/remove on an unknown id are NotFound with the route's message.
+    /// Update/remove on an unknown id are `NotFound` with the route's message.
     #[tokio::test]
     async fn unknown_policy_ids_are_not_found() {
         let pool = crate::db::connect_memory().await.expect("memory db");

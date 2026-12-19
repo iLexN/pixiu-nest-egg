@@ -1,4 +1,4 @@
-//! Dump the OpenAPI JSON to a path (arg 1) or stdout — the frontend's
+//! Dump the `OpenAPI` JSON to a path (arg 1) or stdout — the frontend's
 //! `pnpm gen:api` runs this so codegen always types the current source.
 //!
 //! utoipa does not mark serde `Option<T>` fields `required`, but serde always

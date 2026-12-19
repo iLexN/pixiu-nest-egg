@@ -9,42 +9,67 @@ use crate::calc::{CandidateKey, bond_end, coupon, dep_end, dep_start, dividend, 
 use crate::service::cash_movement;
 use crate::store::{StoreError, bonds, deposits, dividends, ibkr as ibkr_store, months};
 
+/// The candidate keys the service write path can record or reverse.
+/// `Trade`, `AiaPay` and `PoolInput` are suggestion-read only — they never
+/// carry a service-written credit — so they are unrepresentable here and the
+/// registry cannot be called with them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum WriteCandidateKey {
+    DepStart(i64),
+    DepEnd(i64),
+    BondEnd(i64),
+    Coupon(i64),
+    Div(i64),
+    Ibkr(i64),
+}
+
+impl WriteCandidateKey {
+    /// The wide key the read/suggestion side and the stored `auto_key` use.
+    fn key(self) -> CandidateKey {
+        match self {
+            WriteCandidateKey::DepStart(id) => CandidateKey::DepStart(id),
+            WriteCandidateKey::DepEnd(id) => CandidateKey::DepEnd(id),
+            WriteCandidateKey::BondEnd(id) => CandidateKey::BondEnd(id),
+            WriteCandidateKey::Coupon(id) => CandidateKey::Coupon(id),
+            WriteCandidateKey::Div(id) => CandidateKey::Div(id),
+            WriteCandidateKey::Ibkr(id) => CandidateKey::Ibkr(id),
+        }
+    }
+}
+
 /// Rebuild the stored-row event for `key`, build its candidate the same
 /// way the suggestion read did, and record it as the month's item —
 /// clearing any dismissal for the key. A `None` event or `None` candidate
 /// records nothing.
 pub(crate) async fn record(
     conn: &mut sqlx::SqliteConnection,
-    key: &CandidateKey,
+    key: WriteCandidateKey,
 ) -> Result<(), StoreError> {
-    let candidate = match *key {
-        CandidateKey::DepStart(id) => deposits::suggestion_event(&mut *conn, id)
+    let candidate = match key {
+        WriteCandidateKey::DepStart(id) => deposits::suggestion_event(&mut *conn, id)
             .await?
             .as_ref()
             .and_then(dep_start),
-        CandidateKey::DepEnd(id) => deposits::suggestion_event(&mut *conn, id)
+        WriteCandidateKey::DepEnd(id) => deposits::suggestion_event(&mut *conn, id)
             .await?
             .as_ref()
             .and_then(dep_end),
-        CandidateKey::BondEnd(id) => bonds::bond_end_event(&mut *conn, id)
+        WriteCandidateKey::BondEnd(id) => bonds::bond_end_event(&mut *conn, id)
             .await?
             .as_ref()
             .and_then(bond_end),
-        CandidateKey::Coupon(id) => bonds::coupon_event(&mut *conn, id)
+        WriteCandidateKey::Coupon(id) => bonds::coupon_event(&mut *conn, id)
             .await?
             .as_ref()
             .and_then(coupon),
-        CandidateKey::Div(id) => dividends::suggestion_receipt(&mut *conn, id)
+        WriteCandidateKey::Div(id) => dividends::suggestion_receipt(&mut *conn, id)
             .await?
             .as_ref()
             .and_then(dividend),
-        CandidateKey::Ibkr(id) => ibkr_store::transfer_event(&mut *conn, id)
+        WriteCandidateKey::Ibkr(id) => ibkr_store::transfer_event(&mut *conn, id)
             .await?
             .as_ref()
             .and_then(ibkr),
-        CandidateKey::Trade(_) | CandidateKey::AiaPay(_) | CandidateKey::PoolInput => {
-            unreachable!("{key} candidates are suggestion-read only, never service-written")
-        }
     };
     if let Some(candidate) = candidate {
         months::record_candidate(conn, &candidate).await?;
@@ -59,28 +84,28 @@ pub(crate) async fn record(
 /// reversal exists for it.
 pub(crate) async fn unrecord(
     conn: &mut sqlx::SqliteConnection,
-    key: &CandidateKey,
+    key: WriteCandidateKey,
     now: &str,
 ) -> Result<(), StoreError> {
-    match *key {
-        CandidateKey::DepStart(id) => {
+    match key {
+        WriteCandidateKey::DepStart(id) => {
             let debit = deposits::load_debit(&mut *conn, id).await?;
             cash_movement::refund(conn, debit, now).await?;
         }
-        CandidateKey::DepEnd(_) => {}
-        CandidateKey::BondEnd(id) => {
+        WriteCandidateKey::DepEnd(_) => {}
+        WriteCandidateKey::BondEnd(id) => {
             let credit = bonds::bond_credit(&mut *conn, id).await?;
             cash_movement::reverse(conn, credit, now).await?;
         }
-        CandidateKey::Coupon(id) => {
+        WriteCandidateKey::Coupon(id) => {
             let credit = bonds::coupon_credit(&mut *conn, id).await?;
             cash_movement::reverse(conn, credit, now).await?;
         }
-        CandidateKey::Div(id) => {
+        WriteCandidateKey::Div(id) => {
             let credit = dividends::credit(&mut *conn, id).await?;
             cash_movement::reverse(conn, credit, now).await?;
         }
-        CandidateKey::Ibkr(id) => {
+        WriteCandidateKey::Ibkr(id) => {
             let transfer = ibkr_store::load_transfer(&mut *conn, id).await?;
             cash_movement::shift(
                 &mut *conn,
@@ -92,9 +117,6 @@ pub(crate) async fn unrecord(
             cash_movement::shift(conn, transfer.broker_account_id, -transfer.amount_hkd, now)
                 .await?;
         }
-        CandidateKey::Trade(_) | CandidateKey::AiaPay(_) | CandidateKey::PoolInput => {
-            unreachable!("{key} candidates are suggestion-read only, never service-written")
-        }
     }
-    months::retire_candidate(conn, key).await
+    months::retire_candidate(conn, &key.key()).await
 }

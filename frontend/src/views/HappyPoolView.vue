@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, type MonthYearSummary } from '../api'
+import { announce } from '../a11y'
 import { usePage } from '../page'
 import { fmtMoney } from '../format'
 
@@ -19,8 +20,11 @@ function copyRow(year: MonthYearSummary) {
   run(async () => {
     try {
       await navigator.clipboard.writeText([String(year.year), ...cells].join('\t'))
+      announce('已複製')
     } catch (err) {
-      throw new Error(`複製失敗: ${err instanceof Error ? err.message : String(err)}`)
+      throw new Error(`複製失敗: ${err instanceof Error ? err.message : String(err)}`, {
+        cause: err,
+      })
     }
     copiedYear.value = year.year
     setTimeout(() => {
@@ -78,14 +82,15 @@ onMounted(reload)
 
     <div class="card">
       <table>
+        <caption class="visually-hidden">HappyPool 每年結餘</caption>
         <thead>
           <tr>
-            <th>年</th>
-            <th class="num">結餘</th>
-            <th class="num">iLex input</th>
-            <th class="num">Irene input</th>
-            <th class="num">支出</th>
-            <th></th>
+            <th scope="col">年</th>
+            <th scope="col" class="num">結餘</th>
+            <th scope="col" class="num">iLex input</th>
+            <th scope="col" class="num">Irene input</th>
+            <th scope="col" class="num">支出</th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>
@@ -96,7 +101,12 @@ onMounted(reload)
             <td class="num">{{ fmtMoney(year.pool_input_sum) || '—' }}</td>
             <td class="num">{{ fmtMoney(year.entertainment_sum) || '—' }}</td>
             <td>
-              <button type="button" class="link" @click="copyRow(year)">
+              <button
+                type="button"
+                class="link"
+                :aria-label="`複製 ${year.year}`"
+                @click="copyRow(year)"
+              >
                 {{ copiedYear === year.year ? 'copied' : 'copy' }}
               </button>
             </td>

@@ -1,4 +1,4 @@
-use super::*;
+use super::FieldError;
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -37,7 +37,7 @@ pub struct ValidatedAiaPolicy {
 
 /// Validate user input for an AIA policy record.
 pub fn validate_aia_policy(
-    input: AiaPolicyInput<'_>,
+    input: &AiaPolicyInput<'_>,
 ) -> Result<ValidatedAiaPolicy, Vec<FieldError>> {
     let mut errors = Vec::new();
 
@@ -241,7 +241,7 @@ pub struct ValidatedAiaEvent {
 }
 
 /// Validate user input for a payment/withdrawal event.
-pub fn validate_aia_event(input: AiaEventInput<'_>) -> Result<ValidatedAiaEvent, Vec<FieldError>> {
+pub fn validate_aia_event(input: &AiaEventInput<'_>) -> Result<ValidatedAiaEvent, Vec<FieldError>> {
     let mut errors = Vec::new();
 
     if chrono::NaiveDate::parse_from_str(input.event_date, "%Y-%m-%d").is_err() {
@@ -286,26 +286,38 @@ mod tests {
     use super::*;
     use crate::calc::test_helpers::*;
 
+    #[derive(Clone, Copy)]
+    enum Excluded {
+        No,
+        Yes,
+    }
+
+    #[derive(Clone, Copy)]
+    enum InAccount {
+        No,
+        Yes,
+    }
+
     fn aia_facts(
         premium: f64,
         value: f64,
         withdrew: f64,
-        excluded: bool,
-        in_account: bool,
+        excluded: Excluded,
+        in_account: InAccount,
     ) -> AiaPolicyFacts {
         AiaPolicyFacts {
             premium_usd: premium,
             value_usd: value,
             withdrew_usd: withdrew,
-            excluded,
-            in_account,
+            excluded: matches!(excluded, Excluded::Yes),
+            in_account: matches!(in_account, InAccount::Yes),
         }
     }
 
     #[test]
     fn aia_balance_pct_counts_withdrawals_and_skips_zero_premium() {
         let pct = aia_balance_pct(7845.67, 127.86, 6000.0).expect("pct");
-        assert!((pct - 0.3289216667).abs() < 1e-9);
+        assert!((pct - 0.328_921_666_7).abs() < 1e-9);
         assert_eq!(aia_balance_pct(500.0, 0.0, 0.0), None);
     }
 
@@ -314,12 +326,12 @@ mod tests {
         // The sheet's rows: irene 20% excluded from totals, irene 年金 out of
         // display value but counted.
         let policies = [
-            aia_facts(24960.0, 14284.35, 0.0, false, true),
-            aia_facts(6000.0, 7845.67, 127.86, false, true),
-            aia_facts(5000.0, 245.47, 0.0, true, true), // irene 20%
-            aia_facts(3823.98, 2231.93, 0.0, false, false), // irene 年金
+            aia_facts(24960.0, 14284.35, 0.0, Excluded::No, InAccount::Yes),
+            aia_facts(6000.0, 7845.67, 127.86, Excluded::No, InAccount::Yes),
+            aia_facts(5000.0, 245.47, 0.0, Excluded::Yes, InAccount::Yes), // irene 20%
+            aia_facts(3823.98, 2231.93, 0.0, Excluded::No, InAccount::No), // irene 年金
         ];
-        let totals = aia_totals(&policies, Some(7.84522932));
+        let totals = aia_totals(&policies, Some(7.845_229_32));
         assert_eq!(totals.premium, 34783.98);
         assert_eq!(totals.value, 24361.95);
         assert_eq!(totals.withdrew, 127.86);
@@ -327,15 +339,21 @@ mod tests {
         assert_eq!(totals.display_value, 22375.49);
         let pct = totals.balance_pct.expect("balance pct");
         assert!((pct - (24361.95 + 127.86 - 34783.98) / 34783.98).abs() < 1e-9);
-        assert_eq!(totals.premium_hkd, Some(34783.98 * 7.84522932));
+        assert_eq!(totals.premium_hkd, Some(34783.98 * 7.845_229_32));
     }
 
     #[test]
     fn aia_totals_overall_return_matches_the_sheet() {
-        let policies = [aia_facts(124781.98, 89260.78, 379.07, false, true)];
+        let policies = [aia_facts(
+            124_781.98,
+            89260.78,
+            379.07,
+            Excluded::No,
+            InAccount::Yes,
+        )];
         let totals = aia_totals(&policies, None);
         let pct = totals.balance_pct.expect("balance pct");
-        assert!((pct - -0.2816282).abs() < 1e-6);
+        assert!((pct - -0.281_628_2).abs() < 1e-6);
         assert_eq!(totals.premium_hkd, None, "no rate -> no HKD figures");
     }
 
@@ -398,37 +416,37 @@ mod tests {
             excluded: false,
             in_account: true,
         };
-        assert!(validate_aia_policy(base.clone()).is_ok());
+        assert!(validate_aia_policy(&base.clone()).is_ok());
         assert!(
-            validate_aia_policy(AiaPolicyInput {
+            validate_aia_policy(&AiaPolicyInput {
                 label: "  ",
                 ..base.clone()
             })
             .is_err()
         );
         assert!(
-            validate_aia_policy(AiaPolicyInput {
+            validate_aia_policy(&AiaPolicyInput {
                 premium_usd: -1.0,
                 ..base.clone()
             })
             .is_err()
         );
         assert!(
-            validate_aia_policy(AiaPolicyInput {
+            validate_aia_policy(&AiaPolicyInput {
                 next_pay_date: Some("not-a-date"),
                 ..base.clone()
             })
             .is_err()
         );
         assert!(
-            validate_aia_policy(AiaPolicyInput {
+            validate_aia_policy(&AiaPolicyInput {
                 link: Some("https://example.com/policy.pdf"),
                 ..base.clone()
             })
             .is_ok()
         );
         assert!(
-            validate_aia_policy(AiaPolicyInput {
+            validate_aia_policy(&AiaPolicyInput {
                 link: Some("javascript:alert(1)"),
                 ..base
             })
@@ -439,7 +457,7 @@ mod tests {
     #[test]
     fn validate_aia_event_rejects_bad_input() {
         use crate::models::AiaEventKind;
-        let valid = validate_aia_event(AiaEventInput {
+        let valid = validate_aia_event(&AiaEventInput {
             kind: AiaEventKind::Payment,
             event_date: "2026-07-01",
             amount_usd: 8320.0,
@@ -447,7 +465,7 @@ mod tests {
         });
         assert!(valid.is_ok());
         assert!(
-            validate_aia_event(AiaEventInput {
+            validate_aia_event(&AiaEventInput {
                 kind: AiaEventKind::Withdrawal,
                 event_date: "2026-07-01",
                 amount_usd: 0.0,
@@ -456,7 +474,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            validate_aia_event(AiaEventInput {
+            validate_aia_event(&AiaEventInput {
                 kind: AiaEventKind::Payment,
                 event_date: "bad",
                 amount_usd: 10.0,

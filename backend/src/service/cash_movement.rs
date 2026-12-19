@@ -9,8 +9,23 @@ use crate::service::ServiceError;
 use crate::store::cash_accounts;
 use crate::store::{Credit, StoreError};
 
+/// Whether a receipt banks its amount into a cash account: `Bank` credits
+/// the chosen/default account, `Skip` records no movement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BankIn {
+    Bank,
+    Skip,
+}
+
+impl From<bool> for BankIn {
+    /// The `bank_in` request flag: `true` → `Bank`.
+    fn from(bank_in: bool) -> Self {
+        if bank_in { Self::Bank } else { Self::Skip }
+    }
+}
+
 /// Pick the account a receipt banks into: the caller's explicit choice first,
-/// else the currency's default-receipt account. `bank_in == false` and no
+/// else the currency's default-receipt account. `BankIn::Skip` and no
 /// default both mean no credit. An explicit `account_id` must name an account
 /// in the receipt's currency. The credited account — explicit or default —
 /// must be a `bank` for HKD: a card or the IBKR HKD broker is never a 存入活期
@@ -19,10 +34,10 @@ async fn choose(
     conn: &mut sqlx::SqliteConnection,
     currency: Currency,
     amount: f64,
-    bank_in: bool,
+    bank_in: BankIn,
     account_id: Option<i64>,
 ) -> Result<Option<Credit>, ServiceError> {
-    if !bank_in {
+    if bank_in == BankIn::Skip {
         return Ok(None);
     }
     let account = match account_id {
@@ -60,7 +75,7 @@ pub async fn credit(
     conn: &mut sqlx::SqliteConnection,
     currency: Currency,
     amount: f64,
-    bank_in: bool,
+    bank_in: BankIn,
     account_id: Option<i64>,
     now: &str,
 ) -> Result<Option<Credit>, ServiceError> {
@@ -214,15 +229,15 @@ mod tests {
 
     const NOW: &str = "2026-10-20T00:00:00";
 
-    /// 1. bank_in with no explicit account banks into the currency default.
+    /// 1. `bank_in` with no explicit account banks into the currency default.
     #[tokio::test]
     async fn credit_uses_the_default_account() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
-        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, IsDefault::No).await;
         let mut conn = pool.acquire().await.unwrap();
 
-        let credit = credit(&mut conn, Currency::Hkd, 50.0, true, None, NOW)
+        let credit = credit(&mut conn, Currency::Hkd, 50.0, BankIn::Bank, None, NOW)
             .await
             .unwrap();
         assert_eq!(credit.map(|c| (c.account_id, c.amount)), Some((hs, 50.0)));
@@ -235,11 +250,11 @@ mod tests {
     #[tokio::test]
     async fn credit_honours_an_explicit_account() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
-        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, IsDefault::No).await;
         let mut conn = pool.acquire().await.unwrap();
 
-        let credit = credit(&mut conn, Currency::Hkd, 50.0, true, Some(sc), NOW)
+        let credit = credit(&mut conn, Currency::Hkd, 50.0, BankIn::Bank, Some(sc), NOW)
             .await
             .unwrap();
         assert_eq!(credit.unwrap().account_id, sc);
@@ -262,7 +277,7 @@ mod tests {
         .unwrap();
         let mut conn = pool.acquire().await.unwrap();
 
-        let err = credit(&mut conn, Currency::Hkd, 50.0, true, Some(usd), NOW)
+        let err = credit(&mut conn, Currency::Hkd, 50.0, BankIn::Bank, Some(usd), NOW)
             .await
             .expect_err("mismatch");
         assert!(matches!(err, ServiceError::Validation(_)));
@@ -272,10 +287,10 @@ mod tests {
     #[tokio::test]
     async fn credit_is_a_no_op_without_a_default() {
         let pool = connect_memory().await.expect("memory db");
-        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, IsDefault::No).await;
         let mut conn = pool.acquire().await.unwrap();
 
-        let credit = credit(&mut conn, Currency::Hkd, 50.0, true, None, NOW)
+        let credit = credit(&mut conn, Currency::Hkd, 50.0, BankIn::Bank, None, NOW)
             .await
             .unwrap();
         assert!(credit.is_none());
@@ -288,11 +303,11 @@ mod tests {
     #[tokio::test]
     async fn reversal_follows_the_recorded_account() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
-        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, IsDefault::No).await;
         let mut conn = pool.acquire().await.unwrap();
 
-        let credit = credit(&mut conn, Currency::Hkd, 50.0, true, None, NOW)
+        let credit = credit(&mut conn, Currency::Hkd, 50.0, BankIn::Bank, None, NOW)
             .await
             .unwrap()
             .unwrap();
@@ -316,10 +331,10 @@ mod tests {
     #[tokio::test]
     async fn reversal_after_account_deletion_is_a_no_op() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
-        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, IsDefault::No).await;
         let mut conn = pool.acquire().await.unwrap();
-        let credit = credit(&mut conn, Currency::Hkd, 50.0, true, Some(hs), NOW)
+        let credit = credit(&mut conn, Currency::Hkd, 50.0, BankIn::Bank, Some(hs), NOW)
             .await
             .unwrap();
         drop(conn);
@@ -361,9 +376,16 @@ mod tests {
         let mut conn = pool.acquire().await.unwrap();
 
         for target in [card, hkd_broker] {
-            let err = credit(&mut conn, Currency::Hkd, 500.0, true, Some(target), NOW)
-                .await
-                .expect_err("non-bank target rejected");
+            let err = credit(
+                &mut conn,
+                Currency::Hkd,
+                500.0,
+                BankIn::Bank,
+                Some(target),
+                NOW,
+            )
+            .await
+            .expect_err("non-bank target rejected");
             let ServiceError::Validation(errors) = err else {
                 panic!("expected Validation, got {err:?}")
             };
@@ -397,7 +419,7 @@ mod tests {
         .unwrap();
         let mut conn = pool.acquire().await.unwrap();
 
-        let err = credit(&mut conn, Currency::Hkd, 500.0, true, None, NOW)
+        let err = credit(&mut conn, Currency::Hkd, 500.0, BankIn::Bank, None, NOW)
             .await
             .expect_err("non-bank default rejected");
         let ServiceError::Validation(errors) = err else {
@@ -422,9 +444,16 @@ mod tests {
         let broker_before = account_amount(&pool, usd_broker).await;
         let mut conn = pool.acquire().await.unwrap();
 
-        let credit = credit(&mut conn, Currency::Usd, 50.0, true, Some(usd_broker), NOW)
-            .await
-            .unwrap();
+        let credit = credit(
+            &mut conn,
+            Currency::Usd,
+            50.0,
+            BankIn::Bank,
+            Some(usd_broker),
+            NOW,
+        )
+        .await
+        .unwrap();
         assert_eq!(credit.map(|c| c.account_id), Some(usd_broker));
         drop(conn);
         assert_eq!(
@@ -437,9 +466,9 @@ mod tests {
     #[tokio::test]
     async fn bank_in_false_credits_nothing() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
         let mut conn = pool.acquire().await.unwrap();
-        let credit = credit(&mut conn, Currency::Hkd, 50.0, false, Some(hs), NOW)
+        let credit = credit(&mut conn, Currency::Hkd, 50.0, BankIn::Skip, Some(hs), NOW)
             .await
             .unwrap();
         assert!(credit.is_none());
@@ -451,7 +480,7 @@ mod tests {
     #[tokio::test]
     async fn debit_bank_debits_and_returns_the_account() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
         let mut conn = pool.acquire().await.unwrap();
 
         let account = debit_bank(
@@ -474,7 +503,7 @@ mod tests {
     #[tokio::test]
     async fn debit_bank_validates_role_and_balance() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
         let broker: i64 = sqlx::query_scalar(
             "SELECT id FROM cash_accounts WHERE role = 'broker' AND currency = 'HKD'",
         )
@@ -507,8 +536,8 @@ mod tests {
     #[tokio::test]
     async fn shift_applies_or_skips() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 100.0, true).await;
-        let sc = seed_bank(&pool, "渣打", 0.0, false).await;
+        let hs = seed_bank(&pool, "HS", 100.0, IsDefault::Yes).await;
+        let sc = seed_bank(&pool, "渣打", 0.0, IsDefault::No).await;
         let mut conn = pool.acquire().await.unwrap();
 
         shift(&mut conn, Some(hs), -30.0, NOW).await.unwrap();

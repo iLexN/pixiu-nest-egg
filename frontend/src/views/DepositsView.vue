@@ -102,12 +102,13 @@ onMounted(reload)
 
       <h4>到期月份</h4>
       <table class="rollup">
+        <caption class="visually-hidden">到期月份</caption>
         <thead>
           <tr>
-            <th>月份</th>
-            <th class="num">合計</th>
-            <th class="num">利息</th>
-            <th class="num">定期</th>
+            <th scope="col">月份</th>
+            <th scope="col" class="num">合計</th>
+            <th scope="col" class="num">利息</th>
+            <th scope="col" class="num">定期</th>
           </tr>
         </thead>
         <tbody>
@@ -125,12 +126,13 @@ onMounted(reload)
 
       <h4>銀行分佈</h4>
       <table class="rollup">
+        <caption class="visually-hidden">銀行分佈</caption>
         <thead>
           <tr>
-            <th>銀行</th>
-            <th class="num">合計</th>
-            <th class="num">利息</th>
-            <th class="num">定期</th>
+            <th scope="col">銀行</th>
+            <th scope="col" class="num">合計</th>
+            <th scope="col" class="num">利息</th>
+            <th scope="col" class="num">定期</th>
           </tr>
         </thead>
         <tbody>

@@ -26,9 +26,9 @@ async fn dividend_lifecycle_freezes_its_snapshots() {
     let id = body["id"].as_i64().expect("id");
     assert_eq!(body["status"], "PENDING");
     approx(&body["shares_held"], 68000.0);
-    approx(&body["buy_cost"], 208746.64);
+    approx(&body["buy_cost"], 208_746.64);
     approx(&body["estimated_amount"], 13600.0);
-    approx(&body["yield_on_cost"], 13600.0 / 208746.64);
+    approx(&body["yield_on_cost"], 13600.0 / 208_746.64);
     assert!(body["yield_on_price"].is_null());
 
     // A later buy must not rewrite the recorded dividend's snapshot.
@@ -36,7 +36,7 @@ async fn dividend_lifecycle_freezes_its_snapshots() {
     let (_, body) = send(&app, "GET", "/api/dividends?market=HK", None).await;
     let row = &body.as_array().expect("array")[0];
     approx(&row["shares_held"], 68000.0);
-    approx(&row["buy_cost"], 208746.64);
+    approx(&row["buy_cost"], 208_746.64);
 
     // Receiving flips the status and unlocks the second rate; the estimate
     // stays for comparison.
@@ -64,7 +64,7 @@ async fn dividend_lifecycle_freezes_its_snapshots() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
     approx(&body["shares_held"], 69000.0);
-    approx(&body["buy_cost"], 213746.64);
+    approx(&body["buy_cost"], 213_746.64);
 
     let (_, body) = send(&app, "GET", "/api/dividends?status=received", None).await;
     assert_eq!(body.as_array().expect("array").len(), 1);
@@ -176,6 +176,10 @@ async fn dividend_receipt_without_stock_price_stores_null() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test walks one scenario end to end"
+)]
 async fn dividend_us_receipt_with_withholding_tax() {
     let app = app().await;
     create_stock(&app, "US", "VOO", None).await;
@@ -263,7 +267,8 @@ async fn dividend_us_receipt_with_withholding_tax() {
     let (_, overview) = send(&app, "GET", "/api/overview", None).await;
     approx(&overview["ibkr"]["usd_cash"], 8.93);
 
-    // (g) Editing the received record with a new gross + tax recomputes net.
+    // (g) A gross edit that would change the net of a received record is
+    // rejected: the correction path is clearing the receipt, then re-receiving.
     let (status, body) = send(
         &app,
         "PATCH",
@@ -271,11 +276,18 @@ async fn dividend_us_receipt_with_withholding_tax() {
         Some(json!({ "gross_amount": 12.80, "withholding_tax": 3.84 })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "body = {body}");
-    approx(&body["received_amount"], 8.96);
-    approx(&body["withholding_tax"], 3.84);
-    approx(&body["gross_amount"], 12.80);
-    // No re-banking on an amount edit — the credit stays at 8.93.
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body = {body}");
+    assert!(
+        body["fields"]
+            .as_array()
+            .expect("fields")
+            .iter()
+            .any(|f| f["field"] == "received_amount"),
+        "body = {body}"
+    );
+    let (_, body) = send(&app, "GET", "/api/dividends?market=US", None).await;
+    approx(&body[0]["received_amount"], 8.93);
+    approx(&body[0]["gross_amount"], 12.76);
     let (_, overview) = send(&app, "GET", "/api/overview", None).await;
     approx(&overview["ibkr"]["usd_cash"], 8.93);
 
@@ -294,7 +306,30 @@ async fn dividend_us_receipt_with_withholding_tax() {
     let (_, overview) = send(&app, "GET", "/api/overview", None).await;
     approx(&overview["ibkr"]["usd_cash"], 0.0);
 
+    // Correcting the receipt: re-receive with the amended gross + tax.
+    let (status, body) = send(
+        &app,
+        "PATCH",
+        &format!("/api/dividends/{id}"),
+        Some(json!({ "gross_amount": 12.80, "withholding_tax": 3.84 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    approx(&body["received_amount"], 8.96);
+    approx(&body["withholding_tax"], 3.84);
+    approx(&body["gross_amount"], 12.80);
+    let (_, overview) = send(&app, "GET", "/api/overview", None).await;
+    approx(&overview["ibkr"]["usd_cash"], 8.96);
+
     // (b) Gross only: received = gross, tax stays null.
+    let (status, body) = send(
+        &app,
+        "PATCH",
+        &format!("/api/dividends/{id}"),
+        Some(json!({ "received_amount": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
     let (status, body) = send(
         &app,
         "PATCH",

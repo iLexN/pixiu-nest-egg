@@ -9,7 +9,9 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::calc::{DepositFacts, ValidatedDeposit, deposit_total};
 use crate::models::{DepositStatus, FamilyDeposit};
-use crate::store::{StoreError, now_timestamp, stored_date};
+use crate::store::{
+    ReceivedFilter, SortOrder, StoreError, now_timestamp, query_builder, static_sql, stored_date,
+};
 
 pub const FAMILY_DEPOSIT_COLUMNS: &str = "id, holder, label, bank, principal, interest, \
      start_date, end_date, received_at, note, sort_order";
@@ -57,50 +59,42 @@ pub fn facts_of(deposit: &FamilyDeposit) -> Result<DepositFacts<'_>, StoreError>
     })
 }
 
-/// `received`: Some(false) lists only 未收訖 rows, Some(true) only received.
+/// `received`: `Unreceived` lists only 未收訖 rows, `Received` only received.
 pub async fn list(
     pool: &SqlitePool,
-    received: Option<bool>,
+    received: Option<ReceivedFilter>,
     holder: Option<&str>,
     year: Option<i32>,
-    descending: bool,
+    order: SortOrder,
 ) -> Result<Vec<FamilyDeposit>, StoreError> {
-    let mut sql = format!("SELECT {FAMILY_DEPOSIT_COLUMNS} FROM family_deposits");
-    let mut conditions: Vec<&str> = Vec::new();
+    let mut qb = query_builder(&["SELECT ", FAMILY_DEPOSIT_COLUMNS, " FROM family_deposits"]);
+    let mut glue = " WHERE ";
     if let Some(received) = received {
-        if received {
-            conditions.push("received_at IS NOT NULL");
+        qb.push(glue);
+        glue = " AND ";
+        if received == ReceivedFilter::Received {
+            qb.push("received_at IS NOT NULL");
         } else {
-            conditions.push("received_at IS NULL");
+            qb.push("received_at IS NULL");
         }
     }
-    if holder.is_some() {
-        conditions.push("holder = ?");
-    }
-    if year.is_some() {
-        conditions.push("end_date >= ? AND end_date <= ?");
-    }
-    if !conditions.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&conditions.join(" AND "));
-    }
-    sql.push_str(if descending {
-        " ORDER BY end_date DESC, sort_order DESC, id DESC"
-    } else {
-        " ORDER BY end_date ASC, sort_order ASC, id ASC"
-    });
-
-    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
     if let Some(holder) = holder {
-        statement = statement.bind(holder);
+        qb.push(glue).push("holder = ").push_bind(holder);
+        glue = " AND ";
     }
     if let Some(year) = year {
-        statement = statement
-            .bind(format!("{year:04}-01-01"))
-            .bind(format!("{year:04}-12-31"));
+        qb.push(glue)
+            .push("end_date >= ")
+            .push_bind(format!("{year:04}-01-01"))
+            .push(" AND end_date <= ")
+            .push_bind(format!("{year:04}-12-31"));
     }
+    qb.push(match order {
+        SortOrder::Desc => " ORDER BY end_date DESC, sort_order DESC, id DESC",
+        SortOrder::Asc => " ORDER BY end_date ASC, sort_order ASC, id ASC",
+    });
 
-    statement
+    qb.build()
         .fetch_all(pool)
         .await?
         .iter()
@@ -116,7 +110,7 @@ pub async fn next_sort_order(pool: &SqlitePool) -> Result<i64, StoreError> {
     )
 }
 
-/// Unlike `deposits`, a past end_date is never auto-received — the user
+/// Unlike `deposits`, a past `end_date` is never auto-received — the user
 /// confirms receipt explicitly with 收訖.
 pub async fn insert_family_deposit(
     pool: &SqlitePool,
@@ -183,6 +177,7 @@ pub async fn delete_family_deposit(pool: &SqlitePool, id: i64) -> Result<u64, St
 }
 
 /// The field values 收訖 stamps on a family deposit row.
+#[derive(Debug)]
 pub struct MarkReceived<'a> {
     pub received_at: &'a str,
     pub interest: Option<f64>,
@@ -233,9 +228,11 @@ pub async fn mark_received(
 }
 
 pub async fn load_one(pool: &SqlitePool, id: i64) -> Result<FamilyDeposit, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {FAMILY_DEPOSIT_COLUMNS} FROM family_deposits WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        FAMILY_DEPOSIT_COLUMNS,
+        " FROM family_deposits WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_optional(pool)
     .await?
@@ -244,9 +241,11 @@ pub async fn load_one(pool: &SqlitePool, id: i64) -> Result<FamilyDeposit, Store
 }
 
 pub async fn load_all(pool: &SqlitePool) -> Result<Vec<FamilyDeposit>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {FAMILY_DEPOSIT_COLUMNS} FROM family_deposits ORDER BY sort_order, id"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        FAMILY_DEPOSIT_COLUMNS,
+        " FROM family_deposits ORDER BY sort_order, id",
+    ]))
     .fetch_all(pool)
     .await?;
     rows.iter()
@@ -260,7 +259,7 @@ mod tests {
     use crate::db::connect_memory;
 
     /// 收訖 is final: marking an already-received deposit conflicts, and an
-    /// unknown id is NotFound.
+    /// unknown id is `NotFound`.
     #[tokio::test]
     async fn mark_received_on_a_received_deposit_conflicts() {
         let pool = connect_memory().await.expect("memory db");

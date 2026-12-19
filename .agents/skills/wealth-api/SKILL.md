@@ -37,10 +37,10 @@ Append `| python3 -m json.tool` only when you want pretty output — compact JSO
 | Spending / a month / savings | `GET /api/months?year=YYYY`, `GET /api/months/{ym}` (e.g. `2025-11`), `GET /api/months/summary` |
 | Cash forecast | `GET /api/forecast` |
 | Annual review | `GET /api/year-review` |
-| MPF / manual assets / fx / family | `GET /api/mpf`, `GET /api/manual-assets`, `GET /api/fx-rates`, `GET /api/family/deposits` |
+| MPF / manual assets / fx / family | `GET /api/mpf` (accounts, totals, note, `history_years`), `GET /api/mpf/history?year=YYYY` (`&account_id=` optional) history rows; `GET /api/manual-assets`, `GET /api/fx-rates`, `GET /api/family/deposits` |
 | Settings (salary, pool rate, goals, bill) | `GET /api/settings` |
 
-Status values differ per domain — deposits `active|ended`, bonds `active|matured`, dividends `pending|received`. Shared list params: `?year=YYYY` (deposits, dividends, months), `?order=desc`, `?market=HK|US` (stocks, trades, dividends), `?bond_id=` (coupons), `?stock_id=` (trades, dividends). Trades also take `?code=`, `?from=`, `?to=` (date range, `YYYY-MM-DD`).
+Status values differ per domain — deposits `active|ended`, bonds `active|matured`, dividends `pending|received`. Shared list params: `?year=YYYY` (deposits, dividends, months, mpf/history — required there; `GET /api/mpf` returns `history_years`, not rows), `?order=desc`, `?market=HK|US` (stocks, trades, dividends), `?bond_id=` (coupons), `?stock_id=` (trades, dividends). Trades also take `?code=`, `?from=`, `?to=` (date range, `YYYY-MM-DD`).
 
 ## Price refresh (the one write)
 

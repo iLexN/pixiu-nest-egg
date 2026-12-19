@@ -304,18 +304,19 @@ onMounted(reload)
       </div>
 
       <table>
+        <caption class="visually-hidden">保單</caption>
         <thead>
           <tr>
-            <th>名稱</th>
-            <th>保單號</th>
-            <th>下期繳費</th>
-            <th class="num">已繳保費</th>
-            <th class="num">現值</th>
-            <th class="num">回報率</th>
-            <th class="num">餘下年期</th>
-            <th class="num">已提取</th>
-            <th></th>
-            <th></th>
+            <th scope="col">名稱</th>
+            <th scope="col">保單號</th>
+            <th scope="col">下期繳費</th>
+            <th scope="col" class="num">已繳保費</th>
+            <th scope="col" class="num">現值</th>
+            <th scope="col" class="num">回報率</th>
+            <th scope="col" class="num">餘下年期</th>
+            <th scope="col" class="num">已提取</th>
+            <th scope="col"></th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>
@@ -476,13 +477,14 @@ onMounted(reload)
           <small v-if="policy.policy_no" class="muted">{{ policy.policy_no }}</small>
         </h4>
         <table>
+          <caption class="visually-hidden">{{ policy.label }}</caption>
           <thead>
             <tr>
-              <th>日期</th>
-              <th>類別</th>
-              <th class="num">金額 USD</th>
-              <th>備註</th>
-              <th></th>
+              <th scope="col">日期</th>
+              <th scope="col">類別</th>
+              <th scope="col" class="num">金額 USD</th>
+              <th scope="col">備註</th>
+              <th scope="col"></th>
             </tr>
           </thead>
           <tbody>

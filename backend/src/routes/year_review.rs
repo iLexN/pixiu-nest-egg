@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 
 use super::AppState;
-use crate::calc::YearReviewRow;
+use crate::calc::{YearReviewAssets, YearReviewInvestment, YearReviewLedger, YearReviewRow};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::YearReviewPatch;
 use crate::service::year_review::{YearReviewResponse, build};
@@ -67,9 +67,9 @@ pub async fn update(
         .find(|row| row.year == year)
         .unwrap_or(YearReviewRow {
             year,
-            ledger: Default::default(),
-            investment: Default::default(),
-            assets: Default::default(),
+            ledger: YearReviewLedger::default(),
+            investment: YearReviewInvestment::default(),
+            assets: YearReviewAssets::default(),
             record: None,
         });
     Ok(Json(row))

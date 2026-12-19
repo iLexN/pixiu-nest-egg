@@ -1,9 +1,10 @@
+use chrono::Datelike;
 use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::calc::{
-    MpfAccountInput, MpfPoint, MpfTotals, mpf_figures, mpf_last_month, mpf_max, mpf_totals,
-    validate_mpf_account,
+    MpfAccountInput, MpfPoint, MpfTotals, history_years, mpf_figures, mpf_last_month, mpf_max,
+    mpf_totals, validate_mpf_account,
 };
 use crate::models::{MpfAccount, MpfAccountPatch, MpfHistoryRow, NewMpfAccount};
 use crate::patch::merge_text;
@@ -17,11 +18,12 @@ pub struct MpfResponse {
     pub accounts: Vec<MpfAccount>,
     pub totals: MpfTotals,
     pub note: Option<String>,
-    pub history: Vec<MpfHistoryRow>,
+    pub history_years: Vec<i32>,
 }
 
-/// The MPF page read model — accounts with derived figures, history, note,
-/// and totals, all derived from the stored rows on each read.
+/// The MPF page read model — accounts with derived figures, note, totals,
+/// and the years available on the history read. History rows themselves are
+/// served one year at a time by `history`.
 pub async fn overview(pool: &SqlitePool) -> Result<MpfResponse, StoreError> {
     let today = today();
     let stored = mpf::load_all_stored(pool).await?;
@@ -37,21 +39,35 @@ pub async fn overview(pool: &SqlitePool) -> Result<MpfResponse, StoreError> {
     let seed_max = crate::store::settings::mpf_seed_max(pool).await?;
     let totals = mpf_totals(&facts, today, seed_max.0, seed_max.1);
     let note = crate::store::settings::mpf_note(pool).await?;
+    let years = history.iter().map(|row| row.recorded_on.year());
     Ok(MpfResponse {
         today: today.to_string(),
         accounts,
         totals,
         note,
-        history,
+        history_years: history_years(years, today),
     })
 }
 
-/// Create an account at the market's next sort_order and return it
+/// One year's history rows, newest first. `Err(NotFound)` while `account_id`
+/// names no account; a year with no rows is `Ok(vec![])`.
+pub async fn history(
+    pool: &SqlitePool,
+    year: i32,
+    account_id: Option<i64>,
+) -> Result<Vec<MpfHistoryRow>, ServiceError> {
+    if let Some(id) = account_id {
+        mpf::load_stored(pool, id).await?;
+    }
+    Ok(mpf::load_history_year(pool, year, account_id).await?)
+}
+
+/// Create an account at the market's next `sort_order` and return it
 /// presented. `Err(Validation)` on invalid figures.
 pub async fn create(pool: &SqlitePool, body: &NewMpfAccount) -> Result<MpfAccount, ServiceError> {
     let contributions = body.contributions.unwrap_or(0.0);
     let balance = body.balance.unwrap_or(0.0);
-    validate_mpf_account(MpfAccountInput {
+    validate_mpf_account(&MpfAccountInput {
         label: &body.label,
         contributions,
         balance,
@@ -129,13 +145,17 @@ pub async fn update(
         .unwrap_or(existing.contributions);
     let balance = patch.balance.flatten().unwrap_or(existing.balance);
 
-    validate_mpf_account(MpfAccountInput {
+    validate_mpf_account(&MpfAccountInput {
         label: &label,
         contributions,
         balance,
     })
     .map_err(ServiceError::Validation)?;
 
+    #[expect(
+        clippy::float_cmp,
+        reason = "any stored-vs-input difference marks the account changed"
+    )]
     let values_changed = contributions != existing.contributions || balance != existing.balance;
 
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
@@ -256,7 +276,7 @@ mod tests {
         assert!(history_count(&pool, id).await >= 1);
     }
 
-    /// create lands the account at the next sort_order; invalid figures are
+    /// create lands the account at the next `sort_order`; invalid figures are
     /// `Err(Validation)`.
     #[tokio::test]
     async fn create_assigns_sort_order_and_validates() {
@@ -338,6 +358,47 @@ mod tests {
             .expect("history row");
         remove_history(&pool, row).await.expect("delete row");
         remove(&pool, id).await.expect("now clean");
+    }
+
+    /// `history_years` is the distinct history years plus today's.
+    #[tokio::test]
+    async fn overview_lists_history_years_plus_today() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+
+        let empty = overview(&pool).await.expect("empty overview");
+        assert_eq!(empty.history_years, vec![today().year()]);
+
+        let id = mpf::insert_account(&pool, &account_fields(), 0)
+            .await
+            .expect("account");
+        for date in ["2025-12-31", "2026-01-31"] {
+            sqlx::query(
+                "INSERT INTO mpf_history \
+                 (account_id, recorded_on, contributions, balance, synthetic) \
+                 VALUES (?, ?, 0, 0, 0)",
+            )
+            .bind(id)
+            .bind(date)
+            .execute(&pool)
+            .await
+            .expect("history row");
+        }
+
+        let response = overview(&pool).await.expect("overview");
+        assert_eq!(response.history_years, vec![2025, 2026]);
+    }
+
+    /// An unknown account id is `Err(NotFound)`; a year with no rows is
+    /// `Ok(vec![])`.
+    #[tokio::test]
+    async fn history_rejects_unknown_account_and_empty_year() {
+        let pool = crate::db::connect_memory().await.expect("memory db");
+
+        let missing = history(&pool, 2026, Some(9999)).await.expect_err("missing");
+        assert_eq!(missing.to_string(), "mpf account 9999 not found");
+
+        let rows = history(&pool, 1999, None).await.expect("empty year");
+        assert!(rows.is_empty());
     }
 
     /// The page note round-trips and clears.

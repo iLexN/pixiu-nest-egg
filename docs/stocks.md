@@ -29,7 +29,7 @@ What is calculated:
 
 ```text
 刪除 in a StockTable row's ⋯ menu (in StocksView)
-  → browser confirmation
+  → in-app confirm dialog (Esc/取消/backdrop = no-op)
   → DELETE /api/stocks/:id
   → backend counts trades where stock_id = :id
   → if trades exist: reject
@@ -188,7 +188,7 @@ Copying is frontend only — no API call — and the summary uses the raw stored
 
 ```text
 刪除 in a TradeTable row's ⋯ menu
-  → browser confirmation in TradesView
+  → in-app confirm dialog in TradesView
   → DELETE /api/trades/:id
   → backend deletes one trades row — in the same transaction a recorded
     settled_amount is reversed from the USD broker account

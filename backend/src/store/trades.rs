@@ -4,7 +4,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::calc::{SuggestionTrade, TradeFacts, ValidatedTrade, unit_price_incl_fee};
 use crate::models::{InputMode, Market, Trade, TradeType};
-use crate::store::{StoreError, now_timestamp, stored_date};
+use crate::store::{SortOrder, StoreError, now_timestamp, query_builder, static_sql, stored_date};
 
 pub const TRADE_SELECT: &str = "SELECT t.id, t.stock_id, s.market, s.code, t.trade_type, \
      t.trade_date, t.shares, t.unit_price, t.fee, t.total, t.input_mode, t.note \
@@ -45,53 +45,39 @@ pub async fn list(
     code: Option<&str>,
     from: Option<&str>,
     to: Option<&str>,
-    descending: bool,
+    order: SortOrder,
 ) -> Result<Vec<Trade>, StoreError> {
-    let mut sql = TRADE_SELECT.to_string();
-    let mut conditions: Vec<&str> = Vec::new();
-    if market.is_some() {
-        conditions.push("s.market = ?");
-    }
-    if stock_id.is_some() {
-        conditions.push("t.stock_id = ?");
-    }
-    if code.is_some() {
-        conditions.push("s.code = ?");
-    }
-    if from.is_some() {
-        conditions.push("t.trade_date >= ?");
-    }
-    if to.is_some() {
-        conditions.push("t.trade_date <= ?");
-    }
-    if !conditions.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&conditions.join(" AND "));
-    }
-    sql.push_str(if descending {
-        " ORDER BY t.trade_date DESC, t.id DESC"
-    } else {
-        " ORDER BY t.trade_date ASC, t.id ASC"
-    });
-
-    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut qb = query_builder(&[TRADE_SELECT]);
+    let mut glue = " WHERE ";
     if let Some(market) = market {
-        statement = statement.bind(market.as_str());
+        qb.push(glue).push("s.market = ").push_bind(market.as_str());
+        glue = " AND ";
     }
     if let Some(stock_id) = stock_id {
-        statement = statement.bind(stock_id);
+        qb.push(glue).push("t.stock_id = ").push_bind(stock_id);
+        glue = " AND ";
     }
     if let Some(code) = code {
-        statement = statement.bind(code.to_string());
+        qb.push(glue).push("s.code = ").push_bind(code.to_string());
+        glue = " AND ";
     }
     if let Some(from) = from {
-        statement = statement.bind(from.to_string());
+        qb.push(glue)
+            .push("t.trade_date >= ")
+            .push_bind(from.to_string());
+        glue = " AND ";
     }
     if let Some(to) = to {
-        statement = statement.bind(to.to_string());
+        qb.push(glue)
+            .push("t.trade_date <= ")
+            .push_bind(to.to_string());
     }
+    qb.push(match order {
+        SortOrder::Desc => " ORDER BY t.trade_date DESC, t.id DESC",
+        SortOrder::Asc => " ORDER BY t.trade_date ASC, t.id ASC",
+    });
 
-    statement
+    qb.build()
         .fetch_all(pool)
         .await?
         .iter()
@@ -194,13 +180,11 @@ where
 }
 
 pub async fn load_one(pool: &SqlitePool, id: i64) -> Result<Trade, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{TRADE_SELECT} WHERE t.id = ?"
-    )))
-    .bind(id)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| StoreError::NotFound(format!("trade {id} not found")))?;
+    let row = sqlx::query(static_sql(&[TRADE_SELECT, " WHERE t.id = ?"]))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("trade {id} not found")))?;
     row_to_trade(&row)
 }
 

@@ -9,8 +9,8 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::calc::{
-    CandidateKey, DividendFacts, DividendInput, DividendYearRollup, FieldError,
-    dividend_year_rollups, history_years, holdings_snapshot, net_from_gross, validate_dividend,
+    DividendFacts, DividendInput, DividendYearRollup, FieldError, dividend_year_rollups,
+    history_years, holdings_snapshot, net_from_gross, validate_dividend,
 };
 use crate::models::{Currency, Dividend, DividendPatch, Market, NewDividend};
 use crate::patch::{merge_num, merge_text};
@@ -97,19 +97,19 @@ pub async fn create(pool: &SqlitePool, body: &NewDividend) -> Result<Dividend, S
 
     // Snapshots come from the request when given, else from trades on or
     // before the pay date — the values are then frozen on the record.
-    let (shares_held, buy_cost) = match (body.shares_held, body.buy_cost) {
-        (Some(shares), Some(cost)) => (shares, cost),
-        _ => {
+    let (shares_held, buy_cost) =
+        if let (Some(shares), Some(cost)) = (body.shares_held, body.buy_cost) {
+            (shares, cost)
+        } else {
             let (shares, cost) =
                 derive_snapshots(pool, stock_id, request_pay_date(&body.pay_date)?).await?;
             (
                 body.shares_held.unwrap_or(shares),
                 body.buy_cost.unwrap_or(cost),
             )
-        }
-    };
+        };
 
-    let validated = validate_dividend(DividendInput {
+    let validated = validate_dividend(&DividendInput {
         pay_date: &body.pay_date,
         per_share: body.per_share,
         shares_held: Some(shares_held),
@@ -127,7 +127,7 @@ pub async fn create(pool: &SqlitePool, body: &NewDividend) -> Result<Dividend, S
 }
 
 /// The dividend PATCH transition: load, merge, validate, then one
-/// transaction — the row update plus the (received_amount before, after)
+/// transaction — the row update plus the (`received_amount` before, after)
 /// pair driving credit vs reversal and the `div:<id>` month item.
 /// `Err(NotFound)` while `id` names no dividend. Returns the reloaded row.
 pub async fn update(
@@ -188,7 +188,7 @@ pub async fn update(
     }
     let note = merge_text(patch.note.clone(), existing.note);
 
-    let validated = validate_dividend(DividendInput {
+    let validated = validate_dividend(&DividendInput {
         pay_date: &pay_date,
         per_share: merge_num(patch.per_share, existing.per_share),
         shares_held,
@@ -201,6 +201,23 @@ pub async fn update(
     })
     .map_err(ServiceError::Validation)?;
 
+    // A received amount can't be edited in place: the credit and month item
+    // would keep describing the old amount. The correction path is clearing
+    // the receipt first, then re-receiving. A bit-identical resubmission is a
+    // no-op and stays legal — received rows remain editable otherwise.
+    if let (Some(before), Some(after)) = (existing.received_amount, validated.received_amount) {
+        #[expect(
+            clippy::float_cmp,
+            reason = "validation rejects non-finite input; an exact resubmission is a no-op"
+        )]
+        if before != after {
+            return Err(ServiceError::Validation(vec![FieldError::new(
+                "received_amount",
+                "clear 實收派息 before correcting a received amount",
+            )]));
+        }
+    }
+
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
     dividends::update_dividend(&mut tx, id, stock_id, &validated, note, &now).await?;
@@ -210,25 +227,29 @@ pub async fn update(
     // records the div:<id> month item — the HK-only rule lives in the
     // loader, which returns no event for US. Clearing received_amount
     // reverses the credit and retires the item in whichever month it sits.
+    // Some → Some is always the unchanged amount here: a change was rejected
+    // above, so no cash movement is due.
     match (existing.received_amount, validated.received_amount) {
         (None, Some(amount)) => {
             let credit = cash_movement::credit(
                 &mut tx,
                 credit_currency(market),
                 amount,
-                patch.bank_in.unwrap_or(true),
+                patch
+                    .bank_in
+                    .map_or(cash_movement::BankIn::Bank, cash_movement::BankIn::from),
                 patch.account_id,
                 &now,
             )
             .await?;
             dividends::set_credit(&mut tx, id, credit).await?;
-            candidates::record(&mut tx, &CandidateKey::Div(id)).await?;
+            candidates::record(&mut tx, candidates::WriteCandidateKey::Div(id)).await?;
         }
         (Some(_), None) => {
-            candidates::unrecord(&mut tx, &CandidateKey::Div(id), &now).await?;
+            candidates::unrecord(&mut tx, candidates::WriteCandidateKey::Div(id), &now).await?;
             dividends::set_credit(&mut tx, id, None).await?;
         }
-        _ => {}
+        (None, None) | (Some(_), Some(_)) => {}
     }
     tx.commit().await?;
 
@@ -242,7 +263,7 @@ pub async fn update(
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), StoreError> {
     let now = now_timestamp();
     let mut tx = pool.begin().await?;
-    candidates::unrecord(&mut tx, &CandidateKey::Div(id), &now).await?;
+    candidates::unrecord(&mut tx, candidates::WriteCandidateKey::Div(id), &now).await?;
     dividends::delete_dividend(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
@@ -420,6 +441,130 @@ mod tests {
         .unwrap();
     }
 
+    /// Editing the amount of a received dividend is rejected with a
+    /// `received_amount` validation error, and nothing — row, credit, or
+    /// month item — moves. Re-submitting the same amount, or editing other
+    /// fields while the amount stays, remains legal.
+    #[tokio::test]
+    async fn editing_the_amount_of_a_received_dividend_is_rejected() {
+        let pool = connect_memory().await.expect("memory db");
+        let month = this_month();
+        seed_month(&pool, &month.to_string()).await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
+        let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
+        let pay_date = format!("{}-05", &month.to_string()[..7]);
+        let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
+        receive_dividend(&pool, id, 500.0).await;
+        let key = format!("div:{id}");
+
+        let err = update(
+            &pool,
+            id,
+            &DividendPatch {
+                received_amount: Some(Some(600.0)),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("direct edit");
+        match err {
+            ServiceError::Validation(fields) => assert_eq!(fields[0].field, "received_amount"),
+            other => panic!("expected validation, got {other}"),
+        }
+        assert_eq!(account_amount(&pool, hs).await, 500.0);
+        assert_eq!(key_rows(&pool, &key).await, (1, 0));
+        assert_eq!(
+            dividends::load_one(&pool, id)
+                .await
+                .unwrap()
+                .received_amount,
+            Some(500.0)
+        );
+
+        update(
+            &pool,
+            id,
+            &DividendPatch {
+                received_amount: Some(Some(500.0)),
+                note: Some(Some("corrected".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("same amount is a no-op");
+        assert_eq!(account_amount(&pool, hs).await, 500.0);
+
+        update(
+            &pool,
+            id,
+            &DividendPatch {
+                note: Some(Some("again".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("note-only edit");
+    }
+
+    /// A gross + tax input that would change the net of a received US
+    /// dividend is rejected the same way; one recomputing to the unchanged
+    /// net is accepted.
+    #[tokio::test]
+    async fn editing_a_received_us_dividend_through_gross_is_rejected() {
+        let pool = connect_memory().await.expect("memory db");
+        let stock_id = seed_stock(&pool, "US", "AAPL").await;
+        let id = seed_dividend(&pool, stock_id, "2099-11-10", Some(200.0)).await;
+        update(
+            &pool,
+            id,
+            &DividendPatch {
+                gross_amount: Some(200.0),
+                withholding_tax: Some(Some(30.0)),
+                bank_in: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("receive at net 170");
+
+        let err = update(
+            &pool,
+            id,
+            &DividendPatch {
+                gross_amount: Some(250.0),
+                bank_in: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("gross edit changing the net");
+        match err {
+            ServiceError::Validation(fields) => assert_eq!(fields[0].field, "received_amount"),
+            other => panic!("expected validation, got {other}"),
+        }
+        assert_eq!(
+            dividends::load_one(&pool, id)
+                .await
+                .unwrap()
+                .received_amount,
+            Some(170.0)
+        );
+
+        let unchanged = update(
+            &pool,
+            id,
+            &DividendPatch {
+                gross_amount: Some(200.0),
+                withholding_tax: Some(Some(30.0)),
+                bank_in: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("same net is accepted");
+        assert_eq!(unchanged.received_amount, Some(170.0));
+    }
+
     /// Deleting a received HK dividend reverses the recorded HKD credit and
     /// retires the `div:<id>` item plus every dismissal of the key.
     #[tokio::test]
@@ -427,7 +572,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
         seed_month(&pool, &month.to_string()).await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
         let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
         let pay_date = format!("{}-05", &month.to_string()[..7]);
         let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
@@ -519,7 +664,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
         seed_month(&pool, &month.to_string()).await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
         let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
         let pay_date = format!("{}-05", &month.to_string()[..7]);
         let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
@@ -544,7 +689,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let month = this_month();
         seed_month(&pool, &month.to_string()).await;
-        let hs = seed_bank(&pool, "HS", 0.0, true).await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
         let sc: i64 = sqlx::query_scalar(
             "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
              sort_order, updated_at) VALUES ('渣打', 'HKD', 'bank', 42.0, 0, 2, \

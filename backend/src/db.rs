@@ -173,7 +173,7 @@ mod tests {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(rate, 7.843045);
+        assert_eq!(rate, 7.843_045);
         let key: Option<String> =
             sqlx::query_scalar("SELECT value FROM app_meta WHERE key = 'aia.usd_hkd_rate'")
                 .fetch_optional(&pool)
@@ -382,7 +382,11 @@ mod tests {
         // REAL storage preserves the text value's f64 exactly.
         assert_eq!(
             rates,
-            vec![(2024, 0.53), (2025, 0.42500000000000004), (2026, 0.337)]
+            vec![
+                (2024, 0.53),
+                (2025, 0.425_000_000_000_000_04),
+                (2026, 0.337)
+            ]
         );
         assert_eq!(
             rates[1].1.to_string(),
@@ -479,6 +483,10 @@ mod tests {
     /// sqlx transaction (`-- no-transaction`) with `PRAGMA foreign_keys`
     /// toggled around its own BEGIN/COMMIT, because the DROP TABLE would
     /// otherwise fire `ON DELETE SET NULL` on every child reference.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the migration check runs its SQL setup and assertions in table order"
+    )]
     #[tokio::test]
     async fn migration_0037_rebuild_keeps_child_refs_and_the_sequence() {
         let pool = unmigrated_memory().await;

@@ -7,10 +7,12 @@ use sqlx::{Row, SqlitePool};
 
 use crate::calc::{MpfAccountFacts, MpfPoint, mpf_figures};
 use crate::models::MpfHistoryRow;
-use crate::store::{StoreError, now_timestamp};
+use crate::store::{StoreError, now_timestamp, static_sql, stored_date};
 
 const MPF_COLUMNS: &str = "id, label, trustee, contributions, balance, plan_name, \
      member_no, sort_order, seed_max_rate, seed_max_gain, created_at";
+
+const HISTORY_COLUMNS: &str = "id, account_id, recorded_on, contributions, balance, synthetic";
 
 /// The stored row, before derived figures are attached.
 #[derive(Debug, Clone)]
@@ -51,11 +53,12 @@ pub fn row_to_stored(row: &SqliteRow) -> Result<StoredAccount, StoreError> {
 fn row_to_history(row: &SqliteRow) -> Result<MpfHistoryRow, StoreError> {
     let contributions: f64 = row.try_get("contributions")?;
     let balance: f64 = row.try_get("balance")?;
+    let recorded_on: String = row.try_get("recorded_on")?;
     let figures = mpf_figures(contributions, balance);
     Ok(MpfHistoryRow {
         id: row.try_get("id")?,
         account_id: row.try_get("account_id")?,
-        recorded_on: row.try_get("recorded_on")?,
+        recorded_on: stored_date("recorded_on", &recorded_on)?,
         contributions,
         balance,
         synthetic: row.try_get::<i64, _>("synthetic")? != 0,
@@ -65,9 +68,11 @@ fn row_to_history(row: &SqliteRow) -> Result<MpfHistoryRow, StoreError> {
 }
 
 pub async fn load_stored(pool: &SqlitePool, id: i64) -> Result<StoredAccount, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {MPF_COLUMNS} FROM mpf_accounts WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        MPF_COLUMNS,
+        " FROM mpf_accounts WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_optional(pool)
     .await?
@@ -76,9 +81,11 @@ pub async fn load_stored(pool: &SqlitePool, id: i64) -> Result<StoredAccount, St
 }
 
 pub async fn load_all_stored(pool: &SqlitePool) -> Result<Vec<StoredAccount>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {MPF_COLUMNS} FROM mpf_accounts ORDER BY sort_order, id"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        "SELECT ",
+        MPF_COLUMNS,
+        " FROM mpf_accounts ORDER BY sort_order, id",
+    ]))
     .fetch_all(pool)
     .await?;
     rows.iter().map(row_to_stored).collect()
@@ -88,24 +95,59 @@ pub async fn load_history(
     pool: &SqlitePool,
     account_id: Option<i64>,
 ) -> Result<Vec<MpfHistoryRow>, StoreError> {
-    let sql = "SELECT id, account_id, recorded_on, contributions, balance, synthetic \
-         FROM mpf_history";
     let rows = match account_id {
         Some(id) => {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "{sql} WHERE account_id = ? ORDER BY recorded_on, id"
-            )))
+            sqlx::query(static_sql(&[
+                "SELECT ",
+                HISTORY_COLUMNS,
+                " FROM mpf_history WHERE account_id = ? ORDER BY recorded_on, id",
+            ]))
             .bind(id)
             .fetch_all(pool)
             .await?
         }
         None => {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "{sql} ORDER BY recorded_on, id"
-            )))
+            sqlx::query(static_sql(&[
+                "SELECT ",
+                HISTORY_COLUMNS,
+                " FROM mpf_history ORDER BY recorded_on, id",
+            ]))
             .fetch_all(pool)
             .await?
         }
+    };
+    rows.iter().map(row_to_history).collect()
+}
+
+/// One year's history rows, newest first — the 記錄 page's read. Dates are
+/// `YYYY-MM-DD` text, so the year is a plain string range.
+pub async fn load_history_year(
+    pool: &SqlitePool,
+    year: i32,
+    account_id: Option<i64>,
+) -> Result<Vec<MpfHistoryRow>, StoreError> {
+    let from = format!("{year:04}-01-01");
+    let to = format!("{:04}-01-01", i64::from(year) + 1);
+    let rows = match account_id {
+        Some(id) => sqlx::query(static_sql(&[
+            "SELECT ",
+            HISTORY_COLUMNS,
+            " FROM mpf_history WHERE recorded_on >= ? AND recorded_on < ?              AND account_id = ? ORDER BY recorded_on DESC, id DESC",
+        ]))
+        .bind(&from)
+        .bind(&to)
+        .bind(id)
+        .fetch_all(pool)
+        .await?,
+        None => sqlx::query(static_sql(&[
+            "SELECT ",
+            HISTORY_COLUMNS,
+            " FROM mpf_history WHERE recorded_on >= ? AND recorded_on < ?              ORDER BY recorded_on DESC, id DESC",
+        ]))
+        .bind(&from)
+        .bind(&to)
+        .fetch_all(pool)
+        .await?,
     };
     rows.iter().map(row_to_history).collect()
 }
@@ -121,8 +163,7 @@ pub fn facts_of(account: &StoredAccount, history: &[MpfHistoryRow]) -> MpfAccoun
             .iter()
             .filter(|row| row.account_id == account.id)
             .map(|row| MpfPoint {
-                recorded_on: NaiveDate::parse_from_str(&row.recorded_on, "%Y-%m-%d")
-                    .unwrap_or(account.created_on),
+                recorded_on: row.recorded_on,
                 contributions: row.contributions,
                 balance: row.balance,
             })
@@ -189,6 +230,7 @@ pub async fn next_sort_order(pool: &SqlitePool) -> Result<i64, StoreError> {
 
 /// The writable `mpf_accounts` columns shared by `insert_account` and
 /// `update_account`; `sort_order` and `id` stay regular args.
+#[derive(Debug)]
 pub struct MpfAccountFields<'a> {
     pub label: &'a str,
     pub trustee: Option<&'a str>,
@@ -299,6 +341,19 @@ mod tests {
         .expect("read history")
     }
 
+    async fn insert_history(pool: &SqlitePool, account_id: i64, recorded_on: &str) {
+        sqlx::query(
+            "INSERT INTO mpf_history \
+             (account_id, recorded_on, contributions, balance, synthetic) \
+             VALUES (?, ?, 0, 0, 0)",
+        )
+        .bind(account_id)
+        .bind(recorded_on)
+        .execute(pool)
+        .await
+        .expect("insert history");
+    }
+
     async fn record(
         pool: &SqlitePool,
         account_id: i64,
@@ -319,6 +374,54 @@ mod tests {
         .await
         .expect("record history");
         tx.commit().await.expect("commit");
+    }
+
+    #[tokio::test]
+    async fn load_history_year_returns_only_that_year_newest_first() {
+        let pool = connect_memory().await.unwrap();
+        let id = insert_account(&pool, "2025-01-01T00:00:00+08:00").await;
+        for date in ["2025-12-31", "2026-01-31", "2026-02-28"] {
+            insert_history(&pool, id, date).await;
+        }
+
+        let rows = load_history_year(&pool, 2026, None).await.unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.recorded_on.to_string())
+                .collect::<Vec<_>>(),
+            vec!["2026-02-28", "2026-01-31"]
+        );
+    }
+
+    #[tokio::test]
+    async fn load_history_year_keeps_only_the_given_account() {
+        let pool = connect_memory().await.unwrap();
+        let first = insert_account(&pool, "2025-01-01T00:00:00+08:00").await;
+        let second = insert_account(&pool, "2025-01-01T00:00:00+08:00").await;
+        insert_history(&pool, first, "2026-01-31").await;
+        insert_history(&pool, second, "2026-01-31").await;
+        insert_history(&pool, second, "2026-02-28").await;
+
+        let rows = load_history_year(&pool, 2026, Some(first)).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows.iter().all(|row| row.account_id == first));
+    }
+
+    #[tokio::test]
+    async fn load_history_year_handles_the_largest_year_without_overflow() {
+        let pool = connect_memory().await.unwrap();
+        let rows = load_history_year(&pool, i32::MAX, None).await.unwrap();
+        assert!(rows.is_empty());
+    }
+
+    #[tokio::test]
+    async fn load_history_fails_corrupt_on_a_bad_stored_date() {
+        let pool = connect_memory().await.unwrap();
+        let id = insert_account(&pool, "2025-01-01T00:00:00+08:00").await;
+        insert_history(&pool, id, "not-a-date").await;
+
+        let err = load_history(&pool, None).await.unwrap_err();
+        assert!(matches!(err, StoreError::Corrupt(_)), "got {err}");
     }
 
     #[tokio::test]

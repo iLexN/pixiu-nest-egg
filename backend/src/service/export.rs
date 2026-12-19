@@ -43,7 +43,7 @@ pub struct LiquidAssetsSummary {
     pub semi_liquid_total_hkd: f64,
     pub semi_liquid_breakdown: SemiLiquidBreakdown,
     pub deductions: Deductions,
-    /// H1 流動資產 — identical to the overview's liquid_assets.
+    /// H1 流動資產 — identical to the overview's `liquid_assets`.
     pub total_liquid_assets_hkd: f64,
 }
 
@@ -81,7 +81,7 @@ pub struct ExportMonth {
     pub projected_cash_current_hkd: Option<f64>,
     /// The 預測 半流動資金 figure; absent while its chain is broken.
     pub projected_deposits_and_sc_hkd: Option<f64>,
-    /// Deposits ending this month (deposit_finish).
+    /// Deposits ending this month (`deposit_finish`).
     pub maturing_deposits_hkd: f64,
     pub rigid_expenses: Vec<RigidExpense>,
 }
@@ -163,7 +163,7 @@ pub async fn build(pool: &SqlitePool) -> Result<AnalysisExport, StoreError> {
             normal_monthly_living_expense_hkd: overview.averages.living_spend,
         },
         upcoming_cash_flow_and_rigid_expenses: export_months(
-            super::forecast::build_with_ctx(pool, &ctx).await?,
+            &super::forecast::build_with_ctx(pool, &ctx).await?,
         ),
         equity_holdings: EquityHoldings {
             hk_stocks: holdings(pool, Market::Hk, overview.rate).await?,
@@ -221,7 +221,7 @@ async fn holdings(
 /// that came from the recurring-bill default (`bill_from_default`, set by
 /// `calc::forecast` where the default is applied) is synthesized as 差餉 —
 /// stored Bill items replace the default rather than stack on it.
-fn export_months(forecast: super::forecast::ForecastResponse) -> Vec<ExportMonth> {
+fn export_months(forecast: &super::forecast::ForecastResponse) -> Vec<ExportMonth> {
     forecast
         .months
         .iter()
@@ -264,9 +264,10 @@ fn export_months(forecast: super::forecast::ForecastResponse) -> Vec<ExportMonth
 /// dates (day 01); a string that does not parse passes through whole rather
 /// than being silently truncated.
 fn month_label(month: &str) -> String {
-    chrono::NaiveDate::parse_from_str(month, "%Y-%m-%d")
-        .map(|date| date.format("%Y-%m").to_string())
-        .unwrap_or_else(|_| month.to_string())
+    chrono::NaiveDate::parse_from_str(month, "%Y-%m-%d").map_or_else(
+        |_| month.to_string(),
+        |date| date.format("%Y-%m").to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -309,6 +310,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the export values are inserted exactly, so the pinned amounts compare exactly"
+    )]
     async fn rigid_expenses_list_tax_bill_other_items_only() {
         let pool = connect_memory().await.expect("memory db");
         let first = crate::service::months::live_from().to_string();

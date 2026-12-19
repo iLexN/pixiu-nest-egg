@@ -377,14 +377,15 @@ onMounted(reload)
     <div class="card">
       <h3>活期帳戶</h3>
       <table>
+        <caption class="visually-hidden">活期帳戶</caption>
         <thead>
           <tr>
-            <th>名稱</th>
-            <th>幣別</th>
-            <th>類型</th>
-            <th class="num">金額</th>
-            <th>預設收款</th>
-            <th></th>
+            <th scope="col">名稱</th>
+            <th scope="col">幣別</th>
+            <th scope="col">類型</th>
+            <th scope="col" class="num">金額</th>
+            <th scope="col">預設收款</th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>
@@ -468,12 +469,13 @@ onMounted(reload)
     <div class="card">
       <h3>資產</h3>
       <table>
+        <caption class="visually-hidden">資產</caption>
         <thead>
           <tr>
-            <th>名稱</th>
-            <th>流動性</th>
-            <th class="num">金額</th>
-            <th></th>
+            <th scope="col">名稱</th>
+            <th scope="col">流動性</th>
+            <th scope="col" class="num">金額</th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>
@@ -556,11 +558,12 @@ onMounted(reload)
     <div class="card">
       <h3>開心Pool</h3>
       <table>
+        <caption class="visually-hidden">開心Pool</caption>
         <thead>
           <tr>
-            <th>年份</th>
-            <th class="num">利率</th>
-            <th></th>
+            <th scope="col">年份</th>
+            <th scope="col" class="num">利率</th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>

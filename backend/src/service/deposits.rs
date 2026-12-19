@@ -9,9 +9,9 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::calc::{
-    ActiveMonthBucket, ActiveTotals, BankRollup, CandidateKey, DepositFacts, DepositInput,
-    ValidatedDeposit, YearRollup, active_month_rollup, active_totals, bank_rollup,
-    early_redemption, history_years, validate_deposit, year_rollups,
+    ActiveMonthBucket, ActiveTotals, BankRollup, DepositFacts, DepositInput, ValidatedDeposit,
+    YearRollup, active_month_rollup, active_totals, bank_rollup, early_redemption, history_years,
+    validate_deposit, year_rollups,
 };
 use crate::models::{Currency, Deposit, DepositPatch, NewDeposit};
 use crate::patch::{merge_num, merge_text};
@@ -56,7 +56,7 @@ async fn place(
         deposits::set_debit(&mut *conn, id, account.id, principal, &now).await?;
     }
     if deposit.principal.is_some_and(|principal| principal != 0.0) {
-        candidates::record(&mut *conn, &CandidateKey::DepStart(id)).await?;
+        candidates::record(&mut *conn, candidates::WriteCandidateKey::DepStart(id)).await?;
     }
     Ok(id)
 }
@@ -64,7 +64,7 @@ async fn place(
 /// The placement's domain validation — `Err(Validation)` with the field
 /// errors, before any transaction opens.
 fn validate(body: &NewDeposit) -> Result<ValidatedDeposit, ServiceError> {
-    validate_deposit(DepositInput {
+    validate_deposit(&DepositInput {
         label: body.label.as_deref(),
         bank: body.bank.as_deref(),
         principal: body.principal,
@@ -114,7 +114,7 @@ pub async fn update(
     let start_date = merge_text(patch.start_date.clone(), existing.start_date);
     let end_date = patch.end_date.clone().unwrap_or(existing.end_date);
 
-    let validated = validate_deposit(DepositInput {
+    let validated = validate_deposit(&DepositInput {
         label: label.as_deref(),
         bank: bank.as_deref(),
         principal,
@@ -163,6 +163,7 @@ pub async fn convert_plan(
 
 /// What a `POST /api/deposits/{id}/receive` body resolves to once the route
 /// maps it.
+#[derive(Debug)]
 pub struct ReceiveInput {
     pub received_at: String,
     pub interest: Option<f64>,
@@ -196,7 +197,7 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
         &mut tx,
         Currency::Hkd,
         amount,
-        input.bank_in,
+        input.bank_in.into(),
         input.account_id,
         &now,
     )
@@ -214,7 +215,7 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
         },
     )
     .await?;
-    candidates::record(&mut tx, &CandidateKey::DepEnd(id)).await?;
+    candidates::record(&mut tx, candidates::WriteCandidateKey::DepEnd(id)).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -274,7 +275,7 @@ pub async fn summary(pool: &SqlitePool) -> Result<DepositSummaryResponse, StoreE
 /// recorded placement debit (the stored amount added back to the stored
 /// account; skipped when the account is gone), every `dep-start:<id>`
 /// month item and dismissal for that key (in whichever month they sit — an
-/// edited start_date does not move the stored item), then the deposit row.
+/// edited `start_date` does not move the stored item), then the deposit row.
 /// `Err(NotFound)` while `id` names no deposit, `Err(Conflict)` when the
 /// deposit was already received.
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
@@ -286,7 +287,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ServiceError> {
     }
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
-    candidates::unrecord(&mut tx, &CandidateKey::DepStart(id), &now).await?;
+    candidates::unrecord(&mut tx, candidates::WriteCandidateKey::DepStart(id), &now).await?;
     deposits::delete_deposit(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
@@ -315,7 +316,7 @@ mod tests {
         let suggestion = suggestion_of(&pool, month, &format!("dep-start:{id}")).await;
         assert_eq!(suggestion.category, MonthItemCategory::Adjustment);
         assert_eq!(suggestion.label.as_deref(), Some("SC-parity"));
-        assert_eq!(suggestion.amount, -140000.0);
+        assert_eq!(suggestion.amount, -140_000.0);
 
         seed_months(&pool, &[&month.to_string()]).await;
         let id = create(&pool, &placement).await.unwrap();
@@ -337,7 +338,7 @@ mod tests {
                 month.to_string().as_str(),
                 "adjustment",
                 "SC-parity",
-                -140000.0
+                -140_000.0
             )
         );
     }
@@ -363,7 +364,7 @@ mod tests {
         let suggestion = suggestion_of(&pool, month, &format!("dep-end:{id}")).await;
         assert_eq!(suggestion.category, MonthItemCategory::Adjustment);
         assert_eq!(suggestion.label.as_deref(), Some("SC-parity"));
-        assert_eq!(suggestion.amount, 110993.0);
+        assert_eq!(suggestion.amount, 110_993.0);
 
         receive(
             &pool,
@@ -395,7 +396,7 @@ mod tests {
                 month.to_string().as_str(),
                 "adjustment",
                 "SC-parity",
-                110993.0
+                110_993.0
             )
         );
     }
@@ -437,7 +438,7 @@ mod tests {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!((item_month.as_str(), amount), ("2099-12-01", 141279.0));
+        assert_eq!((item_month.as_str(), amount), ("2099-12-01", 141_279.0));
         let old_month_items: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM month_items WHERE month = '2100-02-01'")
                 .fetch_one(&pool)
@@ -550,7 +551,7 @@ mod tests {
         NewDeposit {
             label: Some("SC-1".to_string()),
             bank: Some("SC".to_string()),
-            principal: Some(140000.0),
+            principal: Some(140_000.0),
             rate: None,
             interest: Some(1279.0),
             start_date: Some("2099-10-13".to_string()),
@@ -572,14 +573,14 @@ mod tests {
     }
 
     /// A matured deposit inserted straight into the table stays unreceived —
-    /// `insert_deposit` would auto-receive the past end_date.
+    /// `insert_deposit` would auto-receive the past `end_date`.
     #[tokio::test]
     async fn matured_unreceived_deposit_counts_until_received() {
         let pool = crate::db::connect_memory().await.expect("memory db");
         let id = seed_matured_deposit(&pool).await;
 
         let response = summary(&pool).await.expect("summary");
-        assert_eq!(response.active_totals.principal, 110000.0);
+        assert_eq!(response.active_totals.principal, 110_000.0);
         assert_eq!(response.upcoming.len(), 1);
 
         // Live totals count it too — liquid_assets includes the principal.
@@ -606,11 +607,11 @@ mod tests {
         // No 存入活期 was picked, so the principal leaves liquid_assets whole.
         let input = crate::service::wealth::totals_input(&pool).await.unwrap();
         let liquid_after = crate::calc::live_totals(&input).liquid_assets;
-        assert!((liquid_before - liquid_after - 110000.0).abs() < 1e-6);
+        assert!((liquid_before - liquid_after - 110_000.0).abs() < 1e-6);
     }
 
     /// Create records the start month's dep-start item of −principal; a
-    /// monthless start month or a missing start_date records none.
+    /// monthless start month or a missing `start_date` records none.
     #[tokio::test]
     async fn create_records_the_dep_start_item() {
         let pool = crate::db::connect_memory().await.expect("memory db");
@@ -623,7 +624,7 @@ mod tests {
         .unwrap();
 
         let id = create(&pool, &body()).await.unwrap();
-        assert_eq!(dep_start_amount(&pool, id).await, Some(-140000.0));
+        assert_eq!(dep_start_amount(&pool, id).await, Some(-140_000.0));
 
         // Monthless start month: the item is skipped, the suggestion remains.
         let mut monthless = body();
@@ -706,7 +707,7 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(amount, 100.0 + 110993.0);
+        assert_eq!(amount, 100.0 + 110_993.0);
         // Both halves of the credit are recorded.
         let (account, credited): (i64, f64) = sqlx::query_as(
             "SELECT credited_account_id, credited_amount FROM deposits WHERE id = ?",
@@ -715,7 +716,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!((account, credited), (hs, 110993.0));
+        assert_eq!((account, credited), (hs, 110_993.0));
     }
 
     /// Deleting an unreceived deposit removes its dep-start item and any
@@ -726,7 +727,7 @@ mod tests {
         let pool = crate::db::connect_memory().await.expect("memory db");
         seed_months(&pool, &["2099-10-01"]).await;
         let id = create(&pool, &body()).await.unwrap();
-        assert_eq!(dep_start_amount(&pool, id).await, Some(-140000.0));
+        assert_eq!(dep_start_amount(&pool, id).await, Some(-140_000.0));
 
         sqlx::query(
             "INSERT INTO month_items (month, category, label, amount, created_at) \
@@ -768,7 +769,7 @@ mod tests {
     }
 
     /// The stored dep-start item stays in the month it was recorded — an
-    /// edited start_date does not move it — so delete matches by key alone.
+    /// edited `start_date` does not move it — so delete matches by key alone.
     #[tokio::test]
     async fn delete_removes_the_item_after_the_start_date_moved() {
         let pool = crate::db::connect_memory().await.expect("memory db");
@@ -820,7 +821,7 @@ mod tests {
         .fetch_optional(&pool)
         .await
         .unwrap();
-        assert_eq!(dep_end, Some(141279.0));
+        assert_eq!(dep_end, Some(141_279.0));
     }
 
     #[tokio::test]
@@ -845,16 +846,16 @@ mod tests {
     async fn create_debits_the_chosen_account_and_records_it() {
         let pool = crate::db::connect_memory().await.expect("memory db");
         seed_months(&pool, &["2099-10-01"]).await;
-        let hs = seed_bank(&pool, "HS", 200000.0, true).await;
-        let sc = seed_bank(&pool, "渣打", 800.0, false).await;
+        let hs = seed_bank(&pool, "HS", 200_000.0, IsDefault::Yes).await;
+        let sc = seed_bank(&pool, "渣打", 800.0, IsDefault::No).await;
 
         let mut debit_body = body();
         debit_body.debit_account_id = Some(hs);
         let id = create(&pool, &debit_body).await.unwrap();
         assert_eq!(account_amount(&pool, hs).await, 60000.0);
         assert_eq!(account_amount(&pool, sc).await, 800.0);
-        assert_eq!(stored_debit(&pool, id).await, (Some(hs), Some(140000.0)));
-        assert_eq!(dep_start_amount(&pool, id).await, Some(-140000.0));
+        assert_eq!(stored_debit(&pool, id).await, (Some(hs), Some(140_000.0)));
+        assert_eq!(dep_start_amount(&pool, id).await, Some(-140_000.0));
 
         let id = create(&pool, &body()).await.unwrap();
         assert_eq!(stored_debit(&pool, id).await, (None, None));
@@ -868,7 +869,7 @@ mod tests {
     async fn create_rejects_an_overdraft_and_writes_nothing() {
         let pool = crate::db::connect_memory().await.expect("memory db");
         seed_months(&pool, &["2099-10-01"]).await;
-        let hs = seed_bank(&pool, "HS", 50000.0, true).await;
+        let hs = seed_bank(&pool, "HS", 50000.0, IsDefault::Yes).await;
 
         let mut body = body();
         body.debit_account_id = Some(hs);
@@ -936,7 +937,7 @@ mod tests {
     #[tokio::test]
     async fn create_an_auto_received_insert_never_debits() {
         let pool = crate::db::connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 200000.0, true).await;
+        let hs = seed_bank(&pool, "HS", 200_000.0, IsDefault::Yes).await;
 
         let mut body = body();
         body.start_date = Some("2019-10-13".to_string());
@@ -947,7 +948,7 @@ mod tests {
         let stored = deposits::load_one(&pool, id).await.unwrap();
         assert!(stored.received_at.is_some());
         assert_eq!(stored_debit(&pool, id).await, (None, None));
-        assert_eq!(account_amount(&pool, hs).await, 200000.0);
+        assert_eq!(account_amount(&pool, hs).await, 200_000.0);
     }
 
     /// Delete adds the recorded debit back to the recorded account — the
@@ -956,8 +957,8 @@ mod tests {
     async fn delete_restores_the_debited_account() {
         let pool = crate::db::connect_memory().await.expect("memory db");
         seed_months(&pool, &["2099-10-01"]).await;
-        let hs = seed_bank(&pool, "HS", 200000.0, true).await;
-        let sc = seed_bank(&pool, "渣打", 800.0, false).await;
+        let hs = seed_bank(&pool, "HS", 200_000.0, IsDefault::Yes).await;
+        let sc = seed_bank(&pool, "渣打", 800.0, IsDefault::No).await;
 
         let mut body = body();
         body.debit_account_id = Some(hs);
@@ -976,7 +977,7 @@ mod tests {
             .unwrap();
 
         delete(&pool, id).await.unwrap();
-        assert_eq!(account_amount(&pool, hs).await, 200000.0);
+        assert_eq!(account_amount(&pool, hs).await, 200_000.0);
         assert_eq!(account_amount(&pool, sc).await, 800.0);
     }
 
@@ -1014,7 +1015,7 @@ mod tests {
     #[tokio::test]
     async fn convert_plan_defaults_bank_and_principal_from_the_plan() {
         let pool = crate::db::connect_memory().await.expect("memory db");
-        let plan = seed_plan(&pool, "sc_deposit", -180000.0).await;
+        let plan = seed_plan(&pool, "sc_deposit", -180_000.0).await;
         let mut bare = body();
         bare.bank = None;
         bare.principal = None;
@@ -1023,7 +1024,7 @@ mod tests {
 
         let stored = deposits::load_one(&pool, id).await.unwrap();
         assert_eq!(stored.bank.as_deref(), Some("SC"));
-        assert_eq!(stored.principal, Some(180000.0));
+        assert_eq!(stored.principal, Some(180_000.0));
         assert!(matches!(
             forecast::load_item(&pool, plan).await,
             Err(StoreError::NotFound(_))
@@ -1051,7 +1052,7 @@ mod tests {
             .expect_err("missing");
         assert!(matches!(err, ServiceError::Store(StoreError::NotFound(_))));
 
-        let hs = seed_plan(&pool, "hs_deposit", -130000.0).await;
+        let hs = seed_plan(&pool, "hs_deposit", -130_000.0).await;
         let err = convert_plan(&pool, hs, bad).await.expect_err("invalid");
         let ServiceError::Validation(fields) = err else {
             panic!("expected validation");
@@ -1067,8 +1068,8 @@ mod tests {
     async fn delete_with_the_debited_account_gone_moves_nothing() {
         let pool = crate::db::connect_memory().await.expect("memory db");
         seed_months(&pool, &["2099-10-01"]).await;
-        let hs = seed_bank(&pool, "HS", 50.0, true).await;
-        let sc = seed_bank(&pool, "渣打", 200000.0, false).await;
+        let hs = seed_bank(&pool, "HS", 50.0, IsDefault::Yes).await;
+        let sc = seed_bank(&pool, "渣打", 200_000.0, IsDefault::No).await;
 
         let mut body = body();
         body.debit_account_id = Some(sc);

@@ -67,6 +67,7 @@ export const OP_PATHS: Record<keyof operations, { path: string; method: string }
   months_update_item: { path: '/month-items/{id}', method: 'PATCH' },
   months_upsert: { path: '/months/{ym}', method: 'PATCH' },
   mpf_create: { path: '/mpf/accounts', method: 'POST' },
+  mpf_history: { path: '/mpf/history', method: 'GET' },
   mpf_overview: { path: '/mpf', method: 'GET' },
   mpf_remove: { path: '/mpf/accounts/{id}', method: 'DELETE' },
   mpf_remove_history: { path: '/mpf/history/{id}', method: 'DELETE' },

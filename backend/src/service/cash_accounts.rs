@@ -11,12 +11,30 @@ use crate::models::{
 use crate::service::{ServiceError, cash_movement};
 use crate::store::{StoreError, cash_accounts, now_timestamp};
 
+/// Whether the account is its currency's default 存入活期 target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DefaultReceipt {
+    Regular,
+    Default,
+}
+
+impl From<bool> for DefaultReceipt {
+    /// `true` maps to `Default` — the `is_default_receipt` flag.
+    fn from(default: bool) -> Self {
+        if default {
+            Self::Default
+        } else {
+            Self::Regular
+        }
+    }
+}
+
 fn validate(
     label: &str,
     currency: Currency,
     role: CashRole,
     amount: f64,
-    is_default_receipt: bool,
+    is_default_receipt: DefaultReceipt,
 ) -> Result<String, ServiceError> {
     let mut errors = Vec::new();
     let label = label.trim();
@@ -37,7 +55,10 @@ fn validate(
             "bank and card accounts must be HKD",
         ));
     }
-    if is_default_receipt && currency == Currency::Hkd && role != CashRole::Bank {
+    if is_default_receipt == DefaultReceipt::Default
+        && currency == Currency::Hkd
+        && role != CashRole::Bank
+    {
         errors.push(FieldError::new(
             "is_default_receipt",
             "the HKD default receipt account must be a bank account",
@@ -57,7 +78,7 @@ pub async fn create(pool: &SqlitePool, body: &NewCashAccount) -> Result<CashAcco
         body.currency,
         body.role,
         amount,
-        body.is_default_receipt.unwrap_or(false),
+        body.is_default_receipt.unwrap_or(false).into(),
     )?;
     let sort_order = cash_accounts::next_sort_order(pool).await?;
     let id = cash_accounts::insert(
@@ -93,7 +114,7 @@ pub async fn update(
         currency,
         role,
         amount,
-        is_default_receipt,
+        is_default_receipt.into(),
     )?;
     cash_accounts::update(
         pool,
@@ -189,8 +210,8 @@ mod tests {
     #[tokio::test]
     async fn move_hs_to_sc_shifts_the_amount_and_keeps_the_sum() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 30000.0, false).await;
-        let sc = seed_bank(&pool, "渣打", 1549.01, false).await;
+        let hs = seed_bank(&pool, "HS", 30000.0, IsDefault::No).await;
+        let sc = seed_bank(&pool, "渣打", 1549.01, IsDefault::No).await;
 
         let accounts = cash_move(&pool, &mv(hs, sc, 10000.0)).await.unwrap();
 
@@ -205,8 +226,8 @@ mod tests {
     #[tokio::test]
     async fn moving_back_restores_both_accounts() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 30000.0, false).await;
-        let sc = seed_bank(&pool, "渣打", 1549.01, false).await;
+        let hs = seed_bank(&pool, "HS", 30000.0, IsDefault::No).await;
+        let sc = seed_bank(&pool, "渣打", 1549.01, IsDefault::No).await;
 
         cash_move(&pool, &mv(hs, sc, 10000.0)).await.unwrap();
         cash_move(&pool, &mv(sc, hs, 10000.0)).await.unwrap();
@@ -220,8 +241,8 @@ mod tests {
     #[tokio::test]
     async fn overdraft_is_rejected_on_amount_and_changes_nothing() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 5000.0, false).await;
-        let sc = seed_bank(&pool, "渣打", 100.0, false).await;
+        let hs = seed_bank(&pool, "HS", 5000.0, IsDefault::No).await;
+        let sc = seed_bank(&pool, "渣打", 100.0, IsDefault::No).await;
 
         let err = cash_move(&pool, &mv(hs, sc, 8000.0)).await.unwrap_err();
 
@@ -233,7 +254,7 @@ mod tests {
     #[tokio::test]
     async fn broker_destination_is_rejected_and_the_source_is_unchanged() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 5000.0, false).await;
+        let hs = seed_bank(&pool, "HS", 5000.0, IsDefault::No).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
         let broker_before = account_amount(&pool, broker).await;
 
@@ -247,7 +268,7 @@ mod tests {
     #[tokio::test]
     async fn broker_source_is_rejected_on_from_account_id() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 5000.0, false).await;
+        let hs = seed_bank(&pool, "HS", 5000.0, IsDefault::No).await;
         let broker = broker_id(&pool, Currency::Hkd).await;
 
         let err = cash_move(&pool, &mv(broker, hs, 1000.0)).await.unwrap_err();
@@ -259,7 +280,7 @@ mod tests {
     #[tokio::test]
     async fn same_account_is_rejected_on_to_account_id() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 5000.0, false).await;
+        let hs = seed_bank(&pool, "HS", 5000.0, IsDefault::No).await;
 
         let err = cash_move(&pool, &mv(hs, hs, 1000.0)).await.unwrap_err();
 
@@ -270,8 +291,8 @@ mod tests {
     #[tokio::test]
     async fn zero_negative_and_nan_amounts_are_rejected_on_amount() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 5000.0, false).await;
-        let sc = seed_bank(&pool, "渣打", 100.0, false).await;
+        let hs = seed_bank(&pool, "HS", 5000.0, IsDefault::No).await;
+        let sc = seed_bank(&pool, "渣打", 100.0, IsDefault::No).await;
 
         for amount in [0.0, -1.0, f64::NAN] {
             let err = cash_move(&pool, &mv(hs, sc, amount)).await.unwrap_err();
@@ -284,7 +305,7 @@ mod tests {
     #[tokio::test]
     async fn unknown_destination_is_not_found_and_the_source_is_unchanged() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 5000.0, false).await;
+        let hs = seed_bank(&pool, "HS", 5000.0, IsDefault::No).await;
 
         let err = cash_move(&pool, &mv(hs, 9999, 1000.0)).await.unwrap_err();
 
@@ -470,7 +491,7 @@ mod tests {
     #[tokio::test]
     async fn a_move_to_a_card_pays_the_debt_down() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 30000.0, false).await;
+        let hs = seed_bank(&pool, "HS", 30000.0, IsDefault::No).await;
         let card_id = seed_card(&pool, "信用卡", -12000.0).await;
         let sum_before = cash_accounts::demand_sum(&pool).await.unwrap();
 
@@ -488,7 +509,7 @@ mod tests {
     #[tokio::test]
     async fn a_card_source_is_rejected_on_from_account_id() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 5000.0, false).await;
+        let hs = seed_bank(&pool, "HS", 5000.0, IsDefault::No).await;
         let card_id = seed_card(&pool, "信用卡", -12000.0).await;
 
         let err = cash_move(&pool, &mv(card_id, hs, 1000.0))
@@ -504,8 +525,8 @@ mod tests {
     #[tokio::test]
     async fn a_move_writes_no_month_item() {
         let pool = connect_memory().await.unwrap();
-        let hs = seed_bank(&pool, "HS", 30000.0, false).await;
-        let sc = seed_bank(&pool, "渣打", 1549.01, false).await;
+        let hs = seed_bank(&pool, "HS", 30000.0, IsDefault::No).await;
+        let sc = seed_bank(&pool, "渣打", 1549.01, IsDefault::No).await;
         let now = now_timestamp();
         sqlx::query(
             "INSERT INTO month_stats (month, created_at, updated_at) \

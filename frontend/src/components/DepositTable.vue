@@ -52,19 +52,20 @@ function openCalendar(deposit: Deposit) {
 
 <template>
   <table>
+    <caption class="visually-hidden">定期記錄</caption>
     <thead>
       <tr>
-        <th>到期日</th>
-        <th>編號</th>
-        <th>銀行</th>
-        <th class="num">本金</th>
-        <th class="num">利率</th>
-        <th class="num">利息</th>
-        <th class="num">合計</th>
-        <th v-if="props.showStatus">狀態</th>
-        <th>備註1</th>
-        <th>備註2</th>
-        <th></th>
+        <th scope="col">到期日</th>
+        <th scope="col">編號</th>
+        <th scope="col">銀行</th>
+        <th scope="col" class="num">本金</th>
+        <th scope="col" class="num">利率</th>
+        <th scope="col" class="num">利息</th>
+        <th scope="col" class="num">合計</th>
+        <th scope="col" v-if="props.showStatus">狀態</th>
+        <th scope="col">備註1</th>
+        <th scope="col">備註2</th>
+        <th scope="col"></th>
       </tr>
     </thead>
     <tbody>

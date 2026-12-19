@@ -20,7 +20,7 @@ async fn deposit_receive_credits_cash_and_records_the_month_item() {
 
     let deposit = create_deposit(
         &app,
-        json!({ "label": "SC-9632", "bank": "SC", "principal": 110000,
+        json!({ "label": "SC-9632", "bank": "SC", "principal": 110_000,
                 "interest": 993, "end_date": "2099-10-12" }),
     )
     .await;
@@ -46,7 +46,7 @@ async fn deposit_receive_credits_cash_and_records_the_month_item() {
     assert_eq!(body["status"], "END");
     assert!(body["received_at"].is_string());
 
-    approx(&account_amount(&pool, asset_id).await.into(), 111993.0);
+    approx(&account_amount(&pool, asset_id).await.into(), 111_993.0);
     // The exact account credited is recorded for reversal.
     let credited_account: i64 =
         sqlx::query_scalar("SELECT credited_account_id FROM deposits WHERE id = ?")
@@ -64,7 +64,7 @@ async fn deposit_receive_credits_cash_and_records_the_month_item() {
         .iter()
         .find(|item| item["auto_key"] == dep_end_key)
         .expect("dep-end item");
-    approx(&dep_end["amount"], 110993.0);
+    approx(&dep_end["amount"], 110_993.0);
 
     // Re-receiving conflicts.
     let (status, _) = send(
@@ -95,7 +95,7 @@ async fn bond_receive_credits_principal_and_records_the_month_item() {
         &app,
         "POST",
         "/api/bonds",
-        Some(json!({ "label": "silver bond", "principal": 100000,
+        Some(json!({ "label": "silver bond", "principal": 100_000,
                      "maturity_date": "2099-12-23" })),
     )
     .await;
@@ -114,7 +114,7 @@ async fn bond_receive_credits_principal_and_records_the_month_item() {
     assert_eq!(status, StatusCode::OK, "body = {body}");
     assert!(body["received_at"].is_string());
 
-    approx(&account_amount(&pool, asset_id).await.into(), 100500.0);
+    approx(&account_amount(&pool, asset_id).await.into(), 100_500.0);
     let bond_end_key = format!("bond-end:{id}");
     let (_, detail) = send(&app, "GET", "/api/months/2099-12", None).await;
     let item = detail["items"]
@@ -123,12 +123,16 @@ async fn bond_receive_credits_principal_and_records_the_month_item() {
         .iter()
         .find(|item| item["auto_key"] == bond_end_key)
         .expect("bond-end item");
-    approx(&item["amount"], 100000.0);
+    approx(&item["amount"], 100_000.0);
 }
 
 // --- 4.7 dividends (派息) ---
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test walks one scenario end to end"
+)]
 async fn coupon_and_dividend_receive_banks_in_and_records_the_item() {
     let (app, pool) = app_with_pool().await;
 
@@ -149,7 +153,7 @@ async fn coupon_and_dividend_receive_banks_in_and_records_the_item() {
         &app,
         "POST",
         "/api/bonds",
-        Some(json!({ "label": "silver bond", "principal": 100000,
+        Some(json!({ "label": "silver bond", "principal": 100_000,
                      "maturity_date": "2099-12-23" })),
     )
     .await;
@@ -317,7 +321,7 @@ async fn coupon_reversal_follows_the_recorded_account_after_default_moves() {
         &app,
         "POST",
         "/api/bonds",
-        Some(json!({ "label": "b", "principal": 100000, "maturity_date": "2099-12-23" })),
+        Some(json!({ "label": "b", "principal": 100_000, "maturity_date": "2099-12-23" })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {bond}");
@@ -390,7 +394,7 @@ async fn deposit_receive_rejects_a_wrong_currency_account() {
 
     let deposit = create_deposit(
         &app,
-        json!({ "label": "SC-9632", "bank": "SC", "principal": 110000,
+        json!({ "label": "SC-9632", "bank": "SC", "principal": 110_000,
                 "interest": 993, "end_date": "2099-10-12" }),
     )
     .await;
@@ -414,7 +418,7 @@ async fn deposit_receive_without_bank_in_changes_no_account() {
     let hs_id = seed_cash(&pool, "HS", 1000.0).await;
     let deposit = create_deposit(
         &app,
-        json!({ "label": "SC-9632", "bank": "SC", "principal": 110000,
+        json!({ "label": "SC-9632", "bank": "SC", "principal": 110_000,
                 "interest": 993, "end_date": "2099-10-12" }),
     )
     .await;
@@ -548,7 +552,7 @@ async fn coupon_delete_reverses_the_credit_and_retires_the_item() {
         &app,
         "POST",
         "/api/bonds",
-        Some(json!({ "label": "silver bond", "principal": 100000,
+        Some(json!({ "label": "silver bond", "principal": 100_000,
                      "maturity_date": "2099-12-23" })),
     )
     .await;
@@ -620,7 +624,7 @@ async fn bond_delete_reverses_every_credit_and_retires_every_item() {
         &app,
         "POST",
         "/api/bonds",
-        Some(json!({ "label": "silver bond", "principal": 100000,
+        Some(json!({ "label": "silver bond", "principal": 100_000,
                      "maturity_date": "2099-12-23" })),
     )
     .await;
@@ -654,7 +658,7 @@ async fn bond_delete_reverses_every_credit_and_retires_every_item() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body = {body}");
-    approx(&account_amount(&pool, hs_id).await.into(), 101100.0);
+    approx(&account_amount(&pool, hs_id).await.into(), 101_100.0);
     let bond_end_key = format!("bond-end:{bond_id}");
     let coupon_key = format!("coupon:{coupon_id}");
     let (_, detail) = send(&app, "GET", "/api/months/2099-12", None).await;
@@ -691,3 +695,122 @@ async fn bond_delete_reverses_every_credit_and_retires_every_item() {
 }
 
 // --- 5.1 settings move ---
+
+/// A direct amount edit on an already-received coupon or dividend is a 400
+/// naming `received_amount`, and the credit and month item stay as recorded.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test walks the coupon and dividend scenarios end to end"
+)]
+async fn editing_the_amount_of_a_received_receipt_is_rejected() {
+    let (app, pool) = app_with_pool().await;
+    let hs_id = seed_cash(&pool, "HS", 0.0).await;
+    for month in ["2099-10", "2099-11"] {
+        let (status, _) = send(
+            &app,
+            "PATCH",
+            &format!("/api/months/{month}"),
+            Some(json!({ "start_cash": 0 })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    // --- coupon ---
+    let (status, bond) = send(
+        &app,
+        "POST",
+        "/api/bonds",
+        Some(json!({ "label": "silver bond", "principal": 100_000,
+                     "maturity_date": "2099-12-23" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {bond}");
+    let bond_id = bond["id"].as_i64().expect("bond id");
+    let (status, coupon) = send(
+        &app,
+        "POST",
+        "/api/coupons",
+        Some(json!({ "bond_id": bond_id, "pay_date": "2099-10-23",
+                     "per_10k": 200.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {coupon}");
+    let coupon_id = coupon["id"].as_i64().expect("coupon id");
+    let (status, body) = send(
+        &app,
+        "PATCH",
+        &format!("/api/coupons/{coupon_id}"),
+        Some(json!({ "received_amount": 1000.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+
+    let (status, body) = send(
+        &app,
+        "PATCH",
+        &format!("/api/coupons/{coupon_id}"),
+        Some(json!({ "received_amount": 1200.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body = {body}");
+    assert!(
+        body["fields"]
+            .as_array()
+            .expect("fields")
+            .iter()
+            .any(|f| f["field"] == "received_amount"),
+        "body = {body}"
+    );
+    approx(&account_amount(&pool, hs_id).await.into(), 1000.0);
+    let (_, detail) = send(&app, "GET", "/api/months/2099-10", None).await;
+    let coupon_key = format!("coupon:{coupon_id}");
+    let item = detail["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|i| i["auto_key"] == coupon_key)
+        .expect("coupon item still recorded");
+    approx(&item["amount"], 1000.0);
+
+    // --- dividend ---
+    let stock = create_stock(&app, "HK", "中國銀行", None).await;
+    create_buy(&app, stock, "2099-10-01", 1000.0, 5000.0).await;
+    let (status, div) = send(
+        &app,
+        "POST",
+        "/api/dividends",
+        Some(json!({ "market": "HK", "code": "中國銀行",
+                     "pay_date": "2099-11-05", "estimated_amount": 480.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {div}");
+    let div_id = div["id"].as_i64().expect("div id");
+    let (status, body) = send(
+        &app,
+        "PATCH",
+        &format!("/api/dividends/{div_id}"),
+        Some(json!({ "received_amount": 500.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+
+    let (status, body) = send(
+        &app,
+        "PATCH",
+        &format!("/api/dividends/{div_id}"),
+        Some(json!({ "received_amount": 550.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body = {body}");
+    assert!(
+        body["fields"]
+            .as_array()
+            .expect("fields")
+            .iter()
+            .any(|f| f["field"] == "received_amount"),
+        "body = {body}"
+    );
+    approx(&account_amount(&pool, hs_id).await.into(), 1500.0);
+}

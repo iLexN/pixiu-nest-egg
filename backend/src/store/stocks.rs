@@ -3,7 +3,7 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::SqliteRow;
 
 use crate::models::{Market, Stock};
-use crate::store::StoreError;
+use crate::store::{StoreError, query_builder, static_sql};
 
 pub const STOCK_COLUMNS: &str = "id, market, code, ticker, exchange, sector, manual_price, \
      price_updated_at, pe, eps, high52, low52, note, is_active, sort_order";
@@ -34,19 +34,12 @@ pub async fn load_stocks(
     pool: &SqlitePool,
     market: Option<Market>,
 ) -> Result<Vec<Stock>, StoreError> {
-    let sql = format!(
-        "SELECT {STOCK_COLUMNS} FROM stocks {} ORDER BY market, sort_order, code",
-        if market.is_some() {
-            "WHERE market = ?"
-        } else {
-            ""
-        }
-    );
-    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut qb = query_builder(&["SELECT ", STOCK_COLUMNS, " FROM stocks"]);
     if let Some(market) = market {
-        statement = statement.bind(market.as_str());
+        qb.push(" WHERE market = ").push_bind(market.as_str());
     }
-    statement
+    qb.push(" ORDER BY market, sort_order, code");
+    qb.build()
         .fetch_all(pool)
         .await?
         .iter()
@@ -55,9 +48,11 @@ pub async fn load_stocks(
 }
 
 pub async fn load_one(pool: &SqlitePool, id: i64) -> Result<Stock, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {STOCK_COLUMNS} FROM stocks WHERE id = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        STOCK_COLUMNS,
+        " FROM stocks WHERE id = ?",
+    ]))
     .bind(id)
     .fetch_optional(pool)
     .await?
@@ -70,9 +65,11 @@ pub async fn find_by_code(
     market: Market,
     code: &str,
 ) -> Result<Option<Stock>, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {STOCK_COLUMNS} FROM stocks WHERE market = ? AND code = ?"
-    )))
+    let row = sqlx::query(static_sql(&[
+        "SELECT ",
+        STOCK_COLUMNS,
+        " FROM stocks WHERE market = ? AND code = ?",
+    ]))
     .bind(market.as_str())
     .bind(code)
     .fetch_optional(pool)
@@ -92,6 +89,7 @@ pub async fn next_sort_order(pool: &SqlitePool, market: Market) -> Result<i64, S
 /// The writable `stocks` columns shared by `insert_stock` and `update_stock`;
 /// `market`/`sort_order`/`is_active`/`id` stay regular args since each
 /// signature needs a different subset.
+#[derive(Debug)]
 pub struct StockFields<'a> {
     pub code: &'a str,
     pub ticker: Option<&'a str>,
@@ -144,7 +142,13 @@ pub async fn reorder(
 ) -> Result<(), StoreError> {
     let mut tx = pool.begin().await?;
     for (index, stock_id) in stock_ids.iter().enumerate() {
-        set_sort_order(&mut tx, index as i64 + 1, *stock_id, market).await?;
+        set_sort_order(
+            &mut tx,
+            i64::try_from(index + 1).expect("index fits i64"),
+            *stock_id,
+            market,
+        )
+        .await?;
     }
     tx.commit().await?;
     Ok(())

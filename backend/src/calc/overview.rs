@@ -1,3 +1,5 @@
+use super::ToF64;
+
 use chrono::Datelike;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -37,17 +39,17 @@ pub struct MoneyMaster {
     /// K34: override or `salary + (target_amount − saved) ÷ months_left`;
     /// negative while ahead of target.
     pub coming_save: Option<f64>,
-    /// M31 = saved ÷ month_now.
+    /// M31 = saved ÷ `month_now`.
     pub avg_per_month: Option<f64>,
-    /// N31 = avg_per_month × 12.
+    /// N31 = `avg_per_month` × 12.
     pub yearly_rate: Option<f64>,
-    /// K33 = month_now ÷ target_months.
+    /// K33 = `month_now` ÷ `target_months`.
     pub time_progress: Option<f64>,
-    /// L33 = saved ÷ target_amount.
+    /// L33 = saved ÷ `target_amount`.
     pub saved_progress: Option<f64>,
-    /// M33 = saved_progress − time_progress.
+    /// M33 = `saved_progress` − `time_progress`.
     pub progress_gap: Option<f64>,
-    /// K35 = salary − coming_save; may exceed salary while coming_save < 0.
+    /// K35 = salary − `coming_save`; may exceed salary while `coming_save` < 0.
     pub can_use: Option<f64>,
 }
 
@@ -58,9 +60,9 @@ pub struct MoneyMaster {
 pub struct GoalMilestone {
     /// K12/K18: the target amount (`overview.goal1_amount`/`goal2_amount`).
     pub target: Option<f64>,
-    /// K14/K20 = target − current_invest.
+    /// K14/K20 = target − `current_invest`.
     pub remain: Option<f64>,
-    /// L14/L20 = remain ÷ saving_year.
+    /// L14/L20 = remain ÷ `saving_year`.
     pub years: Option<f64>,
     /// J11/J17 = today + round(365 × years) days, `YYYY-MM-DD`.
     pub eta: Option<String>,
@@ -155,9 +157,9 @@ pub struct LiveTotalsInput {
     pub aia_value_usd: f64,
     /// MPF 總結存.
     pub mpf_balance: f64,
-    /// Σ manual_assets where kind = 'asset'.
+    /// Σ `manual_assets` where kind = 'asset'.
     pub manual_assets_sum: f64,
-    /// Σ manual_assets where kind = 'cash'.
+    /// Σ `manual_assets` where kind = 'cash'.
     pub cash_sum: f64,
     /// 美股!B4/B5: the IBKR account's cash positions, part of Overview!B9.
     pub ibkr_hkd_cash: f64,
@@ -269,7 +271,7 @@ pub fn money_master(input: &MoneyMasterInput) -> MoneyMaster {
     let month_now = input.month_now_override.or_else(|| {
         input
             .start_date
-            .map(|start| full_months_since(start, input.today) as f64 + 1.0)
+            .map(|start| full_months_since(start, input.today).to_f64() + 1.0)
     });
     let months_left = match (input.target_months, month_now) {
         (Some(target), Some(now)) => Some((target - now + 1.0).max(1.0)),
@@ -321,8 +323,8 @@ pub fn money_master(input: &MoneyMasterInput) -> MoneyMaster {
 /// Whole months from `start` to `end` by the monthly anniversary — negative
 /// while `end` precedes `start` (a challenge configured before it begins).
 fn full_months_since(start: chrono::NaiveDate, end: chrono::NaiveDate) -> i64 {
-    let mut months =
-        (end.year() - start.year()) as i64 * 12 + (end.month() as i64 - start.month() as i64);
+    let mut months = i64::from(end.year() - start.year()) * 12
+        + (i64::from(end.month()) - i64::from(start.month()));
     if end.day() < start.day() {
         months -= 1;
     }
@@ -369,6 +371,11 @@ pub struct OverviewGoalsInput {
 /// A goal's projected date: `today + round(365 × years)` days, `YYYY-MM-DD`;
 /// absent while `years` is absent (missing inputs, zero divisor, reached).
 fn goal_eta(today: chrono::NaiveDate, years: Option<f64>) -> Option<String> {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "the day count is rounded first and goals stay far inside i64"
+    )]
     let days = chrono::TimeDelta::try_days((365.0 * years?).round() as i64)?;
     today.checked_add_signed(days).map(|date| date.to_string())
 }
@@ -429,7 +436,7 @@ pub fn overview_goals(input: &OverviewGoalsInput) -> OverviewGoals {
     .into_iter()
     .flatten()
     .collect();
-    let saving_year = (!terms.is_empty()).then(|| terms.iter().sum::<f64>() / terms.len() as f64);
+    let saving_year = (!terms.is_empty()).then(|| terms.iter().sum::<f64>() / terms.len().to_f64());
 
     let (n4_year, n4_rate) = match input.n4 {
         Some((year, rate)) => (Some(year), Some(rate)),
@@ -543,7 +550,7 @@ mod tests {
         // The workbook's cached K4:K7 figures.
         let tiers = liquidity_tiers(&LiquidityTiersInput {
             salary: Some(52700.0),
-            semi_total: 477023.67,
+            semi_total: 477_023.67,
             hk: 1_000_000.0,
             bonds: 300_000.0,
             ibkr: Some(184_503.865),
@@ -552,13 +559,13 @@ mod tests {
             manual_short: 20_000.0,
             manual_long: 69_440.47,
         });
-        assert!(approx_eq(tiers.cannot_use.unwrap(), 316200.0));
-        assert!(approx_eq(tiers.can_use.unwrap(), 160823.67));
-        assert!(approx_eq(tiers.short_term.unwrap(), 1504503.87));
-        assert!(approx_eq(tiers.long_term.unwrap(), 1605802.91));
+        assert!(approx_eq(tiers.cannot_use.unwrap(), 316_200.0));
+        assert!(approx_eq(tiers.can_use.unwrap(), 160_823.67));
+        assert!(approx_eq(tiers.short_term.unwrap(), 1_504_503.87));
+        assert!(approx_eq(tiers.long_term.unwrap(), 1_605_802.91));
 
         // K4+K5 = B14 and K6+K7 = B10, so ΣK4:K7 = B1.
-        let total_assets = 477023.67 + 1504503.865 + 1605802.914;
+        let total_assets = 477_023.67 + 1_504_503.865 + 1_605_802.914;
         let tiers_sum = tiers.can_use.unwrap()
             + tiers.cannot_use.unwrap()
             + tiers.short_term.unwrap()
@@ -570,7 +577,7 @@ mod tests {
     fn liquidity_tiers_absences() {
         let tiers = liquidity_tiers(&LiquidityTiersInput {
             salary: None,
-            semi_total: 477023.67,
+            semi_total: 477_023.67,
             hk: 1_000_000.0,
             bonds: 300_000.0,
             ibkr: Some(184_503.865),
@@ -587,7 +594,7 @@ mod tests {
         // No rate: the recoverable tiers stay absent rather than partial.
         let tiers = liquidity_tiers(&LiquidityTiersInput {
             salary: Some(52700.0),
-            semi_total: 477023.67,
+            semi_total: 477_023.67,
             hk: 1_000_000.0,
             bonds: 300_000.0,
             ibkr: None,
@@ -643,9 +650,9 @@ mod tests {
         assert!(approx_eq(mm.coming_save.unwrap(), -41_705.06));
         assert!(approx_eq(mm.can_use.unwrap(), 94_405.06));
         assert!(approx_eq(mm.avg_per_month.unwrap(), 30_400.14));
-        assert!(approx_eq(mm.saved_progress.unwrap(), 1.09440506));
+        assert!(approx_eq(mm.saved_progress.unwrap(), 1.094_405_06));
         assert_eq!(mm.time_progress, Some(1.0));
-        assert!(approx_eq(mm.progress_gap.unwrap(), 0.09440506));
+        assert!(approx_eq(mm.progress_gap.unwrap(), 0.094_405_06));
     }
 
     #[test]
@@ -712,16 +719,16 @@ mod tests {
     /// The workbook's cached inputs/outputs (recomputed offline).
     fn goals_input() -> OverviewGoalsInput {
         OverviewGoalsInput {
-            current_invest: Some(1495563.431),
+            current_invest: Some(1_495_563.431),
             avg_saved: Some(30013.27),
-            avg_invested: Some(326841.2233),
+            avg_invested: Some(326_841.223_3),
             mm_avg_per_month: Some(30400.14056),
             saved_avg: Some(26362.84273),
-            interest_avg: Some(4480.899118),
+            interest_avg: Some(4_480.899_118),
             total_change_avg: Some(59918.15472),
-            n4: Some((2025, 0.03851965006)),
-            liquid_assets: 1951776.034,
-            total_assets: 3579321.076,
+            n4: Some((2025, 0.038_519_650_06)),
+            liquid_assets: 1_951_776.034,
+            total_assets: 3_579_321.076,
             living_budget: Some(14900.0),
             salary: Some(52_700.0),
             goal1_amount: Some(1_550_000.0),
@@ -739,6 +746,11 @@ mod tests {
         let goals = overview_goals(&input);
         // The formula goals' ETAs follow the same today + round(365 × years)
         // rule as the milestones' J11/J17.
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "mirrors goal_eta: the day count is rounded first and stays far inside i64"
+        )]
         let expected_eta = |years: f64| {
             input
                 .today
@@ -746,13 +758,13 @@ mod tests {
                 .map(|date| date.to_string())
         };
         assert_eq!(goals.n4_year, Some(2025));
-        assert!(approx_eq(goals.n4_rate.unwrap(), 0.03851965006));
+        assert!(approx_eq(goals.n4_rate.unwrap(), 0.038_519_650_06));
         // The running averages echo so the card can expand 存/年 and label
         // each goal's pace.
         assert_eq!(goals.saved_avg, input.saved_avg);
         assert_eq!(goals.interest_avg, input.interest_avg);
         assert_eq!(goals.total_change_avg, input.total_change_avg);
-        assert!(approx_eq(goals.saving_year.unwrap(), 347656.233));
+        assert!(approx_eq(goals.saving_year.unwrap(), 347_656.233));
         assert!(approx_eq(goals.saving_month.unwrap(), 28971.35275));
         assert!(approx_eq(goals.passive_return_year.unwrap(), 57608.58002));
         assert!(approx_eq(
@@ -763,25 +775,25 @@ mod tests {
         let first = &goals.milestones[0];
         assert_eq!(first.target, Some(1_550_000.0));
         assert!(approx_eq(first.remain.unwrap(), 54436.56857));
-        assert!(approx_eq(first.years.unwrap(), 0.1565815982));
+        assert!(approx_eq(first.years.unwrap(), 0.156_581_598_2));
         // J11 = today + round(365 × 0.1565815982) days.
         assert_eq!(first.eta.as_deref(), Some("2026-11-25"));
         let second = &goals.milestones[1];
         assert_eq!(second.target, Some(2_500_000.0));
-        assert!(approx_eq(second.remain.unwrap(), 1004436.569));
-        assert!(approx_eq(second.years.unwrap(), 2.889166002));
+        assert!(approx_eq(second.remain.unwrap(), 1_004_436.569));
+        assert!(approx_eq(second.years.unwrap(), 2.889_166_002));
         // round(365 × 2.889166002) = 1055 days — one day later than the
         // sheet's truncating DATEVALUE result.
         assert_eq!(second.eta.as_deref(), Some("2029-08-19"));
 
-        assert!(approx_eq(goals.third.target.unwrap(), 5739480.0));
-        assert!(approx_eq(goals.third.remain.unwrap(), 3787703.966));
-        assert!(approx_eq(goals.third.years.unwrap(), 10.23358316));
-        assert_eq!(goals.third.eta, expected_eta(10.23358316));
-        assert!(approx_eq(goals.final_goal.target.unwrap(), 11492316.24));
-        assert!(approx_eq(goals.final_goal.remain.unwrap(), 7912995.166));
-        assert!(approx_eq(goals.final_goal.years.unwrap(), 11.00528324));
-        assert_eq!(goals.final_goal.eta, expected_eta(11.00528324));
+        assert!(approx_eq(goals.third.target.unwrap(), 5_739_480.0));
+        assert!(approx_eq(goals.third.remain.unwrap(), 3_787_703.966));
+        assert!(approx_eq(goals.third.years.unwrap(), 10.233_583_16));
+        assert_eq!(goals.third.eta, expected_eta(10.233_583_16));
+        assert!(approx_eq(goals.final_goal.target.unwrap(), 11_492_316.24));
+        assert!(approx_eq(goals.final_goal.remain.unwrap(), 7_912_995.166));
+        assert!(approx_eq(goals.final_goal.years.unwrap(), 11.005_283_24));
+        assert_eq!(goals.final_goal.eta, expected_eta(11.005_283_24));
     }
 
     /// The five 存/年 terms and both formula paces ride on the block, and
@@ -798,16 +810,18 @@ mod tests {
             terms.running_saved_year.unwrap(),
             terms.running_combined_year.unwrap(),
         ];
-        for (value, expected) in
-            values
-                .iter()
-                .zip([360159.24, 326841.2233, 364801.69, 316354.11, 370124.90])
-        {
+        for (value, expected) in values.iter().zip([
+            360_159.24,
+            326_841.223_3,
+            364_801.69,
+            316_354.11,
+            370_124.90,
+        ]) {
             assert!(approx_eq(*value, expected), "{value} vs {expected}");
         }
         assert_eq!(goals.saving_year, Some(values.iter().sum::<f64>() / 5.0));
         assert_eq!(goals.third.pace, terms.running_combined_year);
-        assert!(approx_eq(goals.final_goal.pace.unwrap(), 719017.86));
+        assert!(approx_eq(goals.final_goal.pace.unwrap(), 719_017.86));
 
         input.mm_avg_per_month = None;
         let goals = overview_goals(&input);
@@ -825,7 +839,7 @@ mod tests {
         let expected = (30013.27 * 12.0
             + 30400.14056 * 12.0
             + 26362.84273 * 12.0
-            + (26362.84273 + 4480.899118) * 12.0)
+            + (26362.84273 + 4_480.899_118) * 12.0)
             / 4.0;
         assert!(approx_eq(goals.saving_year.unwrap(), expected));
 
@@ -902,7 +916,7 @@ mod tests {
         ));
         assert!(approx_eq(
             goals.final_goal.target.unwrap(),
-            52_700.0 * 0.6 * 12.0 / 0.03851965006
+            52_700.0 * 0.6 * 12.0 / 0.038_519_650_06
         ));
         // The effective constants echo so the card can expand the formulas.
         assert_eq!(goals.goal3_inflation, 1.05);

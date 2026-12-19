@@ -7,7 +7,10 @@ use crate::calc::{
     dividend_variance, yield_on_cost, yield_on_price,
 };
 use crate::models::{Dividend, DividendStatus, Market, TradeType};
-use crate::store::{Credit, StoreError, now_timestamp, stored_date};
+use crate::store::{
+    Credit, ReceivedFilter, SortOrder, StoreError, now_timestamp, query_builder, static_sql,
+    stored_date,
+};
 
 pub const DIVIDEND_SELECT: &str = "SELECT d.id, d.stock_id, s.market, s.code, d.pay_date, \
      d.per_share, d.shares_held, d.buy_cost, d.estimated_amount, d.received_amount, \
@@ -67,57 +70,47 @@ pub fn facts_of(dividend: &Dividend) -> Result<DividendFacts<'_>, StoreError> {
     })
 }
 
-/// `received`: Some(false) lists only pending rows, Some(true) only received.
+/// `received`: `Unreceived` lists only pending rows, `Received` only received.
 pub async fn list(
     pool: &SqlitePool,
     market: Option<Market>,
     stock_id: Option<i64>,
-    received: Option<bool>,
+    received: Option<ReceivedFilter>,
     year: Option<i32>,
-    descending: bool,
+    order: SortOrder,
 ) -> Result<Vec<Dividend>, StoreError> {
-    let mut sql = DIVIDEND_SELECT.to_string();
-    let mut conditions: Vec<&str> = Vec::new();
-    if market.is_some() {
-        conditions.push("s.market = ?");
-    }
-    if stock_id.is_some() {
-        conditions.push("d.stock_id = ?");
-    }
-    if let Some(received) = received {
-        if received {
-            conditions.push("d.received_amount IS NOT NULL");
-        } else {
-            conditions.push("d.received_amount IS NULL");
-        }
-    }
-    if year.is_some() {
-        conditions.push("d.pay_date >= ? AND d.pay_date <= ?");
-    }
-    if !conditions.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&conditions.join(" AND "));
-    }
-    sql.push_str(if descending {
-        " ORDER BY d.pay_date DESC, d.id DESC"
-    } else {
-        " ORDER BY d.pay_date ASC, d.id ASC"
-    });
-
-    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut qb = query_builder(&[DIVIDEND_SELECT]);
+    let mut glue = " WHERE ";
     if let Some(market) = market {
-        statement = statement.bind(market.as_str());
+        qb.push(glue).push("s.market = ").push_bind(market.as_str());
+        glue = " AND ";
     }
     if let Some(stock_id) = stock_id {
-        statement = statement.bind(stock_id);
+        qb.push(glue).push("d.stock_id = ").push_bind(stock_id);
+        glue = " AND ";
+    }
+    if let Some(received) = received {
+        qb.push(glue);
+        glue = " AND ";
+        if received == ReceivedFilter::Received {
+            qb.push("d.received_amount IS NOT NULL");
+        } else {
+            qb.push("d.received_amount IS NULL");
+        }
     }
     if let Some(year) = year {
-        statement = statement
-            .bind(format!("{year:04}-01-01"))
-            .bind(format!("{year:04}-12-31"));
+        qb.push(glue)
+            .push("d.pay_date >= ")
+            .push_bind(format!("{year:04}-01-01"))
+            .push(" AND d.pay_date <= ")
+            .push_bind(format!("{year:04}-12-31"));
     }
+    qb.push(match order {
+        SortOrder::Desc => " ORDER BY d.pay_date DESC, d.id DESC",
+        SortOrder::Asc => " ORDER BY d.pay_date ASC, d.id ASC",
+    });
 
-    statement
+    qb.build()
         .fetch_all(pool)
         .await?
         .iter()
@@ -130,16 +123,12 @@ pub async fn list_for_market(
     pool: &SqlitePool,
     market: Option<Market>,
 ) -> Result<Vec<Dividend>, StoreError> {
-    let mut sql = DIVIDEND_SELECT.to_string();
-    if market.is_some() {
-        sql.push_str(" WHERE s.market = ?");
-    }
-    sql.push_str(" ORDER BY d.pay_date ASC, d.id ASC");
-    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut qb = query_builder(&[DIVIDEND_SELECT]);
     if let Some(market) = market {
-        statement = statement.bind(market.as_str());
+        qb.push(" WHERE s.market = ").push_bind(market.as_str());
     }
-    statement
+    qb.push(" ORDER BY d.pay_date ASC, d.id ASC");
+    qb.build()
         .fetch_all(pool)
         .await?
         .iter()
@@ -285,13 +274,11 @@ pub async fn delete_dividend(
 }
 
 pub async fn load_one(pool: &SqlitePool, id: i64) -> Result<Dividend, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{DIVIDEND_SELECT} WHERE d.id = ?"
-    )))
-    .bind(id)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| StoreError::NotFound(format!("dividend {id} not found")))?;
+    let row = sqlx::query(static_sql(&[DIVIDEND_SELECT, " WHERE d.id = ?"]))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("dividend {id} not found")))?;
     row_to_dividend(&row)
 }
 
@@ -367,15 +354,14 @@ pub async fn suggestion_receipts(
     pool: &SqlitePool,
     range: Option<(String, String)>,
 ) -> Result<Vec<SuggestionReceipt>, StoreError> {
-    let mut sql = DIVIDEND_RECEIPT_SELECT.to_string();
-    if range.is_some() {
-        sql.push_str(" AND d.pay_date >= ? AND d.pay_date < ?");
-    }
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut qb = query_builder(&[DIVIDEND_RECEIPT_SELECT]);
     if let Some((first, next)) = &range {
-        query = query.bind(first).bind(next);
+        qb.push(" AND d.pay_date >= ")
+            .push_bind(first)
+            .push(" AND d.pay_date < ")
+            .push_bind(next);
     }
-    let rows = query.fetch_all(pool).await?;
+    let rows = qb.build().fetch_all(pool).await?;
     rows.iter().map(row_to_dividend_receipt).collect()
 }
 
@@ -386,11 +372,9 @@ pub async fn suggestion_receipt(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
 ) -> Result<Option<SuggestionReceipt>, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{DIVIDEND_RECEIPT_SELECT} AND d.id = ?"
-    )))
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let row = sqlx::query(static_sql(&[DIVIDEND_RECEIPT_SELECT, " AND d.id = ?"]))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
     row.as_ref().map(row_to_dividend_receipt).transpose()
 }

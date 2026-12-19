@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, useId, watch } from 'vue'
 import { api, type Market, type Stock, type Trade, type TradeType } from '../api'
+import { fieldA11y } from '../a11y'
 import FieldError from './FieldError.vue'
 import DateInput from './DateInput.vue'
 import { fmtMoney, fmtPrice, todayIso } from '../format'
@@ -40,6 +41,7 @@ function emptyForm(): FormState {
 
 const form = reactive<FormState>(emptyForm())
 const { error, busy, run } = usePage()
+const uid = useId()
 
 watch(
   () => props.stocks,
@@ -150,15 +152,21 @@ function submit() {
     <h3>{{ props.editing ? `編輯交易 #${props.editing.id}` : '新增交易' }}</h3>
 
     <div class="grid">
-      <label>
-        股票代碼
-        <select v-model="form.code" required>
-          <option v-for="stock in props.stocks" :key="stock.id" :value="stock.code">
-            {{ stock.code }}
-          </option>
-        </select>
-        <FieldError :error="error" field="code" />
-      </label>
+      <div class="field">
+        <label>
+          股票代碼
+          <select
+            v-model="form.code"
+            required
+            v-bind="fieldA11y(error, 'code', `${uid}-code`)"
+          >
+            <option v-for="stock in props.stocks" :key="stock.id" :value="stock.code">
+              {{ stock.code }}
+            </option>
+          </select>
+        </label>
+        <FieldError :id="`${uid}-code`" :error="error" field="code" />
+      </div>
 
       <label>
         類別
@@ -168,35 +176,77 @@ function submit() {
         </select>
       </label>
 
-      <label>
-        日期
-        <DateInput v-model="form.trade_date" required />
-        <FieldError :error="error" field="trade_date" />
-      </label>
+      <div class="field">
+        <label>
+          日期
+          <DateInput
+            v-model="form.trade_date"
+            required
+            v-bind="fieldA11y(error, 'trade_date', `${uid}-trade-date`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-trade-date`" :error="error" field="trade_date" />
+      </div>
 
-      <label>
-        股數
-        <input v-model="form.shares" type="number" step="any" inputmode="decimal" required />
-        <FieldError :error="error" field="shares" />
-      </label>
+      <div class="field">
+        <label>
+          股數
+          <input
+            v-model="form.shares"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            required
+            v-bind="fieldA11y(error, 'shares', `${uid}-shares`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-shares`" :error="error" field="shares" />
+      </div>
 
-      <label>
-        單價
-        <input v-model="form.unit_price" type="number" step="any" inputmode="decimal" required />
-        <FieldError :error="error" field="unit_price" />
-      </label>
+      <div class="field">
+        <label>
+          單價
+          <input
+            v-model="form.unit_price"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            required
+            v-bind="fieldA11y(error, 'unit_price', `${uid}-unit-price`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-unit-price`" :error="error" field="unit_price" />
+      </div>
 
-      <label v-if="isHk">
-        買入總額（已含手續費）
-        <input v-model="form.total" type="number" step="any" inputmode="decimal" required />
-        <FieldError :error="error" field="total" />
-      </label>
+      <div v-if="isHk" class="field">
+        <label>
+          買入總額（已含手續費）
+          <input
+            v-model="form.total"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            required
+            v-bind="fieldA11y(error, 'total', `${uid}-total`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-total`" :error="error" field="total" />
+      </div>
 
-      <label v-else>
-        手續費
-        <input v-model="form.fee" type="number" step="any" inputmode="decimal" required />
-        <FieldError :error="error" field="fee" />
-      </label>
+      <div v-else class="field">
+        <label>
+          手續費
+          <input
+            v-model="form.fee"
+            type="number"
+            step="any"
+            inputmode="decimal"
+            required
+            v-bind="fieldA11y(error, 'fee', `${uid}-fee`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-fee`" :error="error" field="fee" />
+      </div>
 
       <label class="wide">
         備註
@@ -231,11 +281,16 @@ function submit() {
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0.75rem;
 }
-label {
+label,
+.field {
   display: flex;
   flex-direction: column;
   font-size: 0.85rem;
   gap: 0.25rem;
+}
+.field > label {
+  display: contents;
+  font-size: inherit;
 }
 .wide {
   grid-column: 1 / -1;

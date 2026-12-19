@@ -151,7 +151,7 @@ mod tests {
             &pool,
             "2099-10-01",
             "hs_deposit",
-            -130000.0,
+            -130_000.0,
             &None,
             &None,
             1,
@@ -169,7 +169,7 @@ mod tests {
 
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(deposit.bank.as_deref(), Some("HS"));
-        assert_eq!(deposit.principal, Some(130000.0));
+        assert_eq!(deposit.principal, Some(130_000.0));
         let item_amount: f64 = sqlx::query_scalar(
             "SELECT amount FROM month_items WHERE month = '2099-10-01' AND auto_key = ?",
         )
@@ -177,7 +177,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(item_amount, -130000.0);
+        assert_eq!(item_amount, -130_000.0);
         assert!(matches!(
             store::load_item(&pool, item).await,
             Err(StoreError::NotFound(_))
@@ -189,12 +189,12 @@ mod tests {
     #[tokio::test]
     async fn convert_debits_the_chosen_account() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 200000.0, true).await;
+        let hs = seed_bank(&pool, "HS", 200_000.0, IsDefault::Yes).await;
         let item = store::insert_item(
             &pool,
             "2099-10-01",
             "hs_deposit",
-            -130000.0,
+            -130_000.0,
             &None,
             &None,
             1,
@@ -213,7 +213,7 @@ mod tests {
         .expect("convert");
 
         assert_eq!(deposit.debited_account_id, Some(hs));
-        assert_eq!(deposit.debited_amount, Some(130000.0));
+        assert_eq!(deposit.debited_amount, Some(130_000.0));
         let amount: f64 = sqlx::query_scalar("SELECT amount FROM cash_accounts WHERE id = ?")
             .bind(hs)
             .fetch_one(&pool)
@@ -227,12 +227,12 @@ mod tests {
     #[tokio::test]
     async fn convert_with_an_overdraft_keeps_the_plan() {
         let pool = connect_memory().await.expect("memory db");
-        let hs = seed_bank(&pool, "HS", 50000.0, true).await;
+        let hs = seed_bank(&pool, "HS", 50000.0, IsDefault::Yes).await;
         let item = store::insert_item(
             &pool,
             "2099-10-01",
             "hs_deposit",
-            -130000.0,
+            -130_000.0,
             &None,
             &None,
             1,

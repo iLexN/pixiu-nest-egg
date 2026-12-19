@@ -1,6 +1,7 @@
-use super::*;
+use super::{LiveTotals, ToF64};
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasher;
 
 use chrono::Datelike;
 use serde::Serialize;
@@ -75,20 +76,20 @@ pub fn month_item_sums(items: &[MonthItemFacts]) -> MonthItemSums {
 /// its inputs are missing.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, ToSchema)]
 pub struct MonthDerived {
-    /// H 月尾(出糧前): the stored override, else the next row's start_cash −
+    /// H 月尾(出糧前): the stored override, else the next row's `start_cash` −
     /// this row's salary.
     pub end_cash: Option<f64>,
-    /// I 月支出: start_cash + Σadjustment − end_cash.
+    /// I 月支出: `start_cash` + Σadjustment − `end_cash`.
     pub month_spend: Option<f64>,
-    /// J 生活支出: month_spend − Σextra_spend − Σ flagged entertainment.
+    /// J 生活支出: `month_spend` − `Σextra_spend` − Σ flagged entertainment.
     pub living_spend: Option<f64>,
-    /// L 存: salary − month_spend + Σincome.
+    /// L 存: salary − `month_spend` + Σincome.
     pub saved: Option<f64>,
-    /// C Changed: next row's total_assets − this row's.
+    /// C Changed: next row's `total_assets` − this row's.
     pub total_change: Option<f64>,
-    /// E Changed: next row's liquid_assets − this row's.
+    /// E Changed: next row's `liquid_assets` − this row's.
     pub liquid_change: Option<f64>,
-    /// The sheet's K column: `(J − J same month last year) / J` — the YoY
+    /// The sheet's K column: `(J − J same month last year) / J` — the `YoY`
     /// living-spend change as a share of the current month's spend; absent
     /// while either side has no 生活支出 or J is zero.
     pub living_yoy: Option<f64>,
@@ -96,9 +97,9 @@ pub struct MonthDerived {
 
 /// Derive every row's computed columns. `rows` must be sorted by month
 /// ascending; `items` maps a month (first day) to its items.
-pub fn month_derived(
+pub fn month_derived<S: BuildHasher>(
     rows: &[MonthStatRow],
-    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>>,
+    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>, S>,
 ) -> Vec<MonthDerived> {
     month_derived_with_tail(rows, items, None)
 }
@@ -109,9 +110,9 @@ pub fn month_derived(
 /// while the latest stored row IS the current month: a future placeholder
 /// has no knowable change, and a stale last row must not pull a live diff
 /// into an old year.
-pub fn month_derived_with_tail(
+pub fn month_derived_with_tail<S: BuildHasher>(
     rows: &[MonthStatRow],
-    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>>,
+    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>, S>,
     live_tail: Option<LiveTotals>,
 ) -> Vec<MonthDerived> {
     let mut derived: Vec<MonthDerived> = rows
@@ -121,8 +122,7 @@ pub fn month_derived_with_tail(
             let next = rows.get(index + 1);
             let sums = items
                 .get(&row.month)
-                .map(|items| month_item_sums(items))
-                .unwrap_or_default();
+                .map_or_default(|items| month_item_sums(items));
 
             // The sheet's `=F(n+1) − <salary>` subtracts THIS month's salary:
             // start_cash(n+1) is the post-salary balance, so the month-end
@@ -204,20 +204,19 @@ pub fn pool_rate_for_year(rates: &BTreeMap<i32, f64>, year: i32) -> Option<f64> 
 }
 
 /// The 開心Pool closing balance per year, chained:
-/// `balance(y) = balance(y−1) + Σinterest(y) × rate(y) − Σentertainment(y)
-/// + Σpool_input(y)`, base 0. A year with no applicable rate contributes no
-///   pool income but still rolls its entertainment and inputs forward.
-pub fn pool_balances(
+/// `balance(y) = balance(y−1) + Σinterest(y) × rate(y) − Σentertainment(y) + Σpool_input(y)`,
+/// base 0. A year with no applicable rate contributes no pool income but
+/// still rolls its entertainment and inputs forward.
+pub fn pool_balances<S: BuildHasher>(
     rows: &[MonthStatRow],
-    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>>,
+    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>, S>,
     rates: &BTreeMap<i32, f64>,
 ) -> BTreeMap<i32, f64> {
     let mut by_year: BTreeMap<i32, (f64, f64, f64)> = BTreeMap::new();
     for row in rows {
         let sums = items
             .get(&row.month)
-            .map(|items| month_item_sums(items))
-            .unwrap_or_default();
+            .map_or_default(|items| month_item_sums(items));
         let entry = by_year.entry(row.month.year()).or_default();
         entry.0 += row.interest;
         entry.1 += sums.entertainment;
@@ -235,15 +234,15 @@ pub fn pool_balances(
 
 /// One year's aggregate row (the sheet's rows 2–4). Sums and averages are
 /// absent while no month of the year has the underlying figure; the scalar
-/// columns (interest/entertainment/pool_input) always sum.
+/// columns (`interest/entertainment/pool_input`) always sum.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct MonthYearSummary {
     pub year: i32,
-    /// 總數+: Σ total_change.
+    /// 總數+: Σ `total_change`.
     pub total_change_sum: Option<f64>,
     /// 平均總數.
     pub total_change_avg: Option<f64>,
-    /// 支出: Σ month_spend.
+    /// 支出: Σ `month_spend`.
     pub spend_sum: Option<f64>,
     /// 平均支出.
     pub spend_avg: Option<f64>,
@@ -253,19 +252,19 @@ pub struct MonthYearSummary {
     pub entertainment_sum: f64,
     /// 利息回報: Σ interest.
     pub interest_sum: f64,
-    /// 平均回報: interest_sum ÷ months that carry a value — the sheet's
+    /// 平均回報: `interest_sum` ÷ months that carry a value — the sheet's
     /// `AVERAGE(N…)` skips empty N cells, so a stored row only counts when it
     /// has a 月初 (`start_cash`) or a nonzero 利息.
     pub interest_avg: f64,
-    /// 投資純利: interest_sum + the year's HK sold P/L (`'港股'!D32`-style
+    /// 投資純利: `interest_sum` + the year's HK sold P/L (`'港股'!D32`-style
     /// figure the app does not compute yet); absent while the year has no
     /// sold-P/L entry.
     pub net_investment: Option<f64>,
-    /// Pool income: interest_sum × the year's rate (0 without one).
+    /// Pool income: `interest_sum` × the year's rate (0 without one).
     pub pool_income: f64,
     /// 開心Pool結餘: the year's chained closing balance.
     pub pool_balance: f64,
-    /// Irene + 開心 Pool: Σ pool_input.
+    /// Irene + 開心 Pool: Σ `pool_input`.
     pub pool_input_sum: f64,
     /// Stored months in the year.
     pub months: usize,
@@ -277,16 +276,13 @@ pub struct MonthYearSummary {
 /// `live_tail` is the gated live totals for the last row's Changed cell (see
 /// `month_derived_with_tail`) — the sheet's yearly ΣC counts the current
 /// month's in-flight change.
-pub fn month_year_summaries(
+pub fn month_year_summaries<S: BuildHasher>(
     rows: &[MonthStatRow],
-    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>>,
+    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>, S>,
     rates: &BTreeMap<i32, f64>,
     hk_sold_pl: &BTreeMap<i32, f64>,
     live_tail: Option<LiveTotals>,
 ) -> Vec<MonthYearSummary> {
-    let derived = month_derived_with_tail(rows, items, live_tail);
-    let balances = pool_balances(rows, items, rates);
-
     struct Acc {
         total_change: Vec<f64>,
         spend: Vec<f64>,
@@ -297,6 +293,9 @@ pub fn month_year_summaries(
         pool_input: f64,
         months: usize,
     }
+
+    let derived = month_derived_with_tail(rows, items, live_tail);
+    let balances = pool_balances(rows, items, rates);
 
     let mut years: BTreeMap<i32, Acc> = BTreeMap::new();
     for (row, derived) in rows.iter().zip(derived.iter()) {
@@ -313,8 +312,7 @@ pub fn month_year_summaries(
         acc.months += 1;
         acc.entertainment += items
             .get(&row.month)
-            .map(|items| month_item_sums(items).entertainment)
-            .unwrap_or_default();
+            .map_or_default(|items| month_item_sums(items).entertainment);
         acc.interest += row.interest;
         if row.start_cash.is_some() || row.interest != 0.0 {
             acc.interest_months += 1;
@@ -336,7 +334,7 @@ pub fn month_year_summaries(
         .map(|(year, acc)| {
             let sum = |values: &[f64]| (!values.is_empty()).then(|| values.iter().sum::<f64>());
             let avg = |values: &[f64]| {
-                (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+                (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len().to_f64())
             };
             let interest_sum = acc.interest;
             let rate = pool_rate_for_year(rates, year).unwrap_or(0.0);
@@ -352,7 +350,7 @@ pub fn month_year_summaries(
                 interest_avg: if acc.interest_months == 0 {
                     0.0
                 } else {
-                    interest_sum / acc.interest_months as f64
+                    interest_sum / acc.interest_months.to_f64()
                 },
                 net_investment: hk_sold_pl.get(&year).map(|sold_pl| interest_sum + sold_pl),
                 pool_income: interest_sum * rate,
@@ -364,19 +362,19 @@ pub fn month_year_summaries(
         .collect()
 }
 
-/// The all-years 開心Pool contribution totals behind the HappyPool page.
+/// The all-years 開心Pool contribution totals behind the `HappyPool` page.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct PoolTotals {
     /// iLex: Σ pool income (interest × the year's rate).
     pub ilex_input: f64,
-    /// Irene: Σ pool_input.
+    /// Irene: Σ `pool_input`.
     pub irene_input: f64,
-    /// ilex_input ÷ 2 − irene_input (may be negative).
+    /// `ilex_input` ÷ 2 − `irene_input` (may be negative).
     pub irene_payable: f64,
-    /// Σ 娛樂支出 ÷ active years (a year with any pool income, pool_input or
+    /// Σ 娛樂支出 ÷ active years (a year with any pool income, `pool_input` or
     /// 娛樂支出 counts, including the in-progress one).
     pub avg_spend: f64,
-    /// (ilex_input + irene_input) ÷ active years.
+    /// (`ilex_input` + `irene_input`) ÷ active years.
     pub avg_input: f64,
 }
 
@@ -399,12 +397,12 @@ pub fn pool_totals(years: &[MonthYearSummary]) -> PoolTotals {
         avg_spend: if active == 0 {
             0.0
         } else {
-            spend / active as f64
+            spend / active.to_f64()
         },
         avg_input: if active == 0 {
             0.0
         } else {
-            (ilex_input + irene_input) / active as f64
+            (ilex_input + irene_input) / active.to_f64()
         },
     }
 }
@@ -412,9 +410,9 @@ pub fn pool_totals(years: &[MonthYearSummary]) -> PoolTotals {
 /// The sheet's row-8 running averages over every stored month.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, ToSchema)]
 pub struct MonthRunningAverages {
-    /// AVERAGE of total_change over months that have it.
+    /// AVERAGE of `total_change` over months that have it.
     pub total_change_avg: Option<f64>,
-    /// AVERAGE of liquid_change (流動資產 Changed) over months that have it.
+    /// AVERAGE of `liquid_change` (流動資產 Changed) over months that have it.
     pub liquid_change_avg: Option<f64>,
     /// AVERAGE of 存 over months that have it.
     pub saved_avg: Option<f64>,
@@ -423,14 +421,14 @@ pub struct MonthRunningAverages {
     pub interest_avg: Option<f64>,
 }
 
-pub fn month_running_averages(
+pub fn month_running_averages<S: BuildHasher>(
     rows: &[MonthStatRow],
-    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>>,
+    items: &HashMap<chrono::NaiveDate, Vec<MonthItemFacts>, S>,
     live_tail: Option<LiveTotals>,
 ) -> MonthRunningAverages {
     let derived = month_derived_with_tail(rows, items, live_tail);
     let avg = |values: Vec<f64>| {
-        (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+        (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len().to_f64())
     };
     MonthRunningAverages {
         total_change_avg: avg(derived.iter().filter_map(|d| d.total_change).collect()),
@@ -448,6 +446,7 @@ pub fn month_running_averages(
 mod tests {
     use super::*;
     use crate::calc::test_helpers::*;
+    use crate::calc::{ToF64, approx_eq};
 
     #[test]
     fn month_spend_falls_out_of_the_balance_difference() {
@@ -710,7 +709,7 @@ mod tests {
         rows[3].pool_input = 300.0;
         // 2026-01: start 1 + adj 0 − (1−1) = spend 1; total_change needs totals.
         for (index, row) in rows.iter_mut().enumerate() {
-            row.total_assets = Some(100.0 * (index + 1) as f64);
+            row.total_assets = Some(100.0 * (index + 1).to_f64());
         }
         let mut items = HashMap::new();
         items.insert(
@@ -828,8 +827,8 @@ mod tests {
         let totals = pool_totals(&[
             summary_with_pool(2023, 0.0, 0.0, 0.0),
             summary_with_pool(2024, 19386.2658, 0.0, 17719.0),
-            summary_with_pool(2025, 22057.77625, 20722.025468, 38729.5),
-            summary_with_pool(2026, 23532.23146, 4597.611557, 11170.9),
+            summary_with_pool(2025, 22057.77625, 20_722.025_468, 38729.5),
+            summary_with_pool(2026, 23532.23146, 4_597.611_557, 11170.9),
         ]);
         assert!(
             (totals.ilex_input - 64976.27).abs() <= 0.01,

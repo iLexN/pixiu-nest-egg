@@ -7,7 +7,10 @@ async fn manual_price_patch_records_market_history() {
     let (app, pool) = app_with_pool().await;
     let stock = create_stock(&app, "HK", "中國銀行", None).await;
     buy_trade(&app, stock, 100.0, 900.0).await;
-    assert!(market_history_rows(&pool, "HK").await.is_empty());
+    assert_eq!(
+        market_history_rows(&pool, "HK").await,
+        Vec::<(String, f64, f64)>::new()
+    );
 
     set_price(&app, stock, 10.0).await;
 

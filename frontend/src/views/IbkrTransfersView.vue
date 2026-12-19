@@ -28,12 +28,13 @@ onMounted(reload)
       <h3>IBKR 轉入記錄</h3>
       <p v-if="!transfers.length" class="muted">暫無轉入記錄</p>
       <table v-else>
+        <caption class="visually-hidden">IBKR 轉入記錄</caption>
         <thead>
           <tr>
-            <th>日期</th>
-            <th class="num">金額</th>
-            <th>轉出帳戶</th>
-            <th></th>
+            <th scope="col">日期</th>
+            <th scope="col" class="num">金額</th>
+            <th scope="col">轉出帳戶</th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>

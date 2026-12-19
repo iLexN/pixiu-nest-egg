@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    SuggestionAiaPayment, SuggestionDeposit, SuggestionIbkrTransfer, SuggestionReceipt,
+    SuggestionTrade, first_of_month, trade_amount,
+};
 
 use crate::models::MonthItemCategory;
 
@@ -157,7 +160,7 @@ pub fn trade(trade: &SuggestionTrade) -> Option<Candidate> {
     })
 }
 
-/// An AIA premium: amount_usd × the USD→HKD rate as 額外支出; `None` while no
+/// An AIA premium: `amount_usd` × the USD→HKD rate as 額外支出; `None` while no
 /// rate is stored.
 pub fn aia_pay(payment: &SuggestionAiaPayment, usd_hkd_rate: Option<f64>) -> Option<Candidate> {
     Some(Candidate {
@@ -183,6 +186,7 @@ pub fn pool_input(month: chrono::NaiveDate, pool_input: f64) -> Option<Candidate
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calc::approx_eq;
     use crate::calc::test_helpers::*;
     use crate::models::TradeType;
 
@@ -219,7 +223,7 @@ mod tests {
             id: 1,
             start_date: Some(day("2026-10-13")),
             end_date: day("2027-04-13"),
-            principal: 100000.0,
+            principal: 100_000.0,
             interest: 1200.0,
             label: label.map(str::to_string),
             received: false,
@@ -234,10 +238,10 @@ mod tests {
         assert_eq!(candidate.month, day("2026-10-01"));
         assert_eq!(candidate.category, MonthItemCategory::Adjustment);
         assert_eq!(candidate.label, "SC-9632");
-        assert_eq!(candidate.amount, -100000.0);
+        assert_eq!(candidate.amount, -100_000.0);
     }
 
-    /// No start_date means no candidate; an unlabeled deposit falls back to 定期.
+    /// No `start_date` means no candidate; an unlabeled deposit falls back to 定期.
     #[test]
     fn dep_start_needs_a_start_date_and_falls_back_to_the_default_label() {
         let mut without_start = deposit(None);
@@ -256,7 +260,7 @@ mod tests {
         let candidate = dep_end(&deposit(Some("SC-9632"))).expect("candidate");
         assert_eq!(candidate.key, CandidateKey::DepEnd(1));
         assert_eq!(candidate.month, day("2027-04-01"));
-        assert_eq!(candidate.amount, 101200.0);
+        assert_eq!(candidate.amount, 101_200.0);
     }
 
     #[test]
@@ -264,7 +268,7 @@ mod tests {
         let pending = bond_end(&SuggestionBond {
             id: 3,
             maturity_date: day("2026-10-20"),
-            principal: 100000.0,
+            principal: 100_000.0,
             credited_amount: None,
             label: "silver bond".to_string(),
         })
@@ -273,12 +277,12 @@ mod tests {
         assert_eq!(pending.month, day("2026-10-01"));
         assert_eq!(pending.category, MonthItemCategory::Adjustment);
         assert_eq!(pending.label, "silver bond");
-        assert_eq!(pending.amount, 100000.0);
+        assert_eq!(pending.amount, 100_000.0);
 
         let credited = bond_end(&SuggestionBond {
             id: 3,
             maturity_date: day("2026-10-20"),
-            principal: 100000.0,
+            principal: 100_000.0,
             credited_amount: Some(99500.0),
             label: "silver bond".to_string(),
         })

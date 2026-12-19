@@ -37,12 +37,62 @@ pub enum StoreError {
     Conflict(String),
 }
 
+/// Sort direction for the store list functions: ascending or descending on
+/// each list's date column (then `sort_order`, then `id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortOrder {
+    Asc,
+    Desc,
+}
+
+impl From<bool> for SortOrder {
+    /// `true` maps to `Desc` — the `?order=desc` flag the routes parse.
+    fn from(descending: bool) -> Self {
+        if descending { Self::Desc } else { Self::Asc }
+    }
+}
+
+/// The `received` filter the store list functions share: `Unreceived`
+/// selects rows still open (the received column `IS NULL`), `Received` only
+/// receipt-recorded ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceivedFilter {
+    Unreceived,
+    Received,
+}
+
+impl From<bool> for ReceivedFilter {
+    /// `true` maps to `Received` — `parse_status`'s "done" arm.
+    fn from(received: bool) -> Self {
+        if received {
+            Self::Received
+        } else {
+            Self::Unreceived
+        }
+    }
+}
+
 /// A recorded receipt credit: the cash account it banked into and the amount
 /// added there, so a reversal subtracts from the same account.
 #[derive(Debug, Clone, Copy)]
 pub struct Credit {
     pub account_id: i64,
     pub amount: f64,
+}
+
+/// SQL assembled from compile-time-static fragments. Only `&'static str`
+/// fits, so user-controlled text cannot be concatenated in by construction —
+/// dynamic values must go through `.bind`, and genuinely dynamic assembly
+/// through `sqlx::QueryBuilder`.
+pub(crate) fn static_sql(parts: &[&'static str]) -> sqlx::AssertSqlSafe<String> {
+    sqlx::AssertSqlSafe(parts.concat())
+}
+
+/// Start a `QueryBuilder` from compile-time-static fragments — the
+/// dynamic-query twin of `static_sql`. Optional filters `.push` further
+/// static fragments and `.push_bind` every value.
+pub(crate) fn query_builder(parts: &[&'static str]) -> sqlx::QueryBuilder<sqlx::Sqlite> {
+    sqlx::QueryBuilder::new(parts.concat())
 }
 
 pub(crate) fn now_timestamp() -> String {

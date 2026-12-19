@@ -195,12 +195,13 @@ onMounted(reload)
     <div class="card">
       <h3>資產</h3>
       <table>
+        <caption class="visually-hidden">資產</caption>
         <thead>
           <tr>
-            <th>項目</th>
-            <th class="num">金額</th>
-            <th class="num">佔比</th>
-            <th></th>
+            <th scope="col">項目</th>
+            <th scope="col" class="num">金額</th>
+            <th scope="col" class="num">佔比</th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>
@@ -236,6 +237,7 @@ onMounted(reload)
     <div class="card">
       <h3>過去 12 個月平均</h3>
       <table>
+        <caption class="visually-hidden">過去 12 個月平均</caption>
         <tbody>
           <tr>
             <td>總數增加</td>
@@ -284,6 +286,7 @@ onMounted(reload)
     <div class="card">
       <h3>半流動資金</h3>
       <table>
+        <caption class="visually-hidden">半流動資金</caption>
         <tbody>
           <tr>
             <td>已定期</td>
@@ -368,6 +371,7 @@ onMounted(reload)
     <div class="card">
       <h3>策略</h3>
       <table>
+        <caption class="visually-hidden">策略</caption>
         <tbody>
           <tr>
             <td>可動用</td>
@@ -406,13 +410,14 @@ onMounted(reload)
         <strong class="avg">{{ fmtMoney(data.invest_targets.avg_invested) || '—' }}</strong>
       </p>
       <table>
+        <caption class="visually-hidden">投資目標</caption>
         <thead>
           <tr>
-            <th>年份</th>
-            <th class="num">invested</th>
-            <th class="num">目標</th>
-            <th class="num">剩餘</th>
-            <th class="num">增長</th>
+            <th scope="col">年份</th>
+            <th scope="col" class="num">invested</th>
+            <th scope="col" class="num">目標</th>
+            <th scope="col" class="num">剩餘</th>
+            <th scope="col" class="num">增長</th>
           </tr>
         </thead>
         <tbody>
@@ -457,15 +462,16 @@ onMounted(reload)
     <div class="card goals-card">
       <h3>目標</h3>
       <table>
+        <caption class="visually-hidden">目標</caption>
         <thead>
           <tr>
-            <th></th>
-            <th class="num">目標金額</th>
-            <th class="num">基數</th>
-            <th class="num">剩餘</th>
-            <th class="num">步伐</th>
-            <th class="num">年</th>
-            <th class="num">日期</th>
+            <th scope="col"></th>
+            <th scope="col" class="num">目標金額</th>
+            <th scope="col" class="num">基數</th>
+            <th scope="col" class="num">剩餘</th>
+            <th scope="col" class="num">步伐</th>
+            <th scope="col" class="num">年</th>
+            <th scope="col" class="num">日期</th>
           </tr>
         </thead>
         <tbody>
@@ -575,12 +581,13 @@ onMounted(reload)
     <div class="card money-master">
       <h3>Money Master</h3>
       <table>
+        <caption class="visually-hidden">Money Master</caption>
         <thead>
           <tr>
-            <th></th>
-            <th class="num">月</th>
-            <th class="num">已儲</th>
-            <th class="num">平均</th>
+            <th scope="col"></th>
+            <th scope="col" class="num">月</th>
+            <th scope="col" class="num">已儲</th>
+            <th scope="col" class="num">平均</th>
           </tr>
         </thead>
         <tbody>

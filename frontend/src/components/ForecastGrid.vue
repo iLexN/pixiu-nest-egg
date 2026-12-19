@@ -191,10 +191,11 @@ function onConverted() {
     <h3>預測</h3>
     <div class="forecast-scroll">
       <table class="forecast-grid">
+        <caption class="visually-hidden">預測</caption>
         <thead>
           <tr>
-            <th></th>
-            <th v-for="month in forecast.months" :key="month.month" class="num">
+            <th scope="col"></th>
+            <th scope="col" v-for="month in forecast.months" :key="month.month" class="num">
               {{ month.month.slice(0, 7) }}
             </th>
           </tr>

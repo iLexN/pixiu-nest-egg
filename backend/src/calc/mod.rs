@@ -54,7 +54,7 @@ impl FieldError {
 }
 
 fn has_note(note: Option<&str>) -> bool {
-    note.map(|n| !n.trim().is_empty()).unwrap_or(false)
+    note.is_some_and(|n| !n.trim().is_empty())
 }
 
 /// Relative comparison used by the tests.
@@ -62,6 +62,28 @@ pub fn approx_eq(left: f64, right: f64) -> bool {
     let scale = left.abs().max(right.abs()).max(1.0);
     (left - right).abs() <= TOLERANCE * scale
 }
+
+/// `usize`/`i64` counts → `f64` for the spreadsheet math (totals, averages).
+/// Stored counts stay far below 2^53, so the mantissa never loses a unit.
+pub(crate) trait ToF64 {
+    fn to_f64(self) -> f64;
+}
+
+macro_rules! impl_to_f64 {
+    ($($t:ty),+) => {$(
+        impl ToF64 for $t {
+            #[expect(
+                clippy::as_conversions,
+                clippy::cast_precision_loss,
+                reason = "counts and stored integers stay far below 2^53; f64 matches the spreadsheet"
+            )]
+            fn to_f64(self) -> f64 {
+                self as f64
+            }
+        }
+    )+};
+}
+impl_to_f64!(usize, i64);
 
 fn first_of_month(date: chrono::NaiveDate) -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(date.year(), date.month(), 1).expect("valid month")

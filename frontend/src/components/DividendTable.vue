@@ -23,23 +23,24 @@ const columns = computed(() => (props.receivable ? 9 : props.market === 'US' ? 1
 
 <template>
   <table>
+    <caption class="visually-hidden">派息</caption>
     <thead>
       <tr>
-        <th>派息日</th>
-        <th>股票</th>
-        <th class="num">股數</th>
-        <th class="num">總買入成本</th>
-        <th class="num">每股</th>
-        <th v-if="props.receivable" class="num">預期派息</th>
-        <th class="num">息率</th>
+        <th scope="col">派息日</th>
+        <th scope="col">股票</th>
+        <th scope="col" class="num">股數</th>
+        <th scope="col" class="num">總買入成本</th>
+        <th scope="col" class="num">每股</th>
+        <th scope="col" v-if="props.receivable" class="num">預期派息</th>
+        <th scope="col" class="num">息率</th>
         <template v-if="!props.receivable">
-          <th class="num">實收派息</th>
-          <th v-if="props.market === 'US'" class="num">Tax</th>
-          <th class="num">現價</th>
-          <th class="num">息率</th>
+          <th scope="col" class="num">實收派息</th>
+          <th scope="col" v-if="props.market === 'US'" class="num">Tax</th>
+          <th scope="col" class="num">現價</th>
+          <th scope="col" class="num">息率</th>
         </template>
-        <th>備註</th>
-        <th></th>
+        <th scope="col">備註</th>
+        <th scope="col"></th>
       </tr>
     </thead>
     <tbody>

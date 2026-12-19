@@ -1,4 +1,4 @@
-use super::*;
+use super::{FieldError, TOLERANCE, has_note};
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -54,7 +54,7 @@ pub fn unit_price_incl_fee(total: f64, shares: f64) -> Option<f64> {
 }
 
 /// Validate user input and resolve fee/total per the trade's input mode.
-pub fn validate_trade(input: TradeInput<'_>) -> Result<ValidatedTrade, Vec<FieldError>> {
+pub fn validate_trade(input: &TradeInput<'_>) -> Result<ValidatedTrade, Vec<FieldError>> {
     let mut errors = Vec::new();
 
     let trade_type = TradeType::parse(input.trade_type);
@@ -223,16 +223,16 @@ pub fn summarize(
         _ => None,
     };
 
-    let dividend_return = if total_buy_cost != 0.0 {
-        Some(dividend_total / total_buy_cost)
-    } else {
+    let dividend_return = if total_buy_cost == 0.0 {
         None
+    } else {
+        Some(dividend_total / total_buy_cost)
     };
     let net_invested = total_buy_cost - dividend_total;
-    let net_diluted_price = if shares_held != 0.0 {
-        Some(net_invested / shares_held)
-    } else {
+    let net_diluted_price = if shares_held == 0.0 {
         None
+    } else {
+        Some(net_invested / shares_held)
     };
     let real_total_return = match market_value {
         Some(value) if net_invested != 0.0 => Some((value - net_invested) / net_invested),
@@ -295,7 +295,7 @@ pub struct MarketTotals {
     pub net_invested: f64,
     /// Σ 淨投入總本金 of the priced subset, mirroring `buy_cost_priced`.
     pub net_invested_priced: f64,
-    /// (market_value − net_invested_priced) ÷ net_invested_priced;
+    /// (`market_value` − `net_invested_priced`) ÷ `net_invested_priced`;
     /// empty when nothing is priced or the denominator is 0.
     pub real_total_return: Option<f64>,
 }
@@ -339,10 +339,10 @@ pub fn market_totals(rows: &[RollupInput<'_>]) -> MarketTotals {
         }
         _ => None,
     };
-    let dividend_return = if buy_cost != 0.0 {
-        Some(dividends_received / buy_cost)
-    } else {
+    let dividend_return = if buy_cost == 0.0 {
         None
+    } else {
+        Some(dividends_received / buy_cost)
     };
 
     MarketTotals {
@@ -397,7 +397,7 @@ pub fn sector_rollup(rows: &[RollupInput<'_>]) -> Vec<SectorRollup> {
         }
     }
 
-    for group in groups.iter_mut() {
+    for group in &mut groups {
         group.percent_change = match group.market_value {
             Some(value) if group.buy_cost_priced != 0.0 => {
                 Some((value - group.buy_cost_priced) / group.buy_cost_priced)
@@ -423,6 +423,7 @@ pub fn sector_rollup(rows: &[RollupInput<'_>]) -> Vec<SectorRollup> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calc::approx_eq;
     use crate::calc::test_helpers::*;
 
     fn base_input<'a>(mode: InputMode) -> TradeInput<'a> {
@@ -443,7 +444,7 @@ mod tests {
     #[test]
     fn hk_input_derives_fee_from_buy_total() {
         // 中國銀行 2023-05-23: 30000 shares @ 3.2, buy total 96523.15 -> fee 523.15
-        let validated = validate_trade(TradeInput {
+        let validated = validate_trade(&TradeInput {
             trade_type: "BUY",
             trade_date: "2023-05-23",
             shares: 30000.0,
@@ -461,28 +462,28 @@ mod tests {
     #[test]
     fn us_input_derives_total_from_fee() {
         // VOO 2026-06-02: 3 shares @ 696.04 + fee 1.000009 -> total 2089.120009
-        let validated = validate_trade(TradeInput {
+        let validated = validate_trade(&TradeInput {
             trade_type: "BUY",
             trade_date: "2026-06-02",
             shares: 3.0,
             unit_price: 696.04,
             total: None,
-            fee: Some(1.000009),
+            fee: Some(1.000_009),
             input_mode: InputMode::UsFee,
             note: None,
         })
         .expect("valid US trade");
         assert!(
-            approx_eq(validated.total, 2089.120009),
+            approx_eq(validated.total, 2_089.120_009),
             "total = {}",
             validated.total
         );
-        assert!(approx_eq(validated.fee, 1.000009));
+        assert!(approx_eq(validated.fee, 1.000_009));
     }
 
     #[test]
     fn us_input_accepts_fractional_shares() {
-        let validated = validate_trade(TradeInput {
+        let validated = validate_trade(&TradeInput {
             trade_type: "BUY",
             trade_date: "2026-06-02",
             shares: 0.5,
@@ -501,7 +502,7 @@ mod tests {
     #[test]
     fn per_trade_unit_price_includes_fee() {
         let value = unit_price_incl_fee(96523.15, 30000.0).expect("has shares");
-        assert!(approx_eq(value, 3.217438333333), "value = {value}");
+        assert!(approx_eq(value, 3.217_438_333_333), "value = {value}");
     }
 
     #[test]
@@ -521,9 +522,9 @@ mod tests {
         ];
         let summary = summarize(&trades, None, 0.0);
         assert!(approx_eq(summary.shares_held, 68000.0));
-        assert!(approx_eq(summary.total_buy_cost, 208746.64));
+        assert!(approx_eq(summary.total_buy_cost, 208_746.64));
         assert!(
-            approx_eq(summary.weighted_avg_buy_price, 3.069803529),
+            approx_eq(summary.weighted_avg_buy_price, 3.069_803_529),
             "avg = {}",
             summary.weighted_avg_buy_price
         );
@@ -560,10 +561,10 @@ mod tests {
             buy(20000.0, 58491.99),
         ];
         let summary = summarize(&trades, Some(5.91), 0.0);
-        assert!(approx_eq(summary.market_value.unwrap(), 401880.0));
-        assert!(approx_eq(summary.unrealized_amount.unwrap(), 193133.36));
+        assert!(approx_eq(summary.market_value.unwrap(), 401_880.0));
+        assert!(approx_eq(summary.unrealized_amount.unwrap(), 193_133.36));
         assert!(
-            approx_eq(summary.unrealized_return.unwrap(), 0.9252046404),
+            approx_eq(summary.unrealized_return.unwrap(), 0.925_204_640_4),
             "return = {:?}",
             summary.unrealized_return
         );
@@ -598,18 +599,18 @@ mod tests {
         let summary = summarize(&trades, Some(5.91), 54023.87);
         assert!(approx_eq(summary.dividends_received, 54023.87));
         assert!(
-            approx_eq(summary.dividend_return.unwrap(), 0.2588011476),
+            approx_eq(summary.dividend_return.unwrap(), 0.258_801_147_6),
             "yield = {:?}",
             summary.dividend_return
         );
-        assert!(approx_eq(summary.net_invested, 154722.77));
+        assert!(approx_eq(summary.net_invested, 154_722.77));
         assert!(
-            approx_eq(summary.net_diluted_price.unwrap(), 2.275334853),
+            approx_eq(summary.net_diluted_price.unwrap(), 2.275_334_853),
             "diluted = {:?}",
             summary.net_diluted_price
         );
         assert!(
-            approx_eq(summary.real_total_return.unwrap(), 1.597419593),
+            approx_eq(summary.real_total_return.unwrap(), 1.597_419_593),
             "return = {:?}",
             summary.real_total_return
         );
@@ -728,20 +729,20 @@ mod tests {
     #[test]
     fn totals_aggregate_dividend_adjusted_figures() {
         let rows = [
-            rollup_input("中國銀行", None, 208746.64, Some(401880.0), 54023.87),
+            rollup_input("中國銀行", None, 208_746.64, Some(401_880.0), 54023.87),
             rollup_input("港交所", None, 400.0, None, 10.0),
         ];
         let totals = market_totals(&rows);
         assert!(approx_eq(totals.dividends_received, 54033.87));
         assert!(approx_eq(
             totals.dividend_return.unwrap(),
-            54033.87 / 209146.64
+            54033.87 / 209_146.64
         ));
-        assert!(approx_eq(totals.net_invested, 209146.64 - 54033.87));
+        assert!(approx_eq(totals.net_invested, 209_146.64 - 54033.87));
         // Only the priced stock's net invested feeds the aggregate return.
-        assert!(approx_eq(totals.net_invested_priced, 154722.77));
+        assert!(approx_eq(totals.net_invested_priced, 154_722.77));
         assert!(
-            approx_eq(totals.real_total_return.unwrap(), 1.597419593),
+            approx_eq(totals.real_total_return.unwrap(), 1.597_419_593),
             "return = {:?}",
             totals.real_total_return
         );
@@ -754,7 +755,7 @@ mod tests {
         let mut input = base_input(InputMode::UsFee);
         input.trade_date = "2026/13/45";
         input.fee = Some(1.0);
-        let errors = validate_trade(input).expect_err("must fail");
+        let errors = validate_trade(&input).expect_err("must fail");
         assert!(errors.iter().any(|e| e.field == "trade_date"));
     }
 
@@ -763,7 +764,7 @@ mod tests {
         let mut input = base_input(InputMode::UsFee);
         input.trade_type = "TRANSFER";
         input.fee = Some(1.0);
-        let errors = validate_trade(input).expect_err("must fail");
+        let errors = validate_trade(&input).expect_err("must fail");
         assert!(errors.iter().any(|e| e.field == "trade_type"));
     }
 
@@ -773,7 +774,7 @@ mod tests {
         input.shares = -1.0;
         input.unit_price = -2.0;
         input.fee = Some(1.0);
-        let errors = validate_trade(input).expect_err("must fail");
+        let errors = validate_trade(&input).expect_err("must fail");
         assert!(errors.iter().any(|e| e.field == "shares"));
         assert!(errors.iter().any(|e| e.field == "unit_price"));
     }
@@ -782,7 +783,7 @@ mod tests {
     fn rejects_negative_fee_without_note() {
         let mut input = base_input(InputMode::HkTotal);
         input.total = Some(900.0); // below 100 * 10
-        let errors = validate_trade(input).expect_err("must fail");
+        let errors = validate_trade(&input).expect_err("must fail");
         assert!(errors.iter().any(|e| e.field == "fee"));
     }
 
@@ -791,7 +792,7 @@ mod tests {
         let mut input = base_input(InputMode::HkTotal);
         input.total = Some(900.0);
         input.note = Some("broker rebate");
-        let validated = validate_trade(input).expect("note explains the adjustment");
+        let validated = validate_trade(&input).expect("note explains the adjustment");
         assert!(approx_eq(validated.fee, -100.0));
     }
 
@@ -800,7 +801,7 @@ mod tests {
         let mut input = base_input(InputMode::HkTotal);
         input.shares = 0.0;
         input.total = Some(-0.01);
-        let errors = validate_trade(input).expect_err("must fail");
+        let errors = validate_trade(&input).expect_err("must fail");
         assert!(errors.iter().any(|e| e.field == "shares"));
     }
 
@@ -810,15 +811,15 @@ mod tests {
         input.shares = 0.0;
         input.total = Some(-0.01);
         input.note = Some("Adjustment");
-        let validated = validate_trade(input).expect("adjustment row is allowed");
+        let validated = validate_trade(&input).expect("adjustment row is allowed");
         assert!(approx_eq(validated.total, -0.01));
     }
 
     #[test]
     fn rejects_missing_money_field_for_mode() {
-        let hk = validate_trade(base_input(InputMode::HkTotal)).expect_err("total required");
+        let hk = validate_trade(&base_input(InputMode::HkTotal)).expect_err("total required");
         assert!(hk.iter().any(|e| e.field == "total"));
-        let us = validate_trade(base_input(InputMode::UsFee)).expect_err("fee required");
+        let us = validate_trade(&base_input(InputMode::UsFee)).expect_err("fee required");
         assert!(us.iter().any(|e| e.field == "fee"));
     }
 
@@ -827,7 +828,7 @@ mod tests {
         let mut input = base_input(InputMode::HkTotal);
         input.total = Some(1005.0);
         input.fee = Some(50.0); // derived fee is 5.0
-        let errors = validate_trade(input).expect_err("must fail");
+        let errors = validate_trade(&input).expect_err("must fail");
         assert!(errors.iter().any(|e| e.field == "fee"));
     }
 

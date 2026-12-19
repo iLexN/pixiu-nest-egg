@@ -1,7 +1,7 @@
 use super::{AppState, finite_or, parse_order, parse_received_at, parse_status};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{Bond, BondCoupon, BondCouponPatch, BondPatch, NewBond, NewBondCoupon};
-use crate::store::bonds as store;
+use crate::store::{ReceivedFilter, bonds as store};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -32,8 +32,8 @@ pub async fn list(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Bond>>, ApiError> {
     let matured = parse_status(query.status.as_deref(), "active", "matured")?;
-    let descending = parse_order(query.order.as_deref());
-    store::list(&state.pool, matured, descending)
+    let order = parse_order(query.order.as_deref());
+    store::list(&state.pool, matured.map(ReceivedFilter::from), order)
         .await
         .map(Json)
         .map_err(ApiError::from)

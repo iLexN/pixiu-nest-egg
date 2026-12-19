@@ -52,7 +52,7 @@ pub async fn resolve(
 }
 
 /// `resolve` with the field-error mapping the HTTP contract wants: a
-/// NotFound becomes a `Validation` on `stock_id`, or on `code` when a
+/// `NotFound` becomes a `Validation` on `stock_id`, or on `code` when a
 /// market+code pair carried the reference.
 pub async fn resolve_field(
     pool: &SqlitePool,
@@ -377,7 +377,10 @@ mod tests {
             market_history_rows(&pool, "HK").await,
             vec![(crate::store::today().to_string(), 900.0, 1000.0)]
         );
-        assert!(market_history_rows(&pool, "US").await.is_empty());
+        assert_eq!(
+            market_history_rows(&pool, "US").await,
+            Vec::<(String, f64, f64)>::new()
+        );
     }
 
     #[tokio::test]
@@ -582,7 +585,10 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let priced = seed_priced_stock(&pool, "HK", "中國銀行", 10.0).await;
         add_buy(&pool, priced, 100.0, 900.0).await;
-        assert!(market_history_rows(&pool, "HK").await.is_empty());
+        assert_eq!(
+            market_history_rows(&pool, "HK").await,
+            Vec::<(String, f64, f64)>::new()
+        );
 
         update(
             &pool,
@@ -667,7 +673,10 @@ mod tests {
             .await
             .expect("reordered");
 
-        assert!(market_history_rows(&pool, "HK").await.is_empty());
+        assert_eq!(
+            market_history_rows(&pool, "HK").await,
+            Vec::<(String, f64, f64)>::new()
+        );
     }
 
     #[tokio::test]

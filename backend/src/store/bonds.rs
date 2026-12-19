@@ -7,7 +7,10 @@ use crate::calc::{
     coupon_expected, coupon_status, coupon_variance,
 };
 use crate::models::{Bond, BondCoupon, BondStatus, NewBond, NewBondCoupon};
-use crate::store::{Credit, StoreError, now_timestamp, stored_date, today};
+use crate::store::{
+    Credit, ReceivedFilter, SortOrder, StoreError, now_timestamp, query_builder, static_sql,
+    stored_date, today,
+};
 
 /// `next_pay_date` comes from a scalar subquery on non-received coupons.
 pub const BOND_SELECT: &str = "SELECT b.id, b.label, b.issue_no, b.principal, b.maturity_date, \
@@ -69,29 +72,28 @@ pub fn row_to_coupon(row: &SqliteRow) -> Result<BondCoupon, StoreError> {
     })
 }
 
-/// `matured`: Some(false) lists only bonds still on the books
-/// (`received_at IS NULL`), Some(true) only 收訖'd ones — the receipt rule,
+/// `received`: `Unreceived` lists only bonds still on the books
+/// (`received_at IS NULL`), `Received` only 收訖'd ones — the receipt rule,
 /// not the maturity date.
 pub async fn list(
     pool: &SqlitePool,
-    matured: Option<bool>,
-    descending: bool,
+    received: Option<ReceivedFilter>,
+    order: SortOrder,
 ) -> Result<Vec<Bond>, StoreError> {
-    let mut sql = BOND_SELECT.to_string();
-    if let Some(matured) = matured {
-        sql.push_str(if matured {
+    let mut parts: Vec<&'static str> = vec![BOND_SELECT];
+    if let Some(received) = received {
+        parts.push(if received == ReceivedFilter::Received {
             " WHERE b.received_at IS NOT NULL"
         } else {
             " WHERE b.received_at IS NULL"
         });
     }
-    sql.push_str(if descending {
-        " ORDER BY b.maturity_date DESC, b.sort_order DESC, b.id DESC"
-    } else {
-        " ORDER BY b.maturity_date ASC, b.sort_order ASC, b.id ASC"
+    parts.push(match order {
+        SortOrder::Desc => " ORDER BY b.maturity_date DESC, b.sort_order DESC, b.id DESC",
+        SortOrder::Asc => " ORDER BY b.maturity_date ASC, b.sort_order ASC, b.id ASC",
     });
 
-    sqlx::query(sqlx::AssertSqlSafe(sql))
+    sqlx::query(static_sql(&parts))
         .fetch_all(pool)
         .await?
         .iter()
@@ -335,7 +337,7 @@ pub async fn delete_coupon(conn: &mut sqlx::SqliteConnection, id: i64) -> Result
 }
 
 pub async fn load_bond(pool: &SqlitePool, id: i64) -> Result<Bond, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{BOND_SELECT} WHERE b.id = ?")))
+    let row = sqlx::query(static_sql(&[BOND_SELECT, " WHERE b.id = ?"]))
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -344,11 +346,9 @@ pub async fn load_bond(pool: &SqlitePool, id: i64) -> Result<Bond, StoreError> {
 }
 
 pub async fn load_all_bonds(pool: &SqlitePool) -> Result<Vec<Bond>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{BOND_SELECT} ORDER BY b.sort_order, b.id"
-    )))
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query(static_sql(&[BOND_SELECT, " ORDER BY b.sort_order, b.id"]))
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(row_to_bond).collect::<Result<Vec<_>, _>>()
 }
 
@@ -356,9 +356,10 @@ pub async fn load_bond_coupons(
     pool: &SqlitePool,
     bond_id: i64,
 ) -> Result<Vec<BondCoupon>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{COUPON_SELECT} WHERE c.bond_id = ? ORDER BY c.pay_date, c.id"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        COUPON_SELECT,
+        " WHERE c.bond_id = ? ORDER BY c.pay_date, c.id",
+    ]))
     .bind(bond_id)
     .fetch_all(pool)
     .await?;
@@ -371,16 +372,12 @@ pub async fn list_coupons(
     pool: &SqlitePool,
     bond_id: Option<i64>,
 ) -> Result<Vec<BondCoupon>, StoreError> {
-    let mut sql = COUPON_SELECT.to_string();
-    if bond_id.is_some() {
-        sql.push_str(" WHERE c.bond_id = ?");
-    }
-    sql.push_str(" ORDER BY c.pay_date, c.id");
-    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut qb = query_builder(&[COUPON_SELECT]);
     if let Some(bond_id) = bond_id {
-        statement = statement.bind(bond_id);
+        qb.push(" WHERE c.bond_id = ").push_bind(bond_id);
     }
-    statement
+    qb.push(" ORDER BY c.pay_date, c.id");
+    qb.build()
         .fetch_all(pool)
         .await?
         .iter()
@@ -389,13 +386,11 @@ pub async fn list_coupons(
 }
 
 pub async fn load_coupon(pool: &SqlitePool, id: i64) -> Result<BondCoupon, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{COUPON_SELECT} WHERE c.id = ?"
-    )))
-    .bind(id)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| StoreError::NotFound(format!("coupon {id} not found")))?;
+    let row = sqlx::query(static_sql(&[COUPON_SELECT, " WHERE c.id = ?"]))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("coupon {id} not found")))?;
     row_to_coupon(&row)
 }
 
@@ -417,16 +412,15 @@ pub async fn bond_end_events(
     pool: &SqlitePool,
     range: Option<(String, String)>,
 ) -> Result<Vec<SuggestionBond>, StoreError> {
-    let mut sql =
-        "SELECT id, label, principal, maturity_date, credited_amount FROM bonds".to_string();
-    if range.is_some() {
-        sql.push_str(" WHERE maturity_date >= ? AND maturity_date < ?");
-    }
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut qb =
+        query_builder(&["SELECT id, label, principal, maturity_date, credited_amount FROM bonds"]);
     if let Some((first, next)) = &range {
-        query = query.bind(first).bind(next);
+        qb.push(" WHERE maturity_date >= ")
+            .push_bind(first)
+            .push(" AND maturity_date < ")
+            .push_bind(next);
     }
-    let rows = query.fetch_all(pool).await?;
+    let rows = qb.build().fetch_all(pool).await?;
     rows.iter().map(row_to_suggestion_bond).collect()
 }
 
@@ -468,15 +462,14 @@ pub async fn suggestion_receipts(
     pool: &SqlitePool,
     range: Option<(String, String)>,
 ) -> Result<Vec<SuggestionReceipt>, StoreError> {
-    let mut sql = COUPON_RECEIPT_SELECT.to_string();
-    if range.is_some() {
-        sql.push_str(" WHERE c.pay_date >= ? AND c.pay_date < ?");
-    }
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut qb = query_builder(&[COUPON_RECEIPT_SELECT]);
     if let Some((first, next)) = &range {
-        query = query.bind(first).bind(next);
+        qb.push(" WHERE c.pay_date >= ")
+            .push_bind(first)
+            .push(" AND c.pay_date < ")
+            .push_bind(next);
     }
-    let rows = query.fetch_all(pool).await?;
+    let rows = qb.build().fetch_all(pool).await?;
     rows.iter().map(row_to_coupon_receipt).collect()
 }
 
@@ -486,12 +479,10 @@ pub async fn coupon_event(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
 ) -> Result<Option<SuggestionReceipt>, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{COUPON_RECEIPT_SELECT} WHERE c.id = ?"
-    )))
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let row = sqlx::query(static_sql(&[COUPON_RECEIPT_SELECT, " WHERE c.id = ?"]))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
     row.as_ref().map(row_to_coupon_receipt).transpose()
 }
 

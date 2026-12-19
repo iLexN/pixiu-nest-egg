@@ -155,12 +155,13 @@ onMounted(reload)
     <div v-if="summary && summary.years.length > 0" class="card">
       <h3>年度合計（實收）</h3>
       <table class="rollup">
+        <caption class="visually-hidden">年度合計（實收）</caption>
         <thead>
           <tr>
-            <th>年份</th>
-            <th class="num">實收合計</th>
-            <th class="num">月均</th>
-            <th class="num">按年變化</th>
+            <th scope="col">年份</th>
+            <th scope="col" class="num">實收合計</th>
+            <th scope="col" class="num">月均</th>
+            <th scope="col" class="num">按年變化</th>
           </tr>
         </thead>
         <tbody>

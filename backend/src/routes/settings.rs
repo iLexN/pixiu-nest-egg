@@ -127,7 +127,7 @@ mod tests {
         let blanked = update(
             State(state.clone()),
             Json(AppSettingsPatch {
-                calendar_private_id: Some(Some("".to_string())),
+                calendar_private_id: Some(Some(String::new())),
                 ..Default::default()
             }),
         )

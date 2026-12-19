@@ -167,15 +167,16 @@ function saveCell(row: YearReviewRow, field: EditField) {
     </p>
 
     <table class="review">
+      <caption class="visually-hidden">回顧</caption>
       <thead>
         <tr>
-          <th></th>
-          <th v-for="year in years" :key="year.year" class="num">{{ year.year }}</th>
+          <th scope="col"></th>
+          <th scope="col" v-for="year in years" :key="year.year" class="num">{{ year.year }}</th>
         </tr>
       </thead>
       <tbody v-for="section in sections" :key="section.label">
         <tr class="section">
-          <th :colspan="years.length + 1">{{ section.label }}</th>
+          <th scope="colgroup" :colspan="years.length + 1">{{ section.label }}</th>
         </tr>
         <tr v-for="metric in section.rows" :key="metric.label">
           <td>{{ metric.label }}</td>

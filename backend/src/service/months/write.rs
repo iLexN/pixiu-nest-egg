@@ -6,6 +6,7 @@ use crate::models::{
 };
 use crate::patch::merge_text;
 use crate::service::ServiceError;
+use crate::store::months::LivingExclusion;
 use crate::store::{StoreError, now_timestamp};
 
 use super::book::MonthBook;
@@ -104,7 +105,7 @@ pub async fn upsert(
 /// dismissal tombstone in the same transaction, so it can't resurface.
 /// `Err(NotFound)` while `month_key` names no month; `Err(Validation)` when
 /// `exclude_from_living` rides a non-娛樂支出 item. A duplicate
-/// (month, auto_key) hits the partial unique index → `Err(Conflict)`.
+/// (month, `auto_key`) hits the partial unique index → `Err(Conflict)`.
 pub async fn create_item(
     pool: &SqlitePool,
     month_key: &str,
@@ -251,19 +252,18 @@ pub async fn update_item(
                 "exclude_from_living only applies to 娛樂支出 items",
             )]));
         }
-        (Some(false), _) => false,
         (None, MonthItemCategory::Entertainment) => existing.exclude_from_living,
-        (None, _) => false,
+        (Some(false) | None, _) => false,
     };
 
     crate::store::months::update_item(
         pool,
         id,
         category.as_str(),
-        &label,
+        label.as_deref(),
         amount,
-        exclude_from_living,
-        &note,
+        LivingExclusion::from(exclude_from_living),
+        note.as_deref(),
     )
     .await?;
 
@@ -289,12 +289,16 @@ mod tests {
         }
     }
 
-    fn item(category: MonthItemCategory, exclude: bool, auto_key: Option<&str>) -> NewMonthItem {
+    fn item(
+        category: MonthItemCategory,
+        exclude: LivingExclusion,
+        auto_key: Option<&str>,
+    ) -> NewMonthItem {
         NewMonthItem {
             category,
             label: None,
             amount: 5.0,
-            exclude_from_living: exclude,
+            exclude_from_living: matches!(exclude, LivingExclusion::Excluded),
             auto_key: auto_key.map(str::to_string),
             note: None,
         }
@@ -324,7 +328,7 @@ mod tests {
         let reject = create_item(
             &pool,
             &month_key,
-            &item(MonthItemCategory::Income, true, None),
+            &item(MonthItemCategory::Income, LivingExclusion::Excluded, None),
         )
         .await;
         assert!(matches!(reject, Err(ServiceError::Validation(_))));
@@ -332,7 +336,11 @@ mod tests {
         create_item(
             &pool,
             &month_key,
-            &item(MonthItemCategory::ExtraSpend, false, Some("dep-start:1")),
+            &item(
+                MonthItemCategory::ExtraSpend,
+                LivingExclusion::Included,
+                Some("dep-start:1"),
+            ),
         )
         .await
         .expect("accept");
@@ -351,7 +359,11 @@ mod tests {
         let item = create_item(
             &pool,
             &month_key,
-            &item(MonthItemCategory::Entertainment, true, None),
+            &item(
+                MonthItemCategory::Entertainment,
+                LivingExclusion::Excluded,
+                None,
+            ),
         )
         .await
         .expect("item");
@@ -400,7 +412,7 @@ mod tests {
         let item = create_item(
             &pool,
             &month_key,
-            &item(MonthItemCategory::Income, false, None),
+            &item(MonthItemCategory::Income, LivingExclusion::Included, None),
         )
         .await
         .expect("item");
@@ -408,7 +420,7 @@ mod tests {
         delete_month(&pool, &month_key).await.expect("delete month");
     }
 
-    /// dismiss writes the tombstone, undismiss clears it; a blank auto_key
+    /// dismiss writes the tombstone, undismiss clears it; a blank `auto_key`
     /// is a field error on both.
     #[tokio::test]
     async fn dismiss_and_undismiss_toggle_the_tombstone() {

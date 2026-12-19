@@ -32,13 +32,13 @@ async fn trade_create_filter_edit_delete() {
         "/api/trades",
         Some(json!({
             "market": "US", "code": "VOO", "trade_type": "BUY", "trade_date": "2026-06-02",
-            "shares": 3, "unit_price": 696.04, "fee": 1.000009
+            "shares": 3, "unit_price": 696.04, "fee": 1.000_009
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {body}");
-    approx(&body["total"], 2089.120009);
-    approx(&body["unit_price_incl_fee"], 696.373336333);
+    approx(&body["total"], 2_089.120_009);
+    approx(&body["unit_price_incl_fee"], 696.373_336_333);
 
     // Another HK trade, on a different stock and year, for the filters.
     let (status, _) = send(
@@ -154,7 +154,7 @@ async fn us_trade_settles_the_usd_broker_cash() {
         "/api/trades",
         Some(json!({
             "stock_id": voo, "trade_type": "BUY", "trade_date": "2026-11-05",
-            "shares": 3, "unit_price": 696.04, "fee": 1.000009
+            "shares": 3, "unit_price": 696.04, "fee": 1.000_009
         })),
     )
     .await;
@@ -163,7 +163,7 @@ async fn us_trade_settles_the_usd_broker_cash() {
     let (_, overview) = send(&app, "GET", "/api/overview", None).await;
     approx(
         &overview["ibkr"]["usd_cash"],
-        5000.0 - (3.0 * 696.04 + 1.000009),
+        5000.0 - (3.0 * 696.04 + 1.000_009),
     );
 
     // Editing the total re-applies only the delta; deleting returns it all.
@@ -178,7 +178,7 @@ async fn us_trade_settles_the_usd_broker_cash() {
     let (_, overview) = send(&app, "GET", "/api/overview", None).await;
     approx(
         &overview["ibkr"]["usd_cash"],
-        5000.0 - (4.0 * 696.04 + 1.000009),
+        5000.0 - (4.0 * 696.04 + 1.000_009),
     );
     let (status, _) = send(&app, "DELETE", &format!("/api/trades/{trade}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);

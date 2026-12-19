@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { reactive, watch } from 'vue'
+import { reactive, useId, watch } from 'vue'
 import { api, type Market, type Stock } from '../api'
+import { fieldA11y } from '../a11y'
 import FieldError from './FieldError.vue'
 import { usePage } from '../page'
 
@@ -44,6 +45,7 @@ function emptyForm(): FormState {
 
 const form = reactive<FormState>(emptyForm())
 const { error, busy, run } = usePage()
+const uid = useId()
 
 watch(
   () => props.editing,
@@ -118,11 +120,18 @@ function submit() {
       }}
     </h3>
     <div class="grid">
-      <label>
-        股票代碼
-        <input v-model="form.code" type="text" required />
-        <FieldError :error="error" field="code" />
-      </label>
+      <div class="field">
+        <label>
+          股票代碼
+          <input
+            v-model="form.code"
+            type="text"
+            required
+            v-bind="fieldA11y(error, 'code', `${uid}-code`)"
+          />
+        </label>
+        <FieldError :id="`${uid}-code`" :error="error" field="code" />
+      </div>
       <label>
         Stock / ticker
         <input v-model="form.ticker" type="text" placeholder="0003 / VOO" />
@@ -179,11 +188,16 @@ function submit() {
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
   gap: 0.75rem;
 }
-label {
+label,
+.field {
   display: flex;
   flex-direction: column;
   font-size: 0.85rem;
   gap: 0.25rem;
+}
+.field > label {
+  display: contents;
+  font-size: inherit;
 }
 .wide {
   grid-column: 1 / -1;

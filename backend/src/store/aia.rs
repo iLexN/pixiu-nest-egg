@@ -4,7 +4,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::calc::{AiaPolicyFacts, SuggestionAiaPayment, ValidatedAiaPolicy, aia_balance_pct};
 use crate::models::{AiaEvent, AiaEventKind, AiaPolicy};
-use crate::store::{StoreError, now_timestamp, stored_date};
+use crate::store::{StoreError, now_timestamp, query_builder, static_sql, stored_date};
 
 pub const AIA_SELECT: &str = "SELECT p.id, p.label, p.policy_no, p.next_pay_date, \
      p.premium_usd, p.value_usd, p.value_updated_at, p.remaining_years, \
@@ -68,7 +68,7 @@ pub async fn policy_row<'e, E>(exec: E, id: i64) -> Result<SqliteRow, StoreError
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    sqlx::query(sqlx::AssertSqlSafe(format!("{AIA_SELECT} WHERE p.id = ?")))
+    sqlx::query(static_sql(&[AIA_SELECT, " WHERE p.id = ?"]))
         .bind(id)
         .fetch_optional(exec)
         .await?
@@ -80,36 +80,30 @@ pub async fn load_policy(pool: &SqlitePool, id: i64) -> Result<AiaPolicy, StoreE
 }
 
 pub async fn load_all_policies(pool: &SqlitePool) -> Result<Vec<AiaPolicy>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{AIA_SELECT} ORDER BY p.sort_order, p.id"
-    )))
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query(static_sql(&[AIA_SELECT, " ORDER BY p.sort_order, p.id"]))
+        .fetch_all(pool)
+        .await?;
     rows.iter()
         .map(row_to_policy)
         .collect::<Result<Vec<_>, _>>()
 }
 
 pub async fn load_event(pool: &SqlitePool, id: i64) -> Result<AiaEvent, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{EVENT_SELECT} WHERE e.id = ?"
-    )))
-    .bind(id)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| StoreError::NotFound(format!("aia event {id} not found")))?;
+    let row = sqlx::query(static_sql(&[EVENT_SELECT, " WHERE e.id = ?"]))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("aia event {id} not found")))?;
     row_to_event(&row)
 }
 
 /// The stored row of one event, inside the caller's transaction.
 pub async fn event_row(conn: &mut sqlx::SqliteConnection, id: i64) -> Result<AiaEvent, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{EVENT_SELECT} WHERE e.id = ?"
-    )))
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or_else(|| StoreError::NotFound(format!("aia event {id} not found")))?;
+    let row = sqlx::query(static_sql(&[EVENT_SELECT, " WHERE e.id = ?"]))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("aia event {id} not found")))?;
     row_to_event(&row)
 }
 
@@ -118,7 +112,7 @@ pub async fn event_policy_row(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
 ) -> Result<AiaPolicy, StoreError> {
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!("{AIA_SELECT} WHERE p.id = ?")))
+    let row = sqlx::query(static_sql(&[AIA_SELECT, " WHERE p.id = ?"]))
         .bind(id)
         .fetch_one(&mut *conn)
         .await?;
@@ -155,8 +149,8 @@ pub async fn insert_policy(
     .bind(policy.withdrew_usd)
     .bind(policy.note.as_deref())
     .bind(policy.link.as_deref())
-    .bind(policy.excluded as i64)
-    .bind(policy.in_account as i64)
+    .bind(i64::from(policy.excluded))
+    .bind(i64::from(policy.in_account))
     .bind(sort_order)
     .bind(&now)
     .bind(&now)
@@ -186,8 +180,8 @@ pub async fn update_policy(
     .bind(validated.withdrew_usd)
     .bind(validated.note.as_deref())
     .bind(validated.link.as_deref())
-    .bind(validated.excluded as i64)
-    .bind(validated.in_account as i64)
+    .bind(i64::from(validated.excluded))
+    .bind(i64::from(validated.in_account))
     .bind(now_timestamp())
     .bind(id)
     .execute(pool)
@@ -227,16 +221,12 @@ pub async fn list_events(
     pool: &SqlitePool,
     policy_id: Option<i64>,
 ) -> Result<Vec<AiaEvent>, StoreError> {
-    let mut sql = EVENT_SELECT.to_string();
-    if policy_id.is_some() {
-        sql.push_str(" WHERE e.policy_id = ?");
-    }
-    sql.push_str(" ORDER BY e.event_date, e.id");
-    let mut statement = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut qb = query_builder(&[EVENT_SELECT]);
     if let Some(policy_id) = policy_id {
-        statement = statement.bind(policy_id);
+        qb.push(" WHERE e.policy_id = ").push_bind(policy_id);
     }
-    statement
+    qb.push(" ORDER BY e.event_date, e.id");
+    qb.build()
         .fetch_all(pool)
         .await?
         .iter()
@@ -248,17 +238,19 @@ pub async fn load_policy_events(
     pool: &SqlitePool,
     policy_id: i64,
 ) -> Result<Vec<AiaEvent>, StoreError> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "{EVENT_SELECT} WHERE e.policy_id = ? ORDER BY e.event_date, e.id"
-    )))
+    let rows = sqlx::query(static_sql(&[
+        EVENT_SELECT,
+        " WHERE e.policy_id = ? ORDER BY e.event_date, e.id",
+    ]))
     .bind(policy_id)
     .fetch_all(pool)
     .await?;
     rows.iter().map(row_to_event).collect::<Result<Vec<_>, _>>()
 }
 
-/// The aia_events columns written by `insert_event`: the event itself plus
+/// The `aia_events` columns written by `insert_event`: the event itself plus
 /// the undo snapshot of the policy fields it is about to touch.
+#[derive(Debug)]
 pub struct AiaEventFields<'a> {
     pub policy_id: i64,
     pub kind: &'a str,

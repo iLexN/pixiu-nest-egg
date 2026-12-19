@@ -335,17 +335,18 @@ onMounted(reload)
         </div>
 
         <table>
+          <caption class="visually-hidden">{{ bond.label }} 付息</caption>
           <thead>
             <tr>
-              <th>付息日</th>
-              <th>釐定日</th>
-              <th class="num">年息率</th>
-              <th class="num">每1萬利息</th>
-              <th class="num">利息</th>
-              <th class="num">實收</th>
-              <th class="num">差異</th>
-              <th>狀態</th>
-              <th></th>
+              <th scope="col">付息日</th>
+              <th scope="col">釐定日</th>
+              <th scope="col" class="num">年息率</th>
+              <th scope="col" class="num">每1萬利息</th>
+              <th scope="col" class="num">利息</th>
+              <th scope="col" class="num">實收</th>
+              <th scope="col" class="num">差異</th>
+              <th scope="col">狀態</th>
+              <th scope="col"></th>
             </tr>
           </thead>
           <tbody>
@@ -566,15 +567,16 @@ onMounted(reload)
           <RowActions @edit="startBondEdit(bond)" @remove="removeBond(bond)" />
         </div>
         <table v-if="bond.coupons.length">
+          <caption class="visually-hidden">{{ bond.label }} 付息</caption>
           <thead>
             <tr>
-              <th>付息日</th>
-              <th class="num">年息率</th>
-              <th class="num">利息</th>
-              <th class="num">實收</th>
-              <th class="num">差異</th>
-              <th>狀態</th>
-              <th></th>
+              <th scope="col">付息日</th>
+              <th scope="col" class="num">年息率</th>
+              <th scope="col" class="num">利息</th>
+              <th scope="col" class="num">實收</th>
+              <th scope="col" class="num">差異</th>
+              <th scope="col">狀態</th>
+              <th scope="col"></th>
             </tr>
           </thead>
           <tbody>

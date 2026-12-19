@@ -16,19 +16,20 @@ const emit = defineEmits<{
 
 <template>
   <table>
+    <caption class="visually-hidden">股票列表</caption>
     <thead>
       <tr>
-        <th>股票代碼</th>
-        <th>股票</th>
-        <th>交易所</th>
-        <th>類別</th>
-        <th class="num">現價</th>
-        <th class="num">PE</th>
-        <th class="num">EPS</th>
-        <th class="num">52週高</th>
-        <th class="num">52週低</th>
-        <th>備註</th>
-        <th></th>
+        <th scope="col">股票代碼</th>
+        <th scope="col">股票</th>
+        <th scope="col">交易所</th>
+        <th scope="col">類別</th>
+        <th scope="col" class="num">現價</th>
+        <th scope="col" class="num">PE</th>
+        <th scope="col" class="num">EPS</th>
+        <th scope="col" class="num">52週高</th>
+        <th scope="col" class="num">52週低</th>
+        <th scope="col">備註</th>
+        <th scope="col"></th>
       </tr>
     </thead>
     <tbody>

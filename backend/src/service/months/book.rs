@@ -19,6 +19,7 @@ pub fn live_from() -> chrono::NaiveDate {
 
 /// The assembled 月結 ledger: every month-derived read opens the book rather
 /// than re-sequencing the load/live-gate/derive pipeline itself.
+#[derive(Debug)]
 pub struct MonthBook {
     /// The stored `month_stats` rows, in `month` order.
     stored: Vec<StoredMonth>,
@@ -91,8 +92,7 @@ impl MonthBook {
         let sums = self
             .items
             .get(&self.stat_rows[index].month)
-            .map(|items| month_item_sums(items))
-            .unwrap_or_default();
+            .map_or_default(|items| month_item_sums(items));
         present(
             &self.stored[index],
             &self.derived[index],
@@ -193,8 +193,7 @@ fn to_stat_rows(
             let live = live.filter(|_| month >= live_from);
             let manual_interest = items
                 .get(&month)
-                .map(|items| month_item_sums(items).interest)
-                .unwrap_or_default();
+                .map_or_default(|items| month_item_sums(items).interest);
             Ok(crate::calc::MonthStatRow {
                 month,
                 start_cash: row.start_cash,
@@ -218,8 +217,7 @@ fn present(
 ) -> MonthStat {
     let live = live.filter(|_| {
         crate::store::months::parse_stored_month(&stored.month)
-            .map(|month| month >= live_from())
-            .unwrap_or(false)
+            .is_ok_and(|month| month >= live_from())
     });
     MonthStat {
         month: stored.month.clone(),
@@ -256,8 +254,7 @@ fn needs_live(stored: &[StoredMonth]) -> bool {
     stored.iter().any(|row| {
         (row.total_assets.is_none() || row.liquid_assets.is_none())
             && crate::store::months::parse_stored_month(&row.month)
-                .map(|month| month >= live_from)
-                .unwrap_or(false)
+                .is_ok_and(|month| month >= live_from)
     })
 }
 
@@ -330,8 +327,7 @@ pub(crate) async fn load_events(
     let (first, next) = range.clone().expect("just built");
     let pool_input = crate::store::months::load_month(pool, &first)
         .await?
-        .map(|stored| stored.pool_input)
-        .unwrap_or(0.0);
+        .map_or(0.0, |stored| stored.pool_input);
 
     let trades: Vec<SuggestionTrade> =
         crate::store::trades::hk_suggestion_trades(pool, &first, &next).await?;
@@ -339,7 +335,13 @@ pub(crate) async fn load_events(
         crate::store::aia::suggestion_payments(pool, &first, &next).await?;
     // Cash-moving transfers only: log-only legacy rows already carry their
     // manual items and must never suggest.
-    let ibkr_transfers = crate::store::ibkr::transfers_in_range(pool, &first, &next, true).await?;
+    let ibkr_transfers = crate::store::ibkr::transfers_in_range(
+        pool,
+        &first,
+        &next,
+        crate::store::ibkr::TransferScope::CashMovingOnly,
+    )
+    .await?;
 
     Ok(SuggestionEvents {
         interest: InterestEvents {

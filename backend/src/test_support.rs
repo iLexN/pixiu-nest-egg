@@ -20,13 +20,14 @@ use crate::store::today;
 /// First day of the current month.
 pub fn this_month() -> NaiveDate {
     let today = today();
-    NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
+    NaiveDate::from_ymd_opt(today.year(), today.month(), 1).expect("first of the month exists")
 }
 
 /// The last day of the calendar month before today, as `YYYY-MM-DD`.
 pub fn previous_month_end() -> String {
     let today = today();
-    let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
+    let first =
+        NaiveDate::from_ymd_opt(today.year(), today.month(), 1).expect("first of the month exists");
     (first - chrono::Days::new(1)).to_string()
 }
 
@@ -44,14 +45,28 @@ pub fn ym_add(ym: &str, months: i64) -> String {
 
 // ── Cash accounts (活期 / broker) ────────────────────────────────────────────
 
+/// Whether the seeded account is its currency's default 存入活期 target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsDefault {
+    Yes,
+    No,
+}
+
+impl From<bool> for IsDefault {
+    /// `true` maps to `Yes`.
+    fn from(default: bool) -> Self {
+        if default { Self::Yes } else { Self::No }
+    }
+}
+
 /// An HKD `bank` cash account seeded straight into SQL; `is_default` marks it
 /// the receipt default. `sort_order` follows the existing rows.
-pub async fn seed_bank(pool: &SqlitePool, label: &str, amount: f64, is_default: bool) -> i64 {
+pub async fn seed_bank(pool: &SqlitePool, label: &str, amount: f64, is_default: IsDefault) -> i64 {
     let sort: i64 =
         sqlx::query_scalar("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM cash_accounts")
             .fetch_one(pool)
             .await
-            .unwrap();
+            .expect("next sort_order");
     sqlx::query_scalar(
         "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
          sort_order, updated_at) VALUES (?, 'HKD', 'bank', ?, ?, ?, \
@@ -59,11 +74,11 @@ pub async fn seed_bank(pool: &SqlitePool, label: &str, amount: f64, is_default: 
     )
     .bind(label)
     .bind(amount)
-    .bind(is_default as i64)
+    .bind(i64::from(is_default == IsDefault::Yes))
     .bind(sort)
     .fetch_one(pool)
     .await
-    .unwrap()
+    .expect("insert bank")
 }
 
 /// An HKD `card` cash account (negative balance = 欠款) seeded straight into SQL.
@@ -72,7 +87,7 @@ pub async fn seed_card(pool: &SqlitePool, label: &str, amount: f64) -> i64 {
         sqlx::query_scalar("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM cash_accounts")
             .fetch_one(pool)
             .await
-            .unwrap();
+            .expect("next sort_order");
     sqlx::query_scalar(
         "INSERT INTO cash_accounts (label, currency, role, amount, is_default_receipt, \
          sort_order, updated_at) VALUES (?, 'HKD', 'card', ?, 0, ?, \
@@ -83,7 +98,7 @@ pub async fn seed_card(pool: &SqlitePool, label: &str, amount: f64) -> i64 {
     .bind(sort)
     .fetch_one(pool)
     .await
-    .unwrap()
+    .expect("insert card")
 }
 
 /// A cash account's current amount.
@@ -92,14 +107,14 @@ pub async fn account_amount(pool: &SqlitePool, id: i64) -> f64 {
         .bind(id)
         .fetch_one(pool)
         .await
-        .unwrap()
+        .expect("account row")
 }
 
 /// The migrated IBKR broker account's id for `currency`.
 pub async fn broker_id(pool: &SqlitePool, currency: Currency) -> i64 {
     crate::store::cash_accounts::broker(pool, currency)
         .await
-        .unwrap()
+        .expect("broker query")
         .expect("broker account")
         .id
 }
@@ -107,17 +122,17 @@ pub async fn broker_id(pool: &SqlitePool, currency: Currency) -> i64 {
 /// Set the broker cash account for `currency` to `amount` (an IBKR 活期 fixture).
 pub async fn set_broker_cash(pool: &SqlitePool, currency: Currency, amount: f64) {
     let id = broker_id(pool, currency).await;
-    let mut conn = pool.acquire().await.unwrap();
+    let mut conn = pool.acquire().await.expect("pool connection");
     crate::store::cash_accounts::set_amount(&mut conn, id, amount, "2026-01-01T00:00:00")
         .await
-        .unwrap();
+        .expect("broker account amount");
 }
 
 /// The broker cash account's amount for `currency`.
 pub async fn broker_cash_amount(pool: &SqlitePool, currency: Currency) -> f64 {
     crate::store::cash_accounts::broker(pool, currency)
         .await
-        .unwrap()
+        .expect("broker query")
         .expect("broker account")
         .amount
 }
@@ -134,7 +149,7 @@ pub async fn seed_stock(pool: &SqlitePool, market: &str, code: &str) -> i64 {
     .bind(code)
     .fetch_one(pool)
     .await
-    .unwrap()
+    .expect("insert stock")
 }
 
 /// A stock row with a manual 現價, seeded straight into SQL.
@@ -147,7 +162,7 @@ pub async fn seed_priced_stock(pool: &SqlitePool, market: &str, code: &str, pric
     .bind(price)
     .fetch_one(pool)
     .await
-    .unwrap()
+    .expect("insert priced stock")
 }
 
 /// An inactive (hidden) stock row seeded straight into SQL.
@@ -160,7 +175,7 @@ pub async fn seed_inactive_stock(pool: &SqlitePool, market: &str, code: &str) ->
     .bind(code)
     .fetch_one(pool)
     .await
-    .unwrap()
+    .expect("insert inactive stock")
 }
 
 /// A stock row with a `ticker` (the Yahoo-lookup field), seeded into SQL.
@@ -174,7 +189,7 @@ pub async fn seed_tickered_stock(pool: &SqlitePool, market: &str, code: &str, ti
     .bind(ticker)
     .fetch_one(pool)
     .await
-    .unwrap()
+    .expect("insert tickered stock")
 }
 
 /// A US-fee-mode BUY trade seeded straight into SQL on 2026-01-01;
@@ -214,7 +229,7 @@ pub async fn add_hk_buy(pool: &SqlitePool, stock_id: i64, date: &str, shares: f6
 // ── Matured-unreceived instruments (已到期未收) ────────────────────────────────
 
 /// A matured deposit inserted straight into the table stays unreceived —
-/// `insert_deposit` would auto-receive the past end_date.
+/// `insert_deposit` would auto-receive the past `end_date`.
 pub async fn seed_matured_deposit(pool: &SqlitePool) -> i64 {
     sqlx::query_scalar(
         "INSERT INTO deposits (label, bank, principal, interest, end_date, \
@@ -224,11 +239,11 @@ pub async fn seed_matured_deposit(pool: &SqlitePool) -> i64 {
     )
     .fetch_one(pool)
     .await
-    .unwrap()
+    .expect("insert matured deposit")
 }
 
 /// A matured bond inserted straight into the table stays unreceived —
-/// `insert_bond` would auto-receive the past maturity_date.
+/// `insert_bond` would auto-receive the past `maturity_date`.
 pub async fn seed_matured_bond(pool: &SqlitePool) -> i64 {
     sqlx::query_scalar(
         "INSERT INTO bonds (label, issue_no, principal, maturity_date, sort_order, \
@@ -238,7 +253,7 @@ pub async fn seed_matured_bond(pool: &SqlitePool) -> i64 {
     )
     .fetch_one(pool)
     .await
-    .unwrap()
+    .expect("insert matured bond")
 }
 
 // ── Market history ──────────────────────────────────────────────────────────
@@ -295,7 +310,7 @@ pub async fn seed_month(pool: &SqlitePool, month: &str) {
         .bind("2026-01-01T00:00:00")
         .execute(pool)
         .await
-        .unwrap();
+        .expect("insert month");
 }
 
 /// `seed_month` for each `YYYY-MM-DD`.
@@ -315,7 +330,7 @@ pub async fn seed_item(pool: &SqlitePool, month: &str, auto_key: &str) {
     .bind(auto_key)
     .execute(pool)
     .await
-    .unwrap();
+    .expect("insert item");
 }
 
 /// A dismissal tombstone for `auto_key` in `month`.
@@ -328,7 +343,7 @@ pub async fn seed_dismissal(pool: &SqlitePool, month: &str, auto_key: &str) {
     .bind(auto_key)
     .execute(pool)
     .await
-    .unwrap();
+    .expect("insert dismissal");
 }
 
 /// `month_items` rows carrying `auto_key`.
@@ -337,7 +352,7 @@ pub async fn item_count(pool: &SqlitePool, auto_key: &str) -> i64 {
         .bind(auto_key)
         .fetch_one(pool)
         .await
-        .unwrap()
+        .expect("count items")
 }
 
 /// `(month_items, month_item_dismissals)` counts for `auto_key`.
@@ -348,7 +363,7 @@ pub async fn key_rows(pool: &SqlitePool, auto_key: &str) -> (i64, i64) {
             .bind(auto_key)
             .fetch_one(pool)
             .await
-            .unwrap();
+            .expect("count dismissals");
     (items, dismissals)
 }
 
@@ -357,7 +372,7 @@ pub async fn key_rows(pool: &SqlitePool, auto_key: &str) -> (i64, i64) {
 pub async fn suggestion_of(pool: &SqlitePool, month: NaiveDate, auto_key: &str) -> MonthSuggestion {
     let events = crate::service::months::load_events(pool, month)
         .await
-        .unwrap();
+        .expect("load events");
     let suggestions = crate::calc::build_suggestions(
         &month.to_string(),
         &events,

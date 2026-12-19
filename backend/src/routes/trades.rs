@@ -38,7 +38,7 @@ pub async fn list(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<Trade>>, ApiError> {
     let market = query.market.as_deref().map(parse_market).transpose()?;
-    let descending = parse_order(query.order.as_deref());
+    let order = parse_order(query.order.as_deref());
     store::list(
         &state.pool,
         market,
@@ -46,7 +46,7 @@ pub async fn list(
         query.code.as_deref(),
         query.from.as_deref(),
         query.to.as_deref(),
-        descending,
+        order,
     )
     .await
     .map(Json)
@@ -78,7 +78,7 @@ pub async fn create(
     .await?;
 
     let input_mode = body.input_mode.unwrap_or(market.default_input_mode());
-    let validated = validate_trade(TradeInput {
+    let validated = validate_trade(&TradeInput {
         trade_type: &body.trade_type,
         trade_date: &body.trade_date,
         shares: body.shares,

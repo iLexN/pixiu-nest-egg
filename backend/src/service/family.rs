@@ -24,12 +24,13 @@ pub struct HolderNoteResponse {
 
 /// What a `POST /family/deposits/{id}/receive` body resolves to once the
 /// route maps it (`received_at` parsed, `interest` finite-checked).
+#[derive(Debug)]
 pub struct ReceiveInput {
     pub received_at: String,
     pub interest: Option<f64>,
 }
 
-/// The `holder` field shared by create/update/set_note — blank is a field
+/// The `holder` field shared by `create/update/set_note` — blank is a field
 /// error, otherwise the trimmed name.
 fn validate_holder(holder: &str) -> Result<String, ServiceError> {
     let holder = holder.trim();
@@ -42,14 +43,14 @@ fn validate_holder(holder: &str) -> Result<String, ServiceError> {
     Ok(holder.to_string())
 }
 
-/// Create a family deposit: validate, then insert at the next sort_order.
+/// Create a family deposit: validate, then insert at the next `sort_order`.
 /// Returns the stored row.
 pub async fn create(
     pool: &SqlitePool,
     body: &NewFamilyDeposit,
 ) -> Result<FamilyDeposit, ServiceError> {
     let holder = validate_holder(&body.holder)?;
-    let validated = validate_deposit(DepositInput {
+    let validated = validate_deposit(&DepositInput {
         label: body.label.as_deref(),
         bank: body.bank.as_deref(),
         principal: body.principal,
@@ -91,7 +92,7 @@ pub async fn update(
     let start_date = merge_text(patch.start_date.clone(), existing.start_date);
     let end_date = patch.end_date.clone().unwrap_or(existing.end_date);
 
-    let validated = validate_deposit(DepositInput {
+    let validated = validate_deposit(&DepositInput {
         label: label.as_deref(),
         bank: bank.as_deref(),
         principal,
@@ -238,10 +239,10 @@ mod tests {
     #[tokio::test]
     async fn matured_unreceived_deposit_counts_in_the_holders_active_principal() {
         let pool = connect_memory().await.expect("memory db");
-        let validated = validate_deposit(DepositInput {
+        let validated = validate_deposit(&DepositInput {
             label: Some("SC-9179"),
             bank: Some("SC"),
-            principal: Some(100000.0),
+            principal: Some(100_000.0),
             rate: None,
             interest: Some(500.0),
             start_date: None,
@@ -258,7 +259,7 @@ mod tests {
             .iter()
             .find(|holder| holder.holder == "媽媽")
             .expect("holder");
-        assert_eq!(holder.active_principal, 100000.0);
+        assert_eq!(holder.active_principal, 100_000.0);
         assert_eq!(holder.upcoming.len(), 1);
     }
 

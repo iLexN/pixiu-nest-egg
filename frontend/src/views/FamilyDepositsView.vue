@@ -383,18 +383,19 @@ onMounted(reload)
     <div v-if="summary" class="card">
       <h3>未到期定期</h3>
       <table>
+        <caption class="visually-hidden">未到期定期</caption>
         <thead>
           <tr>
-            <th>持有人</th>
-            <th>到期日</th>
-            <th>編號</th>
-            <th>銀行</th>
-            <th class="num">本金</th>
-            <th class="num">利息</th>
-            <th class="num">合計</th>
-            <th>開始日</th>
-            <th>備註</th>
-            <th></th>
+            <th scope="col">持有人</th>
+            <th scope="col">到期日</th>
+            <th scope="col">編號</th>
+            <th scope="col">銀行</th>
+            <th scope="col" class="num">本金</th>
+            <th scope="col" class="num">利息</th>
+            <th scope="col" class="num">合計</th>
+            <th scope="col">開始日</th>
+            <th scope="col">備註</th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>
@@ -459,17 +460,18 @@ onMounted(reload)
         </label>
       </div>
       <table>
+        <caption class="visually-hidden">定期記錄</caption>
         <thead>
           <tr>
-            <th>持有人</th>
-            <th>到期日</th>
-            <th>編號</th>
-            <th>銀行</th>
-            <th class="num">本金</th>
-            <th class="num">利息</th>
-            <th class="num">合計</th>
-            <th>狀態</th>
-            <th></th>
+            <th scope="col">持有人</th>
+            <th scope="col">到期日</th>
+            <th scope="col">編號</th>
+            <th scope="col">銀行</th>
+            <th scope="col" class="num">本金</th>
+            <th scope="col" class="num">利息</th>
+            <th scope="col" class="num">合計</th>
+            <th scope="col">狀態</th>
+            <th scope="col"></th>
           </tr>
         </thead>
         <tbody>

@@ -132,7 +132,7 @@ async fn cash_move_between_banks() {
         &app,
         "POST",
         "/api/cash-accounts/moves",
-        Some(json!({ "from_account_id": hs, "to_account_id": sc, "amount": 999999.0 })),
+        Some(json!({ "from_account_id": hs, "to_account_id": sc, "amount": 999_999.0 })),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "body = {body}");

@@ -173,7 +173,7 @@ pub async fn create_event(
     State(state): State<AppState>,
     Json(body): Json<NewAiaEvent>,
 ) -> Result<(StatusCode, Json<AiaEvent>), ApiError> {
-    let validated = validate_aia_event(AiaEventInput {
+    let validated = validate_aia_event(&AiaEventInput {
         kind: body.kind,
         event_date: &body.event_date,
         amount_usd: body.amount_usd,

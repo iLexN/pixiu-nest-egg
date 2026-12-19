@@ -30,7 +30,7 @@ pub struct AiaPolicy {
     /// Counted in `display_value`.
     pub in_account: bool,
     pub sort_order: i64,
-    /// (value_usd + withdrew_usd − premium_usd) ÷ premium_usd; absent at 0.
+    /// (`value_usd` + `withdrew_usd` − `premium_usd`) ÷ `premium_usd`; absent at 0.
     pub balance_pct: Option<f64>,
 }
 

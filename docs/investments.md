@@ -15,10 +15,20 @@ MpfView edit form (via 編輯 in the account row's ⋯ menu)
         pre-update values (no baseline when creation is today)
       → upsert today's mpf_history row
         (ON CONFLICT account_id+recorded_on → replace)
-  → GET /api/mpf reloads accounts, totals, note, and history
+  → GET /api/mpf reloads accounts, totals, note, and history_years
 ```
 
-Editing only metadata (label, trustee, plan/contract/member numbers) writes **no** history row. Deleting a history row via 記錄 → 刪除 removes just that row; last-month and max figures recompute on the next read, since they are derived rather than stored. `synthetic` rows come from the retired workbook import, the retired month-end backfill, or the first-update baseline described above.
+Editing only metadata (label, trustee, plan/contract/member numbers) writes **no** history row. Deleting a history row via MPF → 記錄 → 刪除 removes just that row; last-month and max figures recompute on the next read, since they are derived rather than stored. `synthetic` rows come from the retired workbook import, the retired month-end backfill, or the first-update baseline described above.
+
+MPF → 記錄 lists history one year at a time:
+
+```text
+MpfHistoryView (MPF → 記錄)
+  → GET /api/mpf (history_years for the year select, accounts for the labels)
+  → GET /api/mpf/history?year=YYYY[&account_id=N]
+      → that year's mpf_history rows (optionally one account's), newest first
+  → 刪除 on a row → DELETE /api/mpf/history/:id, then the same read refetches
+```
 
 Derived on every read:
 
@@ -35,7 +45,7 @@ portfolio max            = the largest rate / largest gain independently over
 
 The as-of merge: for every recorded history date (plus last month-end and today), each account contributes its latest row at or before that date — an account with no eligible row falls back to its current values once it existed (`created_at` ≤ date), or is excluded before that. This carries an untouched account forward through months it was never edited and yields a true portfolio max rather than summing per-account peaks that may never have co-occurred.
 
-The page read models on this file's views — `GET /api/mpf`, `GET /api/bonds/summary`, `GET /api/aia/summary` — are composed by `service::mpf::overview`, `service::bonds::summary`, and `service::aia::summary`; the routes only parse the query and delegate (ADR 0005).
+The page read models on this file's views — `GET /api/mpf` (plus `GET /api/mpf/history` on 記錄), `GET /api/bonds/summary`, `GET /api/aia/summary` — are composed by `service::mpf::overview`, `service::bonds::summary`, and `service::aia::summary`; the routes only parse the query and delegate (ADR 0005).
 
 The 備註 block saves free text via `PATCH /api/mpf/note` into `app_meta`; clearing it removes the entry.
 

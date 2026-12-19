@@ -3,7 +3,7 @@
 //! the per-domain `tests/*.rs` binaries; helpers live here only.
 // Each binary compiles this module fresh and uses a subset — dead code is
 // expected, not drift.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each tests/ binary uses a different subset")]
 
 use axum::body::Body;
 use axum::http::Request;
@@ -12,16 +12,16 @@ use tower::ServiceExt;
 use wealth_backend::db;
 use wealth_backend::routes::{AppState, api_router};
 
-pub use axum::Router;
-pub use axum::http::StatusCode;
-pub use serde_json::{Value, json};
-pub use wealth_backend::test_support::*;
+pub(crate) use axum::Router;
+pub(crate) use axum::http::StatusCode;
+pub(crate) use serde_json::{Value, json};
+pub(crate) use wealth_backend::test_support::*;
 
-pub async fn app() -> Router {
+pub(crate) async fn app() -> Router {
     app_with_pool().await.0
 }
 
-pub async fn app_with_pool() -> (Router, sqlx::SqlitePool) {
+pub(crate) async fn app_with_pool() -> (Router, sqlx::SqlitePool) {
     let pool = db::connect_memory().await.expect("in-memory database");
     // Route paths already carry the /api prefix.
     let (api, _openapi) = api_router(AppState { pool: pool.clone() });
@@ -30,11 +30,11 @@ pub async fn app_with_pool() -> (Router, sqlx::SqlitePool) {
 
 /// A 活期 bank row seeded directly; 'HS' is flagged the receipt default,
 /// matching the migrated production data.
-pub async fn seed_cash(pool: &sqlx::SqlitePool, label: &str, amount: f64) -> i64 {
-    seed_bank(pool, label, amount, label == "HS").await
+pub(crate) async fn seed_cash(pool: &sqlx::SqlitePool, label: &str, amount: f64) -> i64 {
+    seed_bank(pool, label, amount, IsDefault::from(label == "HS")).await
 }
 
-pub async fn send(
+pub(crate) async fn send(
     app: &Router,
     method: &str,
     uri: &str,
@@ -64,7 +64,12 @@ pub async fn send(
     (status, value)
 }
 
-pub async fn create_stock(app: &Router, market: &str, code: &str, sector: Option<&str>) -> i64 {
+pub(crate) async fn create_stock(
+    app: &Router,
+    market: &str,
+    code: &str,
+    sector: Option<&str>,
+) -> i64 {
     let (status, body) = send(
         app,
         "POST",
@@ -76,7 +81,7 @@ pub async fn create_stock(app: &Router, market: &str, code: &str, sector: Option
     body["id"].as_i64().expect("stock id")
 }
 
-pub fn approx(value: &Value, expected: f64) {
+pub(crate) fn approx(value: &Value, expected: f64) {
     let actual = value
         .as_f64()
         .unwrap_or_else(|| panic!("not a number: {value}"));
@@ -86,13 +91,13 @@ pub fn approx(value: &Value, expected: f64) {
     );
 }
 
-pub async fn create_deposit(app: &Router, body: Value) -> Value {
+pub(crate) async fn create_deposit(app: &Router, body: Value) -> Value {
     let (status, body) = send(app, "POST", "/api/deposits", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "body = {body}");
     body
 }
 
-pub async fn create_buy(app: &Router, stock_id: i64, date: &str, shares: f64, total: f64) {
+pub(crate) async fn create_buy(app: &Router, stock_id: i64, date: &str, shares: f64, total: f64) {
     let (status, body) = send(
         app,
         "POST",
@@ -106,13 +111,13 @@ pub async fn create_buy(app: &Router, stock_id: i64, date: &str, shares: f64, to
     assert_eq!(status, StatusCode::CREATED, "body = {body}");
 }
 
-pub async fn create_family_deposit(app: &Router, body: Value) -> Value {
+pub(crate) async fn create_family_deposit(app: &Router, body: Value) -> Value {
     let (status, body) = send(app, "POST", "/api/family/deposits", Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "body = {body}");
     body
 }
 
-pub async fn set_price(app: &Router, stock_id: i64, price: f64) {
+pub(crate) async fn set_price(app: &Router, stock_id: i64, price: f64) {
     let (status, body) = send(
         app,
         "PATCH",
@@ -123,7 +128,7 @@ pub async fn set_price(app: &Router, stock_id: i64, price: f64) {
     assert_eq!(status, StatusCode::OK, "body = {body}");
 }
 
-pub async fn buy_trade(app: &Router, stock_id: i64, shares: f64, total: f64) -> i64 {
+pub(crate) async fn buy_trade(app: &Router, stock_id: i64, shares: f64, total: f64) -> i64 {
     let (status, body) = send(
         app,
         "POST",
