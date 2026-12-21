@@ -21,7 +21,7 @@ Canonical meanings for terms in API responses. Chinese labels are canonical; the
 | 加權平均買入單價 | 總買入成本 ÷ Σ BUY shares — divides by shares BOUGHT, not held. Deliberate spreadsheet quirk, not a bug. |
 | 月結 | Monthly cash ledger — spending falls out of bank-balance differences. 月初 = post-payday balance, 月尾 = pre-next-payday, 月支出 = 月初 + 調整 − 月尾, 存 = salary − 月支出 + income. |
 | Month item | Labeled month line: `adjustment`(調整) / `extra_spend` / `income` / `entertainment`(娛樂) / `interest`(利息). |
-| 開心Pool | Shared fun-money pool: year's 利息 × pool rate + inputs − 娛樂支出. |
+| 開心Pool | Shared fun-money pool: year's 利息 × pool rate + inputs − 娛樂支出. `pool_input` is Irene's manual contribution per month; `irene_payable` (`ilex_input ÷ 2 − irene_input`) is what Irene still owes to keep the split even — positive = she owes, negative = she's ahead. |
 | MPF | Mandatory Provident Fund accounts. |
 | AIA | Insurance/annuity policies; `excluded` rows drop from totals. |
 | Manual asset | Non-cash stored balance, `liquidity` `short`/`long`. |
