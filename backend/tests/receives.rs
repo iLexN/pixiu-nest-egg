@@ -773,6 +773,13 @@ async fn editing_the_amount_of_a_received_receipt_is_rejected() {
         .find(|i| i["auto_key"] == coupon_key)
         .expect("coupon item still recorded");
     approx(&item["amount"], 1000.0);
+    let coupon_amount: Option<f64> =
+        sqlx::query_scalar("SELECT received_amount FROM bond_coupons WHERE id = ?")
+            .bind(coupon_id)
+            .fetch_one(&pool)
+            .await
+            .expect("coupon row");
+    assert_eq!(coupon_amount, Some(1000.0));
 
     // --- dividend ---
     let stock = create_stock(&app, "HK", "中國銀行", None).await;
@@ -813,6 +820,13 @@ async fn editing_the_amount_of_a_received_receipt_is_rejected() {
         "body = {body}"
     );
     approx(&account_amount(&pool, hs_id).await.into(), 1500.0);
+    let dividend_amount: Option<f64> =
+        sqlx::query_scalar("SELECT received_amount FROM dividends WHERE id = ?")
+            .bind(div_id)
+            .fetch_one(&pool)
+            .await
+            .expect("dividend row");
+    assert_eq!(dividend_amount, Some(500.0));
 }
 
 // --- sign validation + race-guard surface tests (2026-12-22-audit-hardening) ---

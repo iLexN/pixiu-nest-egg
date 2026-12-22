@@ -141,6 +141,14 @@ pub async fn update(
         Some(stock_id) => stocks::resolve_field(pool, Some(stock_id), None, None).await?,
         None => (existing.stock_id, existing.market),
     };
+    // 收訖 fixes the credit currency and HK/US month-item behavior; reversing
+    // must happen under the market that received the money.
+    if existing.received_amount.is_some() && market != existing.market {
+        return Err(ServiceError::Validation(vec![FieldError::new(
+            "stock_id",
+            "clear 實收派息 before changing a received dividend's market",
+        )]));
+    }
     let pay_date = patch.pay_date.clone().unwrap_or(existing.pay_date);
 
     // Snapshot fields: explicit patch values win; `refresh_snapshots`
@@ -428,6 +436,52 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    /// A received HK dividend cannot be repointed to a US stock: its credit
+    /// and month item are market-specific, so the rejected patch leaves the
+    /// row and both receipt effects exactly as recorded.
+    #[tokio::test]
+    async fn changing_a_received_dividend_across_markets_is_rejected() {
+        let pool = connect_memory().await.expect("memory db");
+        let month = this_month();
+        seed_month(&pool, &month.to_string()).await;
+        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
+        let hk_stock = seed_stock(&pool, "HK", "中國銀行").await;
+        let us_stock = seed_stock(&pool, "US", "AAPL").await;
+        let pay_date = format!("{}-05", &month.to_string()[..7]);
+        let id = seed_dividend(&pool, hk_stock, &pay_date, Some(500.0)).await;
+        receive_dividend(&pool, id, 500.0).await;
+
+        for patch in [
+            DividendPatch {
+                stock_id: Some(us_stock),
+                ..Default::default()
+            },
+            DividendPatch {
+                stock_id: Some(us_stock),
+                received_amount: Some(None),
+                ..Default::default()
+            },
+        ] {
+            let err = update(&pool, id, &patch)
+                .await
+                .expect_err("cross-market repoint");
+            match err {
+                ServiceError::Validation(fields) => {
+                    assert_eq!(fields[0].field, "stock_id");
+                    assert!(fields[0].message.contains("實收派息"));
+                }
+                other => panic!("expected validation, got {other}"),
+            }
+        }
+
+        let stored = dividends::load_one(&pool, id).await.unwrap();
+        assert_eq!(stored.stock_id, hk_stock);
+        assert_eq!(stored.market, Market::Hk);
+        assert_eq!(stored.received_amount, Some(500.0));
+        assert_eq!(account_amount(&pool, hs).await, 500.0);
+        assert_eq!(key_rows(&pool, &format!("div:{id}")).await, (1, 0));
     }
 
     /// A gross + tax input that would change the net of a received US

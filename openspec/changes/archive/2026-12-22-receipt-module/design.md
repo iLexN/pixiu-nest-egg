@@ -27,7 +27,7 @@ The reversal half of 收訖 is centralized in `unrecord`. The forward half
   stays per-domain because its predicate differs: `received_at IS NULL` for
   principals, `received_amount IS ?` for PATCH rows.
 - **Interface.**
-  - `receive(conn, key, amount, &BankInTarget, now) -> Result<Option<Credit>, ServiceError>`
+  - `receive(conn, key, amount, &BankInTarget, now) -> Result<(), ServiceError>`
   - `clear(conn, key, now) -> Result<(), StoreError>`
   - `settle(conn, key, before, after, &BankInTarget, now) -> Result<(), ServiceError>`
   - `BankInTarget { currency, bank_in, account_id }` bundles the credit
