@@ -96,11 +96,7 @@ pub async fn reverse(
     let Some(credit) = credit else {
         return Ok(());
     };
-    match cash_accounts::load_one(&mut *conn, credit.account_id).await {
-        Ok(_) => cash_accounts::add_amount(conn, credit.account_id, -credit.amount, now).await,
-        Err(StoreError::NotFound(_)) => Ok(()),
-        Err(error) => Err(error),
-    }
+    shift(conn, Some(credit.account_id), -credit.amount, now).await
 }
 
 /// Undo a recorded debit: add the stored amount back to the stored
@@ -113,11 +109,7 @@ pub async fn refund(
     let Some(debit) = debit else {
         return Ok(());
     };
-    match cash_accounts::load_one(&mut *conn, debit.account_id).await {
-        Ok(_) => cash_accounts::add_amount(conn, debit.account_id, debit.amount, now).await,
-        Err(StoreError::NotFound(_)) => Ok(()),
-        Err(error) => Err(error),
-    }
+    shift(conn, Some(debit.account_id), debit.amount, now).await
 }
 
 /// Apply a delta to an account while it still exists — the tolerant-undo

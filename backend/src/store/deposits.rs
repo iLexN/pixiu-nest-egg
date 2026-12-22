@@ -216,6 +216,40 @@ pub async fn load_debit(
         .map(|(account_id, amount)| Credit { account_id, amount }))
 }
 
+/// The stored 收訖 credit of a deposit, inside the caller's transaction;
+/// `None` while either column is NULL.
+pub async fn credit(
+    conn: &mut sqlx::SqliteConnection,
+    id: i64,
+) -> Result<Option<Credit>, StoreError> {
+    let row = sqlx::query("SELECT credited_account_id, credited_amount FROM deposits WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("deposit {id} not found")))?;
+    let account_id: Option<i64> = row.try_get("credited_account_id")?;
+    let amount: Option<f64> = row.try_get("credited_amount")?;
+    Ok(account_id
+        .zip(amount)
+        .map(|(account_id, amount)| Credit { account_id, amount }))
+}
+
+/// Write (or clear) a deposit's recorded 收訖 credit, inside the caller's
+/// transaction.
+pub async fn set_credit(
+    conn: &mut sqlx::SqliteConnection,
+    id: i64,
+    credit: Option<Credit>,
+) -> Result<(), StoreError> {
+    sqlx::query("UPDATE deposits SET credited_account_id = ?, credited_amount = ? WHERE id = ?")
+        .bind(credit.map(|c| c.account_id))
+        .bind(credit.map(|c| c.amount))
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// Rows deleted, inside the caller's transaction — the service checks
 /// existence itself before deleting.
 pub async fn delete_deposit(conn: &mut sqlx::SqliteConnection, id: i64) -> Result<u64, StoreError> {
@@ -234,12 +268,12 @@ pub async fn next_sort_order(pool: &SqlitePool) -> Result<i64, StoreError> {
     )
 }
 
-/// The field values 收訖 stamps on a deposit row.
+/// The field values 收訖 stamps on a deposit row; the credit columns are
+/// stamped separately by `service::receipt` through [`set_credit`].
 #[derive(Debug)]
 pub struct MarkReceived<'a> {
     pub received_at: &'a str,
     pub interest: Option<f64>,
-    pub credit: Option<Credit>,
     pub end_date: &'a str,
     pub note1: Option<&'a str>,
     pub now: &'a str,
@@ -247,22 +281,19 @@ pub struct MarkReceived<'a> {
 
 /// The `AND received_at IS NULL` guard makes the write itself the
 /// already-received check: a second concurrent receive matches no row, so the
-/// caller's zero-rows conflict rolls back its credit in the same transaction.
-/// Returns the rows updated.
+/// caller's zero-rows conflict skips the credit and rolls back the
+/// transaction. Returns the rows updated.
 pub async fn mark_received(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
     input: MarkReceived<'_>,
 ) -> Result<u64, StoreError> {
     Ok(sqlx::query(
-        "UPDATE deposits SET received_at = ?, interest = ?, credited_account_id = ?, \
-         credited_amount = ?, end_date = ?, note1 = ?, updated_at = ? WHERE id = ? \
-         AND received_at IS NULL",
+        "UPDATE deposits SET received_at = ?, interest = ?, end_date = ?, note1 = ?, \
+         updated_at = ? WHERE id = ? AND received_at IS NULL",
     )
     .bind(input.received_at)
     .bind(input.interest)
-    .bind(input.credit.map(|c| c.account_id))
-    .bind(input.credit.map(|c| c.amount))
     .bind(input.end_date)
     .bind(input.note1)
     .bind(input.now)
@@ -443,7 +474,6 @@ mod tests {
         MarkReceived {
             received_at,
             interest: Some(993.0),
-            credit: None,
             end_date,
             note1: None,
             now,

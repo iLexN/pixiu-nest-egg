@@ -15,4 +15,6 @@ New money-moving behavior must reuse `service::cash_movement::credit`/`reverse` 
 
 Amendment (2026-12-02): the candidate write path is now `service::months::candidates::{record, unrecord}` — a `CandidateKey`-keyed registry that owns "which store event feeds which calc builder" and "which stored money ref feeds which reversal verb". New keyed domains add a match arm there, not a bespoke reload+build+record sequence in their own service.
 
+Amendment (2026-12-22): 收訖's money half is now `service::receipt::{receive, clear, settle}`, keyed by `ReceiptKey` (DepEnd, BondEnd, Coupon, Div). A domain service runs its guarded row write first (0 rows → `Conflict`, before any money moves), then calls the Receipt module, which credits, stamps `credited_account_id`/`credited_amount`, and records the Candidate — or on clear reverses, retires, then clears the stamp. Principal `mark_received` no longer writes the credit columns. New credited receivables add a `ReceiptKey` arm, not a bespoke credit/stamp/record sequence.
+
 Source: `openspec/changes/archive/2026-10-20-consolidate-cash-fx-settings`, `2026-11-03-deposit-placement-debits-cash`, `2026-11-03-ibkr-transfer-moves-cash`, `2026-11-05-us-trade-cash-settlement`, `2026-11-25-add-bank-move`.

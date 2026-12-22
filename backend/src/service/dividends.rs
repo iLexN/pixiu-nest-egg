@@ -1,8 +1,8 @@
 //! The dividend write seam: create freezes the holding/cost snapshots, and
 //! the PATCH transition owns the merge (stock resolution, snapshot refresh,
 //! gross↔net tax resolution, un-receive tax clearing, the 現價 snapshot on
-//! 收訖), the row update, the receipt credit/reversal, and the `div:<id>`
-//! month item.
+//! 收訖) and the guarded row update; `service::receipt` owns the credit or
+//! reversal and the `div:<id>` month item.
 
 use chrono::Datelike;
 use serde::Serialize;
@@ -15,7 +15,7 @@ use crate::calc::{
 use crate::models::{Currency, Dividend, DividendPatch, Market, NewDividend};
 use crate::patch::{merge_num, merge_text};
 use crate::service::months::candidates;
-use crate::service::{ServiceError, cash_movement, stocks};
+use crate::service::{ServiceError, cash_movement, receipt, stocks};
 use crate::store::{StoreError, dividends, now_timestamp, today};
 
 /// The credit currency a dividend banks in: HK stocks credit HKD, US stocks
@@ -128,12 +128,8 @@ pub async fn create(pool: &SqlitePool, body: &NewDividend) -> Result<Dividend, S
 
 /// The dividend PATCH transition: load, merge, validate, then one
 /// transaction — the row update plus the (`received_amount` before, after)
-/// pair driving credit vs reversal and the `div:<id>` month item.
-/// `Err(NotFound)` while `id` names no dividend. Returns the reloaded row.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one merge/validate/transition sequence; splitting it would scatter the receipt logic"
-)]
+/// pair handed to `receipt::settle`. `Err(NotFound)` while `id` names no
+/// dividend. Returns the reloaded row.
 pub async fn update(
     pool: &SqlitePool,
     id: i64,
@@ -205,28 +201,10 @@ pub async fn update(
     })
     .map_err(ServiceError::Validation)?;
 
-    // A received amount can't be edited in place: the credit and month item
-    // would keep describing the old amount. The correction path is clearing
-    // the receipt first, then re-receiving. A bit-identical resubmission is a
-    // no-op and stays legal — received rows remain editable otherwise.
-    if let (Some(before), Some(after)) = (existing.received_amount, validated.received_amount) {
-        #[expect(
-            clippy::float_cmp,
-            reason = "validation rejects non-finite input; an exact resubmission is a no-op"
-        )]
-        if before != after {
-            return Err(ServiceError::Validation(vec![FieldError::new(
-                "received_amount",
-                "clear 實收派息 before correcting a received amount",
-            )]));
-        }
-    }
-
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
     // Zero rows means the receipt changed since `existing` was loaded — a
-    // concurrent receive or clearing; the rollback undoes any cash movement
-    // this transaction already made on the stale basis.
+    // concurrent receive or clearing; nothing has moved on the stale basis.
     if dividends::update_dividend(
         &mut tx,
         id,
@@ -244,35 +222,24 @@ pub async fn update(
         )));
     }
 
-    // 收訖: received_amount NULL → set banks the amount (HK → the chosen or
-    // default HKD account; US → the chosen or default USD/IBKR account) and
-    // records the div:<id> month item — the HK-only rule lives in the
-    // loader, which returns no event for US. Clearing received_amount
-    // reverses the credit and retires the item in whichever month it sits.
-    // Some → Some is always the unchanged amount here: a change was rejected
-    // above, so no cash movement is due.
-    match (existing.received_amount, validated.received_amount) {
-        (None, Some(amount)) => {
-            let credit = cash_movement::credit(
-                &mut tx,
-                credit_currency(market),
-                amount,
-                patch
-                    .bank_in
-                    .map_or(cash_movement::BankIn::Bank, cash_movement::BankIn::from),
-                patch.account_id,
-                &now,
-            )
-            .await?;
-            dividends::set_credit(&mut tx, id, credit).await?;
-            candidates::record(&mut tx, candidates::WriteCandidateKey::Div(id)).await?;
-        }
-        (Some(_), None) => {
-            candidates::unrecord(&mut tx, candidates::WriteCandidateKey::Div(id), &now).await?;
-            dividends::set_credit(&mut tx, id, None).await?;
-        }
-        (None, None) | (Some(_), Some(_)) => {}
-    }
+    // 收訖 banks HK into the chosen or default HKD account and US into the
+    // USD (IBKR) account; only HK records a div:<id> item — the loader
+    // returns no event for US. Clearing reverses it.
+    receipt::settle(
+        &mut tx,
+        receipt::ReceiptKey::Div(id),
+        existing.received_amount,
+        validated.received_amount,
+        &receipt::BankInTarget {
+            currency: credit_currency(market),
+            bank_in: patch
+                .bank_in
+                .map_or(cash_movement::BankIn::Bank, cash_movement::BankIn::from),
+            account_id: patch.account_id,
+        },
+        &now,
+    )
+    .await?;
     tx.commit().await?;
 
     Ok(dividends::load_one(pool, id).await?)
@@ -461,71 +428,6 @@ mod tests {
         )
         .await
         .unwrap();
-    }
-
-    /// Editing the amount of a received dividend is rejected with a
-    /// `received_amount` validation error, and nothing — row, credit, or
-    /// month item — moves. Re-submitting the same amount, or editing other
-    /// fields while the amount stays, remains legal.
-    #[tokio::test]
-    async fn editing_the_amount_of_a_received_dividend_is_rejected() {
-        let pool = connect_memory().await.expect("memory db");
-        let month = this_month();
-        seed_month(&pool, &month.to_string()).await;
-        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
-        let stock_id = seed_stock(&pool, "HK", "中國銀行").await;
-        let pay_date = format!("{}-05", &month.to_string()[..7]);
-        let id = seed_dividend(&pool, stock_id, &pay_date, Some(500.0)).await;
-        receive_dividend(&pool, id, 500.0).await;
-        let key = format!("div:{id}");
-
-        let err = update(
-            &pool,
-            id,
-            &DividendPatch {
-                received_amount: Some(Some(600.0)),
-                ..Default::default()
-            },
-        )
-        .await
-        .expect_err("direct edit");
-        match err {
-            ServiceError::Validation(fields) => assert_eq!(fields[0].field, "received_amount"),
-            other => panic!("expected validation, got {other}"),
-        }
-        assert_eq!(account_amount(&pool, hs).await, 500.0);
-        assert_eq!(key_rows(&pool, &key).await, (1, 0));
-        assert_eq!(
-            dividends::load_one(&pool, id)
-                .await
-                .unwrap()
-                .received_amount,
-            Some(500.0)
-        );
-
-        update(
-            &pool,
-            id,
-            &DividendPatch {
-                received_amount: Some(Some(500.0)),
-                note: Some(Some("corrected".to_string())),
-                ..Default::default()
-            },
-        )
-        .await
-        .expect("same amount is a no-op");
-        assert_eq!(account_amount(&pool, hs).await, 500.0);
-
-        update(
-            &pool,
-            id,
-            &DividendPatch {
-                note: Some(Some("again".to_string())),
-                ..Default::default()
-            },
-        )
-        .await
-        .expect("note-only edit");
     }
 
     /// A gross + tax input that would change the net of a received US

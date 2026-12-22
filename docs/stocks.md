@@ -340,7 +340,8 @@ The snapshots are stored, not recomputed: buying more of the same stock later do
   → status becomes received; both rates now use the received amount
   → received_price omitted or null → the stock's current 現價 is stored
     as the receipt snapshot (NULL when the stock has no 現價)
-  → banks the amount via service::cash_movement into the chosen or default
+  → service::receipt::settle banks the amount (via service::cash_movement)
+    into the chosen or default
     cash_accounts row of the dividend's currency — HK → a chosen HKD `bank`
     row or the HKD default (HKD receipts bank into bank accounts only)
     (also records the div:<id> adjustment month_item for the pay month —

@@ -2,8 +2,9 @@
 //! feeds which `calc` candidate builder, and which stored money ref feeds
 //! which reversal verb, keyed by `CandidateKey`. The write path's twin of
 //! `book::load_events` — the read path that centralizes the same mapping
-//! for suggestions. Per-domain transaction skeletons (load → guard →
-//! credit → stamp → commit) stay in the domain services.
+//! for suggestions. The 收訖 credit → stamp → record sequence and its
+//! reverse live in `service::receipt`; domain services keep only their
+//! load → guard → guarded write skeleton.
 
 use crate::calc::{CandidateKey, bond_end, coupon, dep_end, dep_start, dividend, ibkr};
 use crate::service::cash_movement;
@@ -80,8 +81,9 @@ pub(crate) async fn record(
 /// Undo the money move recorded for `key` — the stored credit/debit
 /// reversal (`reverse`/`refund`) or a 轉入's shift pair — then retire the
 /// month item and its dismissal tombstones in whichever month they sit.
-/// A `DepEnd` retires only: a received deposit can't be deleted, so no
-/// reversal exists for it.
+/// A `DepEnd` reverses the stored 收訖 credit like `BondEnd` — no endpoint
+/// un-receives a deposit (ADR-0008), but `receipt::clear` stays correct for
+/// every key.
 pub(crate) async fn unrecord(
     conn: &mut sqlx::SqliteConnection,
     key: WriteCandidateKey,
@@ -92,7 +94,10 @@ pub(crate) async fn unrecord(
             let debit = deposits::load_debit(&mut *conn, id).await?;
             cash_movement::refund(conn, debit, now).await?;
         }
-        WriteCandidateKey::DepEnd(_) => {}
+        WriteCandidateKey::DepEnd(id) => {
+            let credit = deposits::credit(&mut *conn, id).await?;
+            cash_movement::reverse(conn, credit, now).await?;
+        }
         WriteCandidateKey::BondEnd(id) => {
             let credit = bonds::bond_credit(&mut *conn, id).await?;
             cash_movement::reverse(conn, credit, now).await?;

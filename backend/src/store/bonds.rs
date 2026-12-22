@@ -187,27 +187,40 @@ pub async fn update_bond(
 
 /// The `AND received_at IS NULL` guard makes the write itself the
 /// already-received check: a second concurrent receive matches no row, so the
-/// caller's zero-rows conflict rolls back its credit in the same transaction.
-/// Returns the rows updated.
+/// caller's zero-rows conflict skips the credit and rolls back the
+/// transaction. The credit columns are stamped separately by
+/// `service::receipt` through [`set_bond_credit`]. Returns the rows updated.
 pub async fn mark_received(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
     received_at: &str,
-    credit: Option<Credit>,
     now: &str,
 ) -> Result<u64, StoreError> {
     Ok(sqlx::query(
-        "UPDATE bonds SET received_at = ?, credited_account_id = ?, credited_amount = ?, \
-         updated_at = ? WHERE id = ? AND received_at IS NULL",
+        "UPDATE bonds SET received_at = ?, updated_at = ? WHERE id = ? AND received_at IS NULL",
     )
     .bind(received_at)
-    .bind(credit.map(|c| c.account_id))
-    .bind(credit.map(|c| c.amount))
     .bind(now)
     .bind(id)
     .execute(&mut *conn)
     .await?
     .rows_affected())
+}
+
+/// Write (or clear) a bond's recorded principal credit, inside the caller's
+/// transaction.
+pub async fn set_bond_credit(
+    conn: &mut sqlx::SqliteConnection,
+    id: i64,
+    credit: Option<Credit>,
+) -> Result<(), StoreError> {
+    sqlx::query("UPDATE bonds SET credited_account_id = ?, credited_amount = ? WHERE id = ?")
+        .bind(credit.map(|c| c.account_id))
+        .bind(credit.map(|c| c.amount))
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 /// The stored principal credit of a bond, inside the caller's transaction.
@@ -554,14 +567,14 @@ mod tests {
         let id = seed_matured_bond(&pool).await;
 
         let mut tx = pool.begin().await.expect("tx");
-        let first = mark_received(&mut tx, id, "2026-12-01", None, NOW)
+        let first = mark_received(&mut tx, id, "2026-12-01", NOW)
             .await
             .expect("first");
         tx.commit().await.expect("commit");
         assert_eq!(first, 1);
 
         let mut tx = pool.begin().await.expect("tx");
-        let second = mark_received(&mut tx, id, "2026-12-02", None, NOW)
+        let second = mark_received(&mut tx, id, "2026-12-02", NOW)
             .await
             .expect("second");
         assert_eq!(second, 0);

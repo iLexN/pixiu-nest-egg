@@ -36,6 +36,7 @@ pub mod manual_assets;
 pub mod months;
 pub mod mpf;
 pub mod overview;
+pub mod receipt;
 pub mod settings;
 pub mod stocks;
 pub mod summary;

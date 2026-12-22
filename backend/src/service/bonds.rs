@@ -1,13 +1,13 @@
 use serde::Serialize;
 use sqlx::SqlitePool;
 
-use crate::calc::{BondInput, CouponInput, FieldError, validate_bond, validate_coupon};
+use crate::calc::{BondInput, CouponInput, validate_bond, validate_coupon};
 use crate::models::{
     Bond, BondCoupon, BondCouponPatch, BondPatch, BondStatus, Currency, NewBond, NewBondCoupon,
 };
 use crate::patch::{merge_num, merge_text};
 use crate::service::months::candidates;
-use crate::service::{ServiceError, cash_movement};
+use crate::service::{ServiceError, cash_movement, receipt};
 use crate::store::{StoreError, bonds, now_timestamp, today};
 
 /// 債券!B1: Σ principal over active bonds, over already-loaded rows.
@@ -137,23 +137,25 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
     }
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
-    let credit = cash_movement::credit(
-        &mut tx,
-        Currency::Hkd,
-        input.credit_amount,
-        input.bank_in.into(),
-        input.account_id,
-        &now,
-    )
-    .await?;
     // Zero rows means a concurrent receive won the race inside the
-    // transaction: the rollback undoes this one's credit.
-    if bonds::mark_received(&mut tx, id, &input.received_at, credit, &now).await? == 0 {
+    // transaction: no money has moved, and the rollback ends it.
+    if bonds::mark_received(&mut tx, id, &input.received_at, &now).await? == 0 {
         return Err(ServiceError::Conflict(format!(
             "bond {id} is already received"
         )));
     }
-    candidates::record(&mut tx, candidates::WriteCandidateKey::BondEnd(id)).await?;
+    receipt::receive(
+        &mut tx,
+        receipt::ReceiptKey::BondEnd(id),
+        input.credit_amount,
+        &receipt::BankInTarget {
+            currency: Currency::Hkd,
+            bank_in: input.bank_in.into(),
+            account_id: input.account_id,
+        },
+        &now,
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -224,8 +226,8 @@ pub async fn create_coupon(
 /// The coupon PATCH transition: load (`Err(NotFound)` while `id` names no
 /// coupon), merge the patch fields — a repointed `bond_id` must name an
 /// existing bond — validate, then one transaction: the row update plus the
-/// (`received_amount` before, after) pair driving credit vs reversal and the
-/// `coupon:<id>` month item. Returns the reloaded row.
+/// (`received_amount` before, after) pair handed to `receipt::settle`.
+/// Returns the reloaded row.
 pub async fn update_coupon(
     pool: &SqlitePool,
     id: i64,
@@ -251,28 +253,10 @@ pub async fn update_coupon(
     })
     .map_err(ServiceError::Validation)?;
 
-    // A received amount can't be edited in place: the credit and month item
-    // would keep describing the old amount. The correction path is clearing
-    // the receipt first, then re-receiving. A bit-identical resubmission is a
-    // no-op and stays legal — received coupons remain editable otherwise.
-    if let (Some(before), Some(after)) = (existing.received_amount, validated.received_amount) {
-        #[expect(
-            clippy::float_cmp,
-            reason = "validation rejects non-finite input; an exact resubmission is a no-op"
-        )]
-        if before != after {
-            return Err(ServiceError::Validation(vec![FieldError::new(
-                "received_amount",
-                "clear 實收利息 before correcting a received amount",
-            )]));
-        }
-    }
-
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
     // Zero rows means the receipt changed since `existing` was loaded — a
-    // concurrent receive or clearing; the rollback undoes any cash movement
-    // this transaction already made on the stale basis.
+    // concurrent receive or clearing; nothing has moved on the stale basis.
     if bonds::update_coupon(
         &mut tx,
         id,
@@ -290,33 +274,22 @@ pub async fn update_coupon(
         )));
     }
 
-    // 收訖: received_amount NULL → set banks the amount into the chosen or
-    // default HKD account and records the coupon:<id> month item; clearing it
-    // reverses the credit and retires the item in whichever month it sits.
-    // Some → Some is always the unchanged amount here: a change was rejected
-    // above, so no cash movement is due.
-    match (existing.received_amount, validated.received_amount) {
-        (None, Some(amount)) => {
-            let credit = cash_movement::credit(
-                &mut tx,
-                Currency::Hkd,
-                amount,
-                patch
-                    .bank_in
-                    .map_or(cash_movement::BankIn::Bank, cash_movement::BankIn::from),
-                patch.account_id,
-                &now,
-            )
-            .await?;
-            bonds::set_coupon_credit(&mut tx, id, credit).await?;
-            candidates::record(&mut tx, candidates::WriteCandidateKey::Coupon(id)).await?;
-        }
-        (Some(_), None) => {
-            candidates::unrecord(&mut tx, candidates::WriteCandidateKey::Coupon(id), &now).await?;
-            bonds::set_coupon_credit(&mut tx, id, None).await?;
-        }
-        (None, None) | (Some(_), Some(_)) => {}
-    }
+    // 收訖 banks into the chosen or default HKD account; clearing reverses it.
+    receipt::settle(
+        &mut tx,
+        receipt::ReceiptKey::Coupon(id),
+        existing.received_amount,
+        validated.received_amount,
+        &receipt::BankInTarget {
+            currency: Currency::Hkd,
+            bank_in: patch
+                .bank_in
+                .map_or(cash_movement::BankIn::Bank, cash_movement::BankIn::from),
+            account_id: patch.account_id,
+        },
+        &now,
+    )
+    .await?;
     tx.commit().await?;
 
     Ok(bonds::load_coupon(pool, id).await?)
@@ -710,58 +683,6 @@ mod tests {
         )
         .await
         .unwrap();
-    }
-
-    /// Editing the amount of a received coupon is rejected with a
-    /// `received_amount` validation error, and nothing — row, credit, or
-    /// month item — moves. Re-submitting the same amount, or editing other
-    /// fields while the amount stays, remains legal.
-    #[tokio::test]
-    async fn editing_the_amount_of_a_received_coupon_is_rejected() {
-        let pool = connect_memory().await.expect("memory db");
-        seed_month(&pool, "2099-10-01").await;
-        let hs = seed_bank(&pool, "HS", 0.0, IsDefault::Yes).await;
-        let bond_id = seed_bond(&pool, "silver bond", 100_000.0, "2100-01-15").await;
-        let coupon_id = seed_coupon(&pool, bond_id, "2099-10-15").await;
-        receive_coupon(&pool, bond_id, coupon_id, 1000.0).await;
-        let key = format!("coupon:{coupon_id}");
-
-        let err = update_coupon(
-            &pool,
-            coupon_id,
-            &BondCouponPatch {
-                received_amount: Some(Some(1200.0)),
-                ..Default::default()
-            },
-        )
-        .await
-        .expect_err("direct edit");
-        match err {
-            ServiceError::Validation(fields) => assert_eq!(fields[0].field, "received_amount"),
-            other => panic!("expected validation, got {other}"),
-        }
-        assert_eq!(account_amount(&pool, hs).await, 1000.0);
-        assert_eq!(key_rows(&pool, &key).await, (1, 0));
-        assert_eq!(
-            bonds::load_coupon(&pool, coupon_id)
-                .await
-                .unwrap()
-                .received_amount,
-            Some(1000.0)
-        );
-
-        update_coupon(
-            &pool,
-            coupon_id,
-            &BondCouponPatch {
-                received_amount: Some(Some(1000.0)),
-                note: Some(Some("corrected".to_string())),
-                ..Default::default()
-            },
-        )
-        .await
-        .expect("same amount is a no-op");
-        assert_eq!(account_amount(&pool, hs).await, 1000.0);
     }
 
     /// Deleting a received coupon reverses the recorded HKD credit and

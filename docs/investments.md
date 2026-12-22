@@ -57,8 +57,9 @@ BondsView (債券 → 總覽)
       → Σ active principal, active bonds with their coupon schedules,
         matured bonds for history, and the unpaid coupons ordered by pay date
   → 收訖 on an active bond's principal → POST /api/bonds/:id/receive
-      → UPDATE bonds SET received_at (+ credited_account_id/credited_amount
-        when 存入活期 is picked)
+      → UPDATE bonds SET received_at guarded by received_at IS NULL — 0 rows
+        answers 409 before any money moves; then service::receipt stamps
+        credited_account_id/credited_amount when 存入活期 is picked
       → UPDATE cash_accounts amount += credited — the chosen HKD bank
         account_id or the HKD default receipt account (不存入 sends
         bank_in: false)

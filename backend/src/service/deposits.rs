@@ -16,7 +16,7 @@ use crate::calc::{
 use crate::models::{Currency, Deposit, DepositPatch, NewDeposit};
 use crate::patch::{merge_num, merge_text};
 use crate::service::months::candidates;
-use crate::service::{ServiceError, cash_movement};
+use crate::service::{ServiceError, cash_movement, receipt};
 use crate::store::{StoreError, deposits, forecast, now_timestamp, today};
 
 /// The shared placement write, inside the caller's transaction: the row
@@ -193,24 +193,14 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
     );
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
-    let credit = cash_movement::credit(
-        &mut tx,
-        Currency::Hkd,
-        amount,
-        input.bank_in.into(),
-        input.account_id,
-        &now,
-    )
-    .await?;
     // Zero rows means a concurrent receive won the race inside the
-    // transaction: the rollback undoes this one's credit.
+    // transaction: no money has moved, and the rollback ends it.
     if deposits::mark_received(
         &mut tx,
         id,
         deposits::MarkReceived {
             received_at: &input.received_at,
             interest: input.interest,
-            credit,
             end_date: &end_date,
             note1: note1.as_deref(),
             now: &now,
@@ -223,7 +213,18 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
             "deposit {id} is already received"
         )));
     }
-    candidates::record(&mut tx, candidates::WriteCandidateKey::DepEnd(id)).await?;
+    receipt::receive(
+        &mut tx,
+        receipt::ReceiptKey::DepEnd(id),
+        amount,
+        &receipt::BankInTarget {
+            currency: Currency::Hkd,
+            bank_in: input.bank_in.into(),
+            account_id: input.account_id,
+        },
+        &now,
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }

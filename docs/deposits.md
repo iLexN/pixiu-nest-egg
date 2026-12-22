@@ -64,9 +64,10 @@ DepositsView (定期 → 總覽)
         the same unreceived deposits the list shows)
       → year tables for every end year present, plus the current year
   → 收訖 on an upcoming row → POST /api/deposits/:id/receive
-      → UPDATE deposits SET received_at (+ interest correction and
-        credited_account_id/credited_amount when 存入活期 is picked);
-        a 收訖日 earlier than the stored end_date — 提早贖回 — also
+      → UPDATE deposits SET received_at (+ interest correction) guarded by
+        received_at IS NULL — 0 rows answers 409 before any money moves;
+        then service::receipt stamps credited_account_id/credited_amount
+        when 存入活期 is picked; a 收訖日 earlier than the stored end_date — 提早贖回 — also
         shortens end_date to the 收訖日 and appends
         `提早贖回，原到期 <original end_date>` to note1 (the annotation
         alone when note1 was empty); a 收訖日 at or after end_date leaves

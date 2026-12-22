@@ -323,6 +323,16 @@ to their producer in `calc/`; stored rows, patch bodies, and domain enums
 stay in `models/`.
 _Avoid_: view model, DTO
 
+**Receipt module**: the write side of 收訖 for every credited receivable —
+定期 principal, 債券 principal, 票面息, 派息 — `service::receipt::{receive,
+clear, settle}` keyed by `ReceiptKey`. Inside the caller's transaction,
+after its guarded row write won, it owns credit → stamp
+(`credited_account_id`/`credited_amount`) → month item, the reverse order
+on clear, and the no-in-place-amount-edit rule. Domain services own only
+their merge, validation, and guarded write. 家人 deposits stay outside it
+(record-only).
+_Avoid_: receive flow, receipt handler
+
 ## Frontend structure
 
 **Page lifecycle**: the frontend counterpart of the Page read model — the
