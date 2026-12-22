@@ -185,16 +185,20 @@ pub async fn update_bond(
     Ok(())
 }
 
+/// The `AND received_at IS NULL` guard makes the write itself the
+/// already-received check: a second concurrent receive matches no row, so the
+/// caller's zero-rows conflict rolls back its credit in the same transaction.
+/// Returns the rows updated.
 pub async fn mark_received(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
     received_at: &str,
     credit: Option<Credit>,
     now: &str,
-) -> Result<(), StoreError> {
-    sqlx::query(
+) -> Result<u64, StoreError> {
+    Ok(sqlx::query(
         "UPDATE bonds SET received_at = ?, credited_account_id = ?, credited_amount = ?, \
-         updated_at = ? WHERE id = ?",
+         updated_at = ? WHERE id = ? AND received_at IS NULL",
     )
     .bind(received_at)
     .bind(credit.map(|c| c.account_id))
@@ -202,8 +206,8 @@ pub async fn mark_received(
     .bind(now)
     .bind(id)
     .execute(&mut *conn)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected())
 }
 
 /// The stored principal credit of a bond, inside the caller's transaction.
@@ -255,6 +259,11 @@ pub async fn delete_with_coupons(
         .rows_affected())
 }
 
+/// `expected_received` is the `received_amount` the caller based its
+/// credit/reversal decision on, matched with the NULL-safe `IS` — a row whose
+/// receipt changed since matches nothing, so the caller's zero-rows conflict
+/// rolls back the wrong cash movement in the same transaction. Returns the
+/// rows updated.
 pub async fn update_coupon(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
@@ -262,10 +271,12 @@ pub async fn update_coupon(
     validated: &ValidatedCoupon,
     note: &Option<String>,
     now: &str,
-) -> Result<(), StoreError> {
-    sqlx::query(
+    expected_received: Option<f64>,
+) -> Result<u64, StoreError> {
+    Ok(sqlx::query(
         "UPDATE bond_coupons SET bond_id = ?, pay_date = ?, fixing_date = ?, annual_rate = ?, \
-         per_10k = ?, received_amount = ?, note = ?, updated_at = ? WHERE id = ?",
+         per_10k = ?, received_amount = ?, note = ?, updated_at = ? WHERE id = ? \
+         AND received_amount IS ?",
     )
     .bind(bond_id)
     .bind(&validated.pay_date)
@@ -276,9 +287,10 @@ pub async fn update_coupon(
     .bind(note)
     .bind(now)
     .bind(id)
+    .bind(expected_received)
     .execute(&mut *conn)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected())
 }
 
 /// The stored receipt credit of a coupon, inside the caller's transaction.
@@ -523,4 +535,84 @@ pub async fn year_facts(pool: &SqlitePool) -> Result<Vec<BondYearFacts>, StoreEr
         }
     }
     Ok(facts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calc::{CouponInput, validate_coupon};
+    use crate::db::connect_memory;
+    use crate::test_support::seed_matured_bond;
+
+    const NOW: &str = "2026-12-22T00:00:00+08:00";
+
+    /// The receive guard is in the write itself: the first 收訖 updates one
+    /// row, a second concurrent one matches nothing.
+    #[tokio::test]
+    async fn a_second_mark_received_updates_no_row() {
+        let pool = connect_memory().await.expect("memory db");
+        let id = seed_matured_bond(&pool).await;
+
+        let mut tx = pool.begin().await.expect("tx");
+        let first = mark_received(&mut tx, id, "2026-12-01", None, NOW)
+            .await
+            .expect("first");
+        tx.commit().await.expect("commit");
+        assert_eq!(first, 1);
+
+        let mut tx = pool.begin().await.expect("tx");
+        let second = mark_received(&mut tx, id, "2026-12-02", None, NOW)
+            .await
+            .expect("second");
+        assert_eq!(second, 0);
+    }
+
+    /// The coupon row update is optimistic on the receipt the caller saw: a
+    /// stale basis matches no row, the current one updates.
+    #[tokio::test]
+    async fn update_coupon_matches_only_the_expected_receipt() {
+        let pool = connect_memory().await.expect("memory db");
+        let bond_id = seed_matured_bond(&pool).await;
+        let coupon_id: i64 = sqlx::query_scalar(
+            "INSERT INTO bond_coupons (bond_id, pay_date, created_at, updated_at) \
+             VALUES (?, '2026-12-15', '2026-01-01T00:00:00', '2026-01-01T00:00:00') RETURNING id",
+        )
+        .bind(bond_id)
+        .fetch_one(&pool)
+        .await
+        .expect("insert coupon");
+        let validated = validate_coupon(&CouponInput {
+            pay_date: "2026-12-15",
+            fixing_date: None,
+            annual_rate: None,
+            per_10k: None,
+            received_amount: Some(1000.0),
+        })
+        .expect("valid");
+        let note = None;
+
+        // The row is unreceived; a caller that saw it received matches nothing.
+        let mut tx = pool.begin().await.expect("tx");
+        let stale = update_coupon(
+            &mut tx,
+            coupon_id,
+            bond_id,
+            &validated,
+            &note,
+            NOW,
+            Some(500.0),
+        )
+        .await
+        .expect("stale");
+        tx.rollback().await.expect("rollback");
+        assert_eq!(stale, 0);
+
+        // The caller that saw it unreceived (NULL) updates the row.
+        let mut tx = pool.begin().await.expect("tx");
+        let current = update_coupon(&mut tx, coupon_id, bond_id, &validated, &note, NOW, None)
+            .await
+            .expect("current");
+        tx.commit().await.expect("commit");
+        assert_eq!(current, 1);
+    }
 }

@@ -814,3 +814,173 @@ async fn editing_the_amount_of_a_received_receipt_is_rejected() {
     );
     approx(&account_amount(&pool, hs_id).await.into(), 1500.0);
 }
+
+// --- sign validation + race-guard surface tests (2026-12-22-audit-hardening) ---
+
+#[tokio::test]
+async fn deposit_receive_rejects_negative_interest_and_writes_nothing() {
+    let (app, pool) = app_with_pool().await;
+    let asset_id = seed_cash(&pool, "渣打", 1000.0).await;
+    send(
+        &app,
+        "PATCH",
+        "/api/months/2099-10",
+        Some(json!({ "start_cash": 5000 })),
+    )
+    .await;
+    let deposit = create_deposit(
+        &app,
+        json!({ "label": "SC-9632", "bank": "SC", "principal": 110_000,
+                "interest": 993, "end_date": "2099-10-12" }),
+    )
+    .await;
+    let id = deposit["id"].as_i64().expect("id");
+
+    // A sign slip would subtract 993 from the account instead of adding —
+    // the request must fail before anything moves.
+    let (status, body) = send(
+        &app,
+        "POST",
+        &format!("/api/deposits/{id}/receive"),
+        Some(json!({ "account_id": asset_id, "received_at": "2099-10-12", "interest": -993.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body = {body}");
+
+    approx(&account_amount(&pool, asset_id).await.into(), 1000.0);
+    let (_, stored) = send(&app, "GET", "/api/deposits?status=active", None).await;
+    assert!(stored.as_array().expect("deposits")[0]["received_at"].is_null());
+    let (_, detail) = send(&app, "GET", "/api/months/2099-10", None).await;
+    assert!(
+        detail["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|i| i["auto_key"] != format!("dep-end:{id}"))
+    );
+}
+
+#[tokio::test]
+async fn bond_receive_rejects_a_negative_credit_amount_and_writes_nothing() {
+    let (app, pool) = app_with_pool().await;
+    let asset_id = seed_cash(&pool, "HS", 500.0).await;
+    send(
+        &app,
+        "PATCH",
+        "/api/months/2099-12",
+        Some(json!({ "start_cash": 5000 })),
+    )
+    .await;
+    let (status, bond) = send(
+        &app,
+        "POST",
+        "/api/bonds",
+        Some(json!({ "label": "silver bond", "principal": 100_000,
+                     "maturity_date": "2099-12-23" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {bond}");
+    let id = bond["id"].as_i64().expect("id");
+
+    // The typo case from the audit: -99500 would drain the account.
+    let (status, body) = send(
+        &app,
+        "POST",
+        &format!("/api/bonds/{id}/receive"),
+        Some(json!({ "account_id": asset_id, "received_at": "2099-12-23",
+                     "credit_amount": -99_500.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body = {body}");
+
+    approx(&account_amount(&pool, asset_id).await.into(), 500.0);
+    let (_, stored) = send(&app, "GET", &format!("/api/bonds/{id}"), None).await;
+    assert!(stored["received_at"].is_null());
+    let (_, detail) = send(&app, "GET", "/api/months/2099-12", None).await;
+    assert!(
+        detail["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|i| i["auto_key"] != format!("bond-end:{id}"))
+    );
+}
+
+#[tokio::test]
+async fn deposit_re_receive_conflicts_without_moving_money() {
+    let (app, pool) = app_with_pool().await;
+    let asset_id = seed_cash(&pool, "渣打", 1000.0).await;
+    send(
+        &app,
+        "PATCH",
+        "/api/months/2099-10",
+        Some(json!({ "start_cash": 5000 })),
+    )
+    .await;
+    let deposit = create_deposit(
+        &app,
+        json!({ "label": "SC-9632", "bank": "SC", "principal": 110_000,
+                "interest": 993, "end_date": "2099-10-12" }),
+    )
+    .await;
+    let id = deposit["id"].as_i64().expect("id");
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        &format!("/api/deposits/{id}/receive"),
+        Some(json!({ "account_id": asset_id, "received_at": "2099-10-12" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {body}");
+    approx(&account_amount(&pool, asset_id).await.into(), 111_993.0);
+
+    let (status, _) = send(
+        &app,
+        "POST",
+        &format!("/api/deposits/{id}/receive"),
+        Some(json!({ "account_id": asset_id, "received_at": "2099-10-12" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // The rejected retry moves nothing: the account keeps the single credit.
+    approx(&account_amount(&pool, asset_id).await.into(), 111_993.0);
+}
+
+#[tokio::test]
+async fn dividend_receive_resubmission_credits_nothing_twice() {
+    let (app, pool) = app_with_pool().await;
+    let hs_id = seed_cash(&pool, "HS", 100.0).await;
+    send(
+        &app,
+        "PATCH",
+        "/api/months/2099-11",
+        Some(json!({ "start_cash": 1.0 })),
+    )
+    .await;
+    let stock = create_stock(&app, "HK", "中國銀行", None).await;
+    create_buy(&app, stock, "2099-10-01", 1000.0, 5000.0).await;
+    let (status, div) = send(
+        &app,
+        "POST",
+        "/api/dividends",
+        Some(json!({ "market": "HK", "code": "中國銀行",
+                     "pay_date": "2099-11-05", "estimated_amount": 480.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {div}");
+    let div_id = div["id"].as_i64().expect("div id");
+
+    for _ in 0..2 {
+        let (status, body) = send(
+            &app,
+            "PATCH",
+            &format!("/api/dividends/{div_id}"),
+            Some(json!({ "received_amount": 500.0, "account_id": hs_id })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "body = {body}");
+    }
+    // A bit-identical resubmission is a legal no-op: one credit, not two.
+    approx(&account_amount(&pool, hs_id).await.into(), 600.0);
+}

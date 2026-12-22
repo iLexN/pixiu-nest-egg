@@ -84,6 +84,22 @@ fn trimmed(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// A manually entered 現價: negative is rejected — it would subtract from
+/// every market-value total. Zero stays legal and follows the no-現價
+/// exclusion. Only the incoming input is checked, never the merged state, so
+/// a stock carrying a legacy bad price stays editable otherwise.
+fn validate_manual_price(price: Option<f64>) -> Result<(), ServiceError> {
+    if let Some(price) = price
+        && (!price.is_finite() || price < 0.0)
+    {
+        return Err(ServiceError::Validation(vec![FieldError::new(
+            "manual_price",
+            "現價 must not be negative",
+        )]));
+    }
+    Ok(())
+}
+
 /// Create a stock: trim and validate 股票代碼, enforce per-market uniqueness,
 /// stamp `price_updated_at` when a 現價 comes with it, take the next
 /// `sort_order`, then record the market's totals post-commit.
@@ -105,6 +121,7 @@ pub async fn create(pool: &SqlitePool, body: &NewStock) -> Result<Stock, Service
             body.market.as_str()
         )));
     }
+    validate_manual_price(body.manual_price)?;
 
     let price_updated_at = body.manual_price.map(|_| now_timestamp());
     let sort_order = store::next_sort_order(pool, body.market).await?;
@@ -191,6 +208,8 @@ pub async fn update(pool: &SqlitePool, id: i64, patch: &StockPatch) -> Result<St
         }
         None => existing.code.clone(),
     };
+
+    validate_manual_price(patch.manual_price.flatten())?;
 
     // Touch the price timestamp only when the price field is supplied; `null`
     // clears both the price and its timestamp.
@@ -361,6 +380,63 @@ mod tests {
             .await
             .expect("created");
         assert_eq!(unpriced.price_updated_at, None);
+    }
+
+    #[tokio::test]
+    async fn create_and_update_reject_a_negative_price() {
+        let pool = connect_memory().await.expect("memory db");
+
+        let err = create(
+            &pool,
+            &NewStock {
+                manual_price: Some(-1.0),
+                ..new_stock(Market::Us, "VOO")
+            },
+        )
+        .await
+        .expect_err("negative create");
+        assert_validation(&err, "manual_price");
+        assert!(
+            store::find_by_code(&pool, Market::Us, "VOO")
+                .await
+                .expect("lookup")
+                .is_none()
+        );
+
+        let id = create(&pool, &new_stock(Market::Us, "QQQ"))
+            .await
+            .expect("created")
+            .id;
+        let err = update(
+            &pool,
+            id,
+            &StockPatch {
+                manual_price: Some(Some(-140.0)),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("negative update");
+        assert_validation(&err, "manual_price");
+        assert_eq!(
+            store::load_one(&pool, id)
+                .await
+                .expect("stored")
+                .manual_price,
+            None
+        );
+
+        // Zero stays legal: it follows the no-現價 exclusion from totals.
+        update(
+            &pool,
+            id,
+            &StockPatch {
+                manual_price: Some(Some(0.0)),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("zero is legal");
     }
 
     #[tokio::test]

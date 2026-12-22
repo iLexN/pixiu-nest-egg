@@ -245,14 +245,19 @@ pub struct MarkReceived<'a> {
     pub now: &'a str,
 }
 
+/// The `AND received_at IS NULL` guard makes the write itself the
+/// already-received check: a second concurrent receive matches no row, so the
+/// caller's zero-rows conflict rolls back its credit in the same transaction.
+/// Returns the rows updated.
 pub async fn mark_received(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
     input: MarkReceived<'_>,
-) -> Result<(), StoreError> {
-    sqlx::query(
+) -> Result<u64, StoreError> {
+    Ok(sqlx::query(
         "UPDATE deposits SET received_at = ?, interest = ?, credited_account_id = ?, \
-         credited_amount = ?, end_date = ?, note1 = ?, updated_at = ? WHERE id = ?",
+         credited_amount = ?, end_date = ?, note1 = ?, updated_at = ? WHERE id = ? \
+         AND received_at IS NULL",
     )
     .bind(input.received_at)
     .bind(input.interest)
@@ -263,8 +268,8 @@ pub async fn mark_received(
     .bind(input.now)
     .bind(id)
     .execute(&mut *conn)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected())
 }
 
 pub async fn load_one(pool: &SqlitePool, id: i64) -> Result<Deposit, StoreError> {
@@ -424,4 +429,45 @@ pub async fn next_sort_order_tx(conn: &mut sqlx::SqliteConnection) -> Result<i64
             .fetch_one(&mut *conn)
             .await?,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::connect_memory;
+    use crate::test_support::seed_matured_deposit;
+
+    const NOW: &str = "2026-12-22T00:00:00+08:00";
+
+    fn input<'a>(received_at: &'a str, end_date: &'a str, now: &'a str) -> MarkReceived<'a> {
+        MarkReceived {
+            received_at,
+            interest: Some(993.0),
+            credit: None,
+            end_date,
+            note1: None,
+            now,
+        }
+    }
+
+    /// The receive guard is in the write itself: the first 收訖 updates one
+    /// row, a second concurrent one matches nothing.
+    #[tokio::test]
+    async fn a_second_mark_received_updates_no_row() {
+        let pool = connect_memory().await.expect("memory db");
+        let id = seed_matured_deposit(&pool).await;
+
+        let mut tx = pool.begin().await.expect("tx");
+        let first = mark_received(&mut tx, id, input("2026-12-01", "2020-01-01", NOW))
+            .await
+            .expect("first");
+        tx.commit().await.expect("commit");
+        assert_eq!(first, 1);
+
+        let mut tx = pool.begin().await.expect("tx");
+        let second = mark_received(&mut tx, id, input("2026-12-02", "2020-01-01", NOW))
+            .await
+            .expect("second");
+        assert_eq!(second, 0);
+    }
 }

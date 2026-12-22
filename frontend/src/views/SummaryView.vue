@@ -330,7 +330,6 @@ watch(() => props.market, resetAndLoad)
               <EditableAmountCell
                 :value="stock.current_price"
                 label="現價"
-                allow-negative
                 :run="run"
                 :on-save="(amount) => api.updateStock(stock.id, { manual_price: amount })"
               >

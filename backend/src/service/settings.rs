@@ -175,13 +175,15 @@ pub async fn update(
         }),
         ..Default::default()
     };
-    let mut conn = pool.acquire().await?;
-    settings_patch.apply(&mut conn).await?;
-    drop(conn);
+    // One transaction: a patch carries several keys, and a failure midway
+    // must not leave half a section stored.
+    let mut tx = pool.begin().await.map_err(StoreError::from)?;
+    settings_patch.apply(&mut tx).await?;
     if let Some(rate) = patch.pool_rate {
         let year = patch.pool_rate_year.unwrap_or_else(|| today().year());
-        months::set_pool_rate(pool, year, rate).await?;
+        months::set_pool_rate(&mut *tx, year, rate).await?;
     }
+    tx.commit().await?;
     get(pool).await.map_err(ServiceError::from)
 }
 

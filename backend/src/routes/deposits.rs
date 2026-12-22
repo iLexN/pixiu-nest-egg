@@ -3,7 +3,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 
-use super::{AppState, finite_or, parse_order, parse_received_at, parse_status};
+use super::{AppState, non_negative_or, parse_order, parse_received_at, parse_status};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{Deposit, DepositPatch, NewDeposit};
 use crate::store::{ReceivedFilter, deposits as store};
@@ -150,7 +150,7 @@ pub async fn receive(
 ) -> Result<Json<Deposit>, ApiError> {
     let existing = store::load_one(&state.pool, id).await?;
     let received_at = parse_received_at(body.received_at.as_deref())?;
-    let interest = finite_or("interest", body.interest, existing.interest)?;
+    let interest = non_negative_or("interest", body.interest, existing.interest)?;
     crate::service::deposits::receive(
         &state.pool,
         id,

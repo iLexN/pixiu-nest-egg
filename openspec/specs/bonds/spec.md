@@ -258,6 +258,20 @@ The receipt SHALL credit an amount, defaulting to `principal`, under the cash-ac
 - **WHEN** the user 收訖's a matured bond with `不存入` selected (`bank_in` false)
 - **THEN** only `received_at` and the `bond-end` item are recorded — no cash account changes
 
+### Requirement: Bond receive credit amount validation
+
+`POST /api/bonds/:id/receive` SHALL reject a negative `credit_amount` with a validation error naming `credit_amount`, and nothing SHALL change — the bond stays unreceived, no cash account moves, and no month item is recorded.
+
+#### Scenario: Negative credited amount rejected
+
+- **WHEN** the user 收訖's a bond supplying `credit_amount` `-99500`
+- **THEN** the request is rejected with a validation error naming `credit_amount`, the bond stays unreceived, and no cash account or month item changes
+
+#### Scenario: Zero credited amount accepted
+
+- **WHEN** the user 收訖's a bond supplying `credit_amount` `0`
+- **THEN** the receipt applies: the bond is stored received and the cash account is unchanged
+
 ### Requirement: Bond receipt finality and matured display
 
 Re-receiving SHALL return 409. Receipt SHALL NOT be reversible. The matured-bonds section SHALL list only 收訖'd bonds, each showing its 收訖日.

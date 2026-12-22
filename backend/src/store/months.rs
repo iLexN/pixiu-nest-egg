@@ -135,12 +135,12 @@ pub(crate) async fn pool_rates(pool: &SqlitePool) -> Result<BTreeMap<i32, f64>, 
     Ok(rates)
 }
 
-/// Store (or clear, on `None`) the rate for one year.
-pub async fn set_pool_rate(
-    pool: &SqlitePool,
-    year: i32,
-    rate: Option<f64>,
-) -> Result<(), StoreError> {
+/// Store (or clear, on `None`) the rate for one year. The executor shape lets
+/// the settings patch compose it into one transaction with the meta keys.
+pub async fn set_pool_rate<'e, E>(exec: E, year: i32, rate: Option<f64>) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
     match rate {
         Some(rate) => {
             sqlx::query(
@@ -149,13 +149,13 @@ pub async fn set_pool_rate(
             )
             .bind(year)
             .bind(rate)
-            .execute(pool)
+            .execute(exec)
             .await?;
         }
         None => {
             sqlx::query("DELETE FROM pool_rates WHERE year = ?")
                 .bind(year)
-                .execute(pool)
+                .execute(exec)
                 .await?;
         }
     }

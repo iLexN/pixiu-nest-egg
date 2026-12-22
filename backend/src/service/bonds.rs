@@ -146,7 +146,13 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
         &now,
     )
     .await?;
-    bonds::mark_received(&mut tx, id, &input.received_at, credit, &now).await?;
+    // Zero rows means a concurrent receive won the race inside the
+    // transaction: the rollback undoes this one's credit.
+    if bonds::mark_received(&mut tx, id, &input.received_at, credit, &now).await? == 0 {
+        return Err(ServiceError::Conflict(format!(
+            "bond {id} is already received"
+        )));
+    }
     candidates::record(&mut tx, candidates::WriteCandidateKey::BondEnd(id)).await?;
     tx.commit().await?;
     Ok(())
@@ -264,7 +270,25 @@ pub async fn update_coupon(
 
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
-    bonds::update_coupon(&mut tx, id, bond_id, &validated, &note, &now).await?;
+    // Zero rows means the receipt changed since `existing` was loaded — a
+    // concurrent receive or clearing; the rollback undoes any cash movement
+    // this transaction already made on the stale basis.
+    if bonds::update_coupon(
+        &mut tx,
+        id,
+        bond_id,
+        &validated,
+        &note,
+        &now,
+        existing.received_amount,
+    )
+    .await?
+        == 0
+    {
+        return Err(ServiceError::Conflict(format!(
+            "coupon {id} receipt changed; retry"
+        )));
+    }
 
     // 收訖: received_amount NULL → set banks the amount into the chosen or
     // default HKD account and records the coupon:<id> month item; clearing it

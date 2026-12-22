@@ -202,7 +202,9 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
         &now,
     )
     .await?;
-    deposits::mark_received(
+    // Zero rows means a concurrent receive won the race inside the
+    // transaction: the rollback undoes this one's credit.
+    if deposits::mark_received(
         &mut tx,
         id,
         deposits::MarkReceived {
@@ -214,7 +216,13 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
             now: &now,
         },
     )
-    .await?;
+    .await?
+        == 0
+    {
+        return Err(ServiceError::Conflict(format!(
+            "deposit {id} is already received"
+        )));
+    }
     candidates::record(&mut tx, candidates::WriteCandidateKey::DepEnd(id)).await?;
     tx.commit().await?;
     Ok(())

@@ -98,10 +98,9 @@ where
     if market == Market::Us {
         pace(&mut first).await;
         match fetch(FX_SYMBOL.to_string()).await {
-            Ok(rate) => {
-                crate::store::fx::set(pool, Currency::Usd, rate, &now_timestamp()).await?;
-                fx = Some(rate);
-            }
+            // The rate is fetched with the prices but stored inside the batch
+            // transaction below: rate and prices commit or roll back together.
+            Ok(rate) => fx = Some(rate),
             Err(reason) => failed.push(InvalidPriceEntry {
                 symbol: Some(FX_SYMBOL.to_string()),
                 price: None,
@@ -114,6 +113,9 @@ where
     let mut updated_ids = HashSet::new();
     let mut updated = Vec::new();
     let mut transaction = pool.begin().await?;
+    if let Some(rate) = fx {
+        crate::store::fx::set(&mut *transaction, Currency::Usd, rate, &now).await?;
+    }
     for (stock, symbol, price) in &priced {
         crate::store::stocks::set_price(&mut transaction, *price, &now, stock.id).await?;
         updated_ids.insert(stock.id);

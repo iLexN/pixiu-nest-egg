@@ -196,6 +196,11 @@ pub async fn insert_dividend(
     Ok(id)
 }
 
+/// `expected_received` is the `received_amount` the caller based its
+/// credit/reversal decision on, matched with the NULL-safe `IS` — a row whose
+/// receipt changed since matches nothing, so the caller's zero-rows conflict
+/// rolls back the wrong cash movement in the same transaction. Returns the
+/// rows updated.
 pub async fn update_dividend(
     conn: &mut sqlx::SqliteConnection,
     id: i64,
@@ -203,11 +208,13 @@ pub async fn update_dividend(
     validated: &ValidatedDividend,
     note: Option<String>,
     now: &str,
-) -> Result<(), StoreError> {
-    sqlx::query(
+    expected_received: Option<f64>,
+) -> Result<u64, StoreError> {
+    Ok(sqlx::query(
         "UPDATE dividends SET stock_id = ?, pay_date = ?, per_share = ?, shares_held = ?, \
          buy_cost = ?, estimated_amount = ?, received_amount = ?, \
-         received_price = ?, withholding_tax = ?, note = ?, updated_at = ? WHERE id = ?",
+         received_price = ?, withholding_tax = ?, note = ?, updated_at = ? WHERE id = ? \
+         AND received_amount IS ?",
     )
     .bind(stock_id)
     .bind(&validated.pay_date)
@@ -221,9 +228,10 @@ pub async fn update_dividend(
     .bind(note)
     .bind(now)
     .bind(id)
+    .bind(expected_received)
     .execute(&mut *conn)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected())
 }
 
 /// The stored receipt credit of a dividend, inside the caller's transaction.
@@ -377,4 +385,56 @@ pub async fn suggestion_receipt(
         .fetch_optional(&mut *conn)
         .await?;
     row.as_ref().map(row_to_dividend_receipt).transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calc::{DividendInput, validate_dividend};
+    use crate::db::connect_memory;
+    use crate::test_support::seed_stock;
+
+    const NOW: &str = "2026-12-22T00:00:00+08:00";
+
+    /// The row update is optimistic on the receipt the caller saw: a stale
+    /// basis matches no row, the current one updates.
+    #[tokio::test]
+    async fn update_dividend_matches_only_the_expected_receipt() {
+        let pool = connect_memory().await.expect("memory db");
+        let stock_id = seed_stock(&pool, "HK", "0005").await;
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO dividends (stock_id, pay_date, created_at, updated_at) \
+             VALUES (?, '2026-12-15', '2026-01-01T00:00:00', '2026-01-01T00:00:00') RETURNING id",
+        )
+        .bind(stock_id)
+        .fetch_one(&pool)
+        .await
+        .expect("insert dividend");
+        let validated = validate_dividend(&DividendInput {
+            pay_date: "2026-12-15",
+            per_share: None,
+            shares_held: None,
+            buy_cost: None,
+            estimated_amount: None,
+            received_amount: Some(1000.0),
+            received_price: None,
+            withholding_tax: None,
+            gross_amount: None,
+        })
+        .expect("valid");
+
+        let mut tx = pool.begin().await.expect("tx");
+        let stale = update_dividend(&mut tx, id, stock_id, &validated, None, NOW, Some(500.0))
+            .await
+            .expect("stale");
+        tx.rollback().await.expect("rollback");
+        assert_eq!(stale, 0);
+
+        let mut tx = pool.begin().await.expect("tx");
+        let current = update_dividend(&mut tx, id, stock_id, &validated, None, NOW, None)
+            .await
+            .expect("current");
+        tx.commit().await.expect("commit");
+        assert_eq!(current, 1);
+    }
 }

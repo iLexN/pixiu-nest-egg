@@ -1,4 +1,4 @@
-use super::{AppState, finite_or, parse_order, parse_received_at, parse_status};
+use super::{AppState, non_negative_or, parse_order, parse_received_at, parse_status};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{Bond, BondCoupon, BondCouponPatch, BondPatch, NewBond, NewBondCoupon};
 use crate::store::{ReceivedFilter, bonds as store};
@@ -122,7 +122,7 @@ pub async fn receive(
 ) -> Result<Json<Bond>, ApiError> {
     let existing = store::load_bond(&state.pool, id).await?;
     let received_at = parse_received_at(body.received_at.as_deref())?;
-    let credit_amount = finite_or("credit_amount", body.credit_amount, existing.principal)?;
+    let credit_amount = non_negative_or("credit_amount", body.credit_amount, existing.principal)?;
     crate::service::bonds::receive(
         &state.pool,
         id,

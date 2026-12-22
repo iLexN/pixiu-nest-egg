@@ -195,6 +195,25 @@ pub fn finite_or<T: From<f64>>(field: &str, value: Option<f64>, default: T) -> R
     }
 }
 
+/// `finite_or` plus the sign check every money-in input shares: a negative
+/// receipt amount would subtract from the cash account instead of adding.
+pub fn non_negative_or<T: From<f64>>(
+    field: &str,
+    value: Option<f64>,
+    default: T,
+) -> Result<T, ApiError> {
+    if let Some(value) = value
+        && value.is_finite()
+        && value < 0.0
+    {
+        return Err(ApiError::field(
+            field,
+            format!("{field} must not be negative"),
+        ));
+    }
+    finite_or(field, value, default)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -130,6 +130,10 @@ pub async fn create(pool: &SqlitePool, body: &NewDividend) -> Result<Dividend, S
 /// transaction — the row update plus the (`received_amount` before, after)
 /// pair driving credit vs reversal and the `div:<id>` month item.
 /// `Err(NotFound)` while `id` names no dividend. Returns the reloaded row.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one merge/validate/transition sequence; splitting it would scatter the receipt logic"
+)]
 pub async fn update(
     pool: &SqlitePool,
     id: i64,
@@ -220,7 +224,25 @@ pub async fn update(
 
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
-    dividends::update_dividend(&mut tx, id, stock_id, &validated, note, &now).await?;
+    // Zero rows means the receipt changed since `existing` was loaded — a
+    // concurrent receive or clearing; the rollback undoes any cash movement
+    // this transaction already made on the stale basis.
+    if dividends::update_dividend(
+        &mut tx,
+        id,
+        stock_id,
+        &validated,
+        note,
+        &now,
+        existing.received_amount,
+    )
+    .await?
+        == 0
+    {
+        return Err(ServiceError::Conflict(format!(
+            "dividend {id} receipt changed; retry"
+        )));
+    }
 
     // 收訖: received_amount NULL → set banks the amount (HK → the chosen or
     // default HKD account; US → the chosen or default USD/IBKR account) and

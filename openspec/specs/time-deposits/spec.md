@@ -238,6 +238,15 @@ The 收訖 form SHALL show a `提早贖回：到期日將改為收訖日` hint w
 - **WHEN** the user enters a 收訖日 earlier than the deposit's `end_date` in the 收訖 form
 - **THEN** the form shows `提早贖回：到期日將改為收訖日`, and hides it once the date is moved to `end_date` or later
 
+### Requirement: Deposit receive interest validation
+
+`POST /api/deposits/:id/receive` SHALL reject a negative corrected `interest` with a validation error naming `interest`, and nothing SHALL change — the deposit stays unreceived, no cash account moves, and no month item is recorded.
+
+#### Scenario: Negative corrected interest rejected
+
+- **WHEN** the user 收訖's a deposit entering 實收利息 `-993`
+- **THEN** the request is rejected with a validation error naming `interest`, the deposit stays unreceived, and no cash account or month item changes
+
 ### Requirement: Deposit receipt month item and finality
 
 The receive endpoint also records the month's `dep-end:<id>` `adjustment` item for that amount, labelled with the deposit's label or `定期` when it has none. Re-receiving SHALL return 409. Receipt SHALL NOT be reversible: there is no unreceive endpoint or action.

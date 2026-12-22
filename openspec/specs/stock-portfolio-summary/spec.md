@@ -47,6 +47,20 @@ The system SHALL let the user store a 現價 per stock, together with an optiona
 - **WHEN** a stock has no 現價
 - **THEN** its 當前總市值, 未實現金額 and 未實現報酬率 are reported as empty rather than zero, and market totals state that they exclude that stock
 
+### Requirement: 現價 input validation
+
+A manually entered 現價 SHALL be rejected with a validation error when negative, on both stock creation and update; nothing SHALL be stored. Zero SHALL remain accepted and follows the no-現價 exclusion from market-value totals. PE, EPS, high52 and low52 stay sign-free — negative earnings are legitimate.
+
+#### Scenario: Negative price rejected on update
+
+- **WHEN** the user enters 現價 `-140` for `匯豐`
+- **THEN** the request is rejected with a validation error and the stored price is unchanged
+
+#### Scenario: Negative price rejected on create
+
+- **WHEN** the user creates a stock with 現價 `-1`
+- **THEN** the request is rejected with a validation error and no stock is stored
+
 ### Requirement: Unrealized position value
 For each stock holding shares the system SHALL report 當前總市值 as `現價 × shares held`, 未實現金額 as `當前總市值 − 總買入成本`, and 未實現報酬率 as `未實現金額 ÷ 總買入成本`. When holdings are 0 or 總買入成本 is 0, the derived figures SHALL be reported as empty.
 
