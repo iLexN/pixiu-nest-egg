@@ -4,7 +4,7 @@
 
 use sqlx::SqlitePool;
 
-use crate::calc::FieldError;
+use crate::calc::{FieldError, canonical_date};
 use crate::models::{Currency, IbkrTransfer, NewIbkrTransfer};
 use crate::service::months::candidates;
 use crate::service::{ServiceError, cash_movement};
@@ -26,22 +26,17 @@ pub async fn create_transfer(
             "amount must be a positive number",
         ));
     }
-    let transfer_date = body.transfer_date.as_deref().map_or_else(today, |date| {
-        match chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") {
-            Ok(date) if date > today() => {
-                errors.push(FieldError::new(
-                    "transfer_date",
-                    "date must not be after today",
-                ));
-                today()
-            }
-            Ok(date) => date,
-            Err(_) => {
-                errors.push(FieldError::new("transfer_date", "date must be YYYY-MM-DD"));
-                today()
-            }
+    let mut transfer_date = today();
+    if let Some(date) = body.transfer_date.as_deref() {
+        match canonical_date(date) {
+            Some(parsed) if parsed > today() => errors.push(FieldError::new(
+                "transfer_date",
+                "date must not be after today",
+            )),
+            Some(parsed) => transfer_date = parsed,
+            None => errors.push(FieldError::new("transfer_date", "date must be YYYY-MM-DD")),
         }
-    });
+    }
     if !errors.is_empty() {
         return Err(ServiceError::Validation(errors));
     }

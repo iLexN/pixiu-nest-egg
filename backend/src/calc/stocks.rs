@@ -1,4 +1,4 @@
-use super::{FieldError, TOLERANCE, has_note};
+use super::{FieldError, TOLERANCE, canonical_date, has_note};
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -65,7 +65,7 @@ pub fn validate_trade(input: &TradeInput<'_>) -> Result<ValidatedTrade, Vec<Fiel
         ));
     }
 
-    if chrono::NaiveDate::parse_from_str(input.trade_date, "%Y-%m-%d").is_err() {
+    if canonical_date(input.trade_date).is_none() {
         errors.push(FieldError::new(
             "trade_date",
             "日期 must be a calendar date in YYYY-MM-DD form",

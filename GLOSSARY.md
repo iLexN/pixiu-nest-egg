@@ -258,6 +258,12 @@ target/remain/growth derived from income, 月薪增幅, and running averages.
 
 **目標 (goals)**: the milestone cards — formula footnotes and reached flags.
 
+**預測日期 (goal ETA)**: a goal row's backend-calculated date (`eta`) —
+today + round(365 × years) days; distinct from the separate 預測 cash-flow grid.
+
+**目標日期 (target date)**: a goal row's user-entered fixed deadline
+(`target_date`), stored in settings and echoed independently of derived figures.
+
 **策略 (liquidity tiers)**: the 短期可取回 / 長期可取回 breakdown — manual
 assets placed by their `liquidity` field.
 _Avoid_: strategy

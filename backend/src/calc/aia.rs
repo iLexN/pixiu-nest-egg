@@ -1,4 +1,4 @@
-use super::FieldError;
+use super::{FieldError, canonical_date};
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -66,7 +66,7 @@ pub fn validate_aia_policy(
         ));
     }
     if let Some(next_pay_date) = input.next_pay_date
-        && chrono::NaiveDate::parse_from_str(next_pay_date, "%Y-%m-%d").is_err()
+        && canonical_date(next_pay_date).is_none()
     {
         errors.push(FieldError::new(
             "next_pay_date",
@@ -244,7 +244,7 @@ pub struct ValidatedAiaEvent {
 pub fn validate_aia_event(input: &AiaEventInput<'_>) -> Result<ValidatedAiaEvent, Vec<FieldError>> {
     let mut errors = Vec::new();
 
-    if chrono::NaiveDate::parse_from_str(input.event_date, "%Y-%m-%d").is_err() {
+    if canonical_date(input.event_date).is_none() {
         errors.push(FieldError::new(
             "event_date",
             "event date must be a calendar date in YYYY-MM-DD form",
@@ -257,7 +257,7 @@ pub fn validate_aia_event(input: &AiaEventInput<'_>) -> Result<ValidatedAiaEvent
         ));
     }
     if let Some(next_pay_date) = input.next_pay_date
-        && chrono::NaiveDate::parse_from_str(next_pay_date, "%Y-%m-%d").is_err()
+        && canonical_date(next_pay_date).is_none()
     {
         errors.push(FieldError::new(
             "next_pay_date",

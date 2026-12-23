@@ -1,4 +1,4 @@
-use super::{FieldError, TradeFacts};
+use super::{FieldError, TradeFacts, canonical_date};
 
 use chrono::Datelike;
 use serde::Serialize;
@@ -48,7 +48,7 @@ pub fn net_from_gross(gross: f64, tax: Option<f64>) -> f64 {
 pub fn validate_dividend(input: &DividendInput<'_>) -> Result<ValidatedDividend, Vec<FieldError>> {
     let mut errors = Vec::new();
 
-    if chrono::NaiveDate::parse_from_str(input.pay_date, "%Y-%m-%d").is_err() {
+    if canonical_date(input.pay_date).is_none() {
         errors.push(FieldError::new(
             "pay_date",
             "派息日 must be a calendar date in YYYY-MM-DD form",

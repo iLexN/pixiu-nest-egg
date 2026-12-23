@@ -1378,20 +1378,28 @@ export interface components {
              *     ratio (the sheet's `0.7`); the effective value.
              */
             final_replacement: number;
+            final_target_date: string | null;
             /**
              * Format: double
              * @description `overview.goal1_amount`/`overview.goal2_amount` — the 1st/2nd 目標
              *     milestone targets (Overview!K12/K18); `null` while unset.
              */
             goal1_amount: number | null;
+            /**
+             * @description `goals.*_target_date` — the four fixed goal deadlines, `YYYY-MM-DD`;
+             *     `null` while unset.
+             */
+            goal1_target_date: string | null;
             /** Format: double */
             goal2_amount: number | null;
+            goal2_target_date: string | null;
             /**
              * Format: double
              * @description `overview.goal3_inflation`/`overview.goal3_years` — the 3rd target's
              *     constants (the sheet's `1.07` and `25+5`); the effective values.
              */
             goal3_inflation: number;
+            goal3_target_date: string | null;
             /** Format: double */
             goal3_years: number;
             /** Format: double */
@@ -1454,18 +1462,23 @@ export interface components {
             calendar_private_id?: string | null;
             /** Format: double */
             final_replacement?: number | null;
+            final_target_date?: string | null;
             /**
              * Format: double
              * @description `null` clears the milestone amount, blanking that milestone's figures.
              */
             goal1_amount?: number | null;
+            /** @description `null` clears the goal deadline. */
+            goal1_target_date?: string | null;
             /** Format: double */
             goal2_amount?: number | null;
+            goal2_target_date?: string | null;
             /**
              * Format: double
              * @description `null` resets the constant to its default (1.07 / 30 / 0.7).
              */
             goal3_inflation?: number | null;
+            goal3_target_date?: string | null;
             /** Format: double */
             goal3_years?: number | null;
             /**
@@ -2408,6 +2421,8 @@ export interface components {
              *     is absent, including once the goal is reached.
              */
             eta: string | null;
+            /** @description True only when `eta` exists and is strictly after `target_date`. */
+            eta_after_target: boolean;
             /**
              * Format: double
              * @description The yearly pace `years` divides by — 3rd: `(saved_avg + interest_avg)
@@ -2424,6 +2439,8 @@ export interface components {
              * @description O14/P14: the formula target.
              */
             target: number | null;
+            /** @description The row's stored fixed deadline, echoed independently of derivations. */
+            target_date: string | null;
             /**
              * Format: double
              * @description O16/P16 = remain ÷ the goal's yearly pace; absent once `remain ≤ 0`.
@@ -2466,6 +2483,8 @@ export interface components {
         GoalMilestone: {
             /** @description J11/J17 = today + round(365 × years) days, `YYYY-MM-DD`. */
             eta: string | null;
+            /** @description True only when `eta` exists and is strictly after `target_date`. */
+            eta_after_target: boolean;
             /**
              * Format: double
              * @description K14/K20 = target − `current_invest`.
@@ -2476,6 +2495,8 @@ export interface components {
              * @description K12/K18: the target amount (`overview.goal1_amount`/`goal2_amount`).
              */
             target: number | null;
+            /** @description The row's stored fixed deadline, echoed independently of derivations. */
+            target_date: string | null;
             /**
              * Format: double
              * @description L14/L20 = remain ÷ `saving_year`.

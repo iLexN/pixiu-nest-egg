@@ -6,7 +6,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::calc::MonthItemFacts;
 use crate::models::{MonthItem, MonthItemCategory};
-use crate::store::{StoreError, now_timestamp, static_sql};
+use crate::store::{StoreError, now_timestamp, static_sql, stored_date};
 
 /// The 差餉 figure the forecast falls back to while unset.
 pub const DEFAULT_BILL_AMOUNT: f64 = 2158.0;
@@ -42,11 +42,6 @@ fn row_to_month(row: &SqliteRow) -> Result<StoredMonth, StoreError> {
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
-}
-
-pub(crate) fn parse_stored_month(month: &str) -> Result<chrono::NaiveDate, StoreError> {
-    chrono::NaiveDate::parse_from_str(month, "%Y-%m-%d")
-        .map_err(|_| StoreError::Corrupt(format!("stored month {month} is not valid")))
 }
 
 pub(crate) fn row_to_item(row: &SqliteRow) -> Result<MonthItem, StoreError> {
@@ -112,7 +107,7 @@ pub async fn load_all_items(
             StoreError::Corrupt(format!("stored category {category} is not valid"))
         })?;
         items
-            .entry(parse_stored_month(&month)?)
+            .entry(stored_date("month", &month)?)
             .or_default()
             .push(MonthItemFacts {
                 category,

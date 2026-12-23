@@ -1,6 +1,6 @@
 use super::{
-    SuggestionBond, aia_pay, bond_end, coupon, dep_end, dep_start, dividend, first_of_month, ibkr,
-    in_month, parse_month, pool_input, trade,
+    SuggestionBond, aia_pay, bond_end, canonical_date, coupon, dep_end, dep_start, dividend,
+    first_of_month, ibkr, in_month, pool_input, trade,
 };
 
 use std::collections::HashSet;
@@ -110,7 +110,7 @@ pub struct SuggestionEvents {
 /// items, so acting on a candidate there would double-count.
 pub fn suggestion_actions_enabled(month: &str, today: chrono::NaiveDate) -> bool {
     let previous_month = first_of_month(today) - chrono::Months::new(1);
-    parse_month(month).is_some_and(|month| month >= previous_month)
+    canonical_date(month).is_some_and(|month| month >= previous_month)
 }
 
 /// The candidate items for one month, minus keys already stored (an accepted
@@ -125,7 +125,7 @@ pub fn build_suggestions<S: BuildHasher>(
     stored_keys: &HashSet<String, S>,
     dismissed_keys: &HashSet<String, S>,
 ) -> Vec<MonthSuggestion> {
-    let Some(month) = parse_month(month) else {
+    let Some(month) = canonical_date(month) else {
         return Vec::new();
     };
     let mut built = Vec::new();
@@ -187,7 +187,7 @@ pub fn build_suggestions<S: BuildHasher>(
 /// count via `auto_interest`. Bank 活期 interest has no source — it stays
 /// manual as `interest` items on top.
 pub fn interest_components(month: &str, events: &InterestEvents) -> Vec<InterestComponent> {
-    let Some(month) = parse_month(month) else {
+    let Some(month) = canonical_date(month) else {
         return Vec::new();
     };
     let mut components = Vec::new();

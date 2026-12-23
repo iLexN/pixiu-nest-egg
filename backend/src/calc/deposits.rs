@@ -1,4 +1,4 @@
-use super::{FieldError, ToF64};
+use super::{FieldError, ToF64, canonical_date};
 
 use chrono::Datelike;
 use serde::Serialize;
@@ -38,7 +38,7 @@ pub struct ValidatedDeposit {
 pub fn validate_deposit(input: &DepositInput<'_>) -> Result<ValidatedDeposit, Vec<FieldError>> {
     let mut errors = Vec::new();
 
-    if chrono::NaiveDate::parse_from_str(input.end_date, "%Y-%m-%d").is_err() {
+    if canonical_date(input.end_date).is_none() {
         errors.push(FieldError::new(
             "end_date",
             "end date must be a calendar date in YYYY-MM-DD form",
@@ -50,7 +50,7 @@ pub fn validate_deposit(input: &DepositInput<'_>) -> Result<ValidatedDeposit, Ve
         .map(str::trim)
         .filter(|start_date| !start_date.is_empty());
     if let Some(start_date) = start_date
-        && chrono::NaiveDate::parse_from_str(start_date, "%Y-%m-%d").is_err()
+        && canonical_date(start_date).is_none()
     {
         errors.push(FieldError::new(
             "start_date",
@@ -132,8 +132,8 @@ pub fn derive_rate(
 ) -> Option<f64> {
     let principal = principal.filter(|principal| principal.is_finite() && *principal > 0.0)?;
     let interest = interest.filter(|interest| interest.is_finite())?;
-    let start = chrono::NaiveDate::parse_from_str(start_date?, "%Y-%m-%d").ok()?;
-    let end = chrono::NaiveDate::parse_from_str(end_date, "%Y-%m-%d").ok()?;
+    let start = canonical_date(start_date?)?;
+    let end = canonical_date(end_date)?;
     let days = (end - start).num_days();
     if days <= 0 {
         return None;

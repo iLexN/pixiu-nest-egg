@@ -9,8 +9,8 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::calc::{
-    DividendFacts, DividendInput, DividendYearRollup, FieldError, dividend_year_rollups,
-    history_years, holdings_snapshot, net_from_gross, validate_dividend,
+    DividendFacts, DividendInput, DividendYearRollup, FieldError, canonical_date,
+    dividend_year_rollups, history_years, holdings_snapshot, net_from_gross, validate_dividend,
 };
 use crate::models::{Currency, Dividend, DividendPatch, Market, NewDividend};
 use crate::patch::{merge_num, merge_text};
@@ -80,7 +80,7 @@ async fn derive_snapshots(
 
 /// A `pay_date` supplied by the request: `YYYY-MM-DD` or a `FieldError`.
 fn request_pay_date(raw: &str) -> Result<chrono::NaiveDate, ServiceError> {
-    chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
+    canonical_date(raw).ok_or_else(|| {
         ServiceError::Validation(vec![FieldError::new(
             "pay_date",
             "派息日 must be a calendar date in YYYY-MM-DD form",

@@ -175,8 +175,8 @@ pub fn parse_order(raw: Option<&str>) -> crate::store::SortOrder {
 /// A `received_at` body field: `YYYY-MM-DD` when supplied, today when absent.
 pub fn parse_received_at(raw: Option<&str>) -> Result<String, ApiError> {
     match raw {
-        Some(date) => Ok(chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-            .map_err(|_| ApiError::field("received_at", "received_at must be YYYY-MM-DD"))?
+        Some(date) => Ok(crate::calc::canonical_date(date)
+            .ok_or_else(|| ApiError::field("received_at", "received_at must be YYYY-MM-DD"))?
             .to_string()),
         None => Ok(crate::store::today().to_string()),
     }

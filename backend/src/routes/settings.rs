@@ -173,6 +173,10 @@ mod tests {
         let current = get(State(state.clone())).await.expect("settings").0;
         assert_eq!(current.goal1_amount, None);
         assert_eq!(current.goal2_amount, None);
+        assert_eq!(current.goal1_target_date, None);
+        assert_eq!(current.goal2_target_date, None);
+        assert_eq!(current.goal3_target_date, None);
+        assert_eq!(current.final_target_date, None);
         assert_eq!(
             current.goal3_inflation,
             crate::service::settings::DEFAULT_GOAL3_INFLATION
@@ -191,6 +195,8 @@ mod tests {
             Json(AppSettingsPatch {
                 goal1_amount: Some(Some(1_550_000.0)),
                 goal3_inflation: Some(Some(1.05)),
+                goal1_target_date: Some(Some("2027-06-30".to_string())),
+                final_target_date: Some(Some("2045-12-31".to_string())),
                 ..Default::default()
             }),
         )
@@ -203,13 +209,34 @@ mod tests {
             updated.goal3_years,
             crate::service::settings::DEFAULT_GOAL3_YEARS
         );
+        assert_eq!(updated.goal1_target_date.as_deref(), Some("2027-06-30"));
+        assert_eq!(updated.goal2_target_date, None);
+        assert_eq!(updated.goal3_target_date, None);
+        assert_eq!(updated.final_target_date.as_deref(), Some("2045-12-31"));
 
-        // `null` clears an amount and resets a constant to its default.
+        // Past dates are valid, and an absent date field leaves the stored
+        // value untouched.
+        let dated = update(
+            State(state.clone()),
+            Json(AppSettingsPatch {
+                goal3_target_date: Some(Some("2020-01-01".to_string())),
+                ..Default::default()
+            }),
+        )
+        .await
+        .expect("dated")
+        .0;
+        assert_eq!(dated.goal1_target_date.as_deref(), Some("2027-06-30"));
+        assert_eq!(dated.goal3_target_date.as_deref(), Some("2020-01-01"));
+        assert_eq!(dated.final_target_date.as_deref(), Some("2045-12-31"));
+
+        // `null` clears an amount/date and resets a constant to its default.
         let reset = update(
             State(state.clone()),
             Json(AppSettingsPatch {
                 goal1_amount: Some(None),
                 goal3_inflation: Some(None),
+                goal1_target_date: Some(None),
                 ..Default::default()
             }),
         )
@@ -217,6 +244,9 @@ mod tests {
         .expect("reset")
         .0;
         assert_eq!(reset.goal1_amount, None);
+        assert_eq!(reset.goal1_target_date, None);
+        assert_eq!(reset.goal3_target_date.as_deref(), Some("2020-01-01"));
+        assert_eq!(reset.final_target_date.as_deref(), Some("2045-12-31"));
         assert_eq!(
             reset.goal3_inflation,
             crate::service::settings::DEFAULT_GOAL3_INFLATION

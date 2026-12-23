@@ -15,6 +15,10 @@ const GOAL2_AMOUNT_KEY: &str = "goals.goal2_amount";
 const GOAL3_INFLATION_KEY: &str = "goals.goal3_inflation";
 const GOAL3_YEARS_KEY: &str = "goals.goal3_years";
 const FINAL_REPLACEMENT_KEY: &str = "goals.final_replacement";
+const GOAL1_TARGET_DATE_KEY: &str = "goals.goal1_target_date";
+const GOAL2_TARGET_DATE_KEY: &str = "goals.goal2_target_date";
+const GOAL3_TARGET_DATE_KEY: &str = "goals.goal3_target_date";
+const FINAL_TARGET_DATE_KEY: &str = "goals.final_target_date";
 const MM_START_DATE_KEY: &str = "money_master.start_date";
 const MM_SAVED_KEY: &str = "money_master.saved";
 const MM_TARGET_MONTHS_KEY: &str = "money_master.target_months";
@@ -49,6 +53,10 @@ pub struct Settings {
     pub goal3_inflation: Option<f64>,
     pub goal3_years: Option<f64>,
     pub final_replacement: Option<f64>,
+    pub goal1_target_date: Option<String>,
+    pub goal2_target_date: Option<String>,
+    pub goal3_target_date: Option<String>,
+    pub final_target_date: Option<String>,
     pub money_master_start_date: Option<String>,
     pub money_master_saved: Option<f64>,
     pub money_master_target_months: Option<f64>,
@@ -70,6 +78,10 @@ impl Settings {
             goal3_inflation: meta_f64(pool, GOAL3_INFLATION_KEY).await?,
             goal3_years: meta_f64(pool, GOAL3_YEARS_KEY).await?,
             final_replacement: meta_f64(pool, FINAL_REPLACEMENT_KEY).await?,
+            goal1_target_date: meta_get(pool, GOAL1_TARGET_DATE_KEY).await?,
+            goal2_target_date: meta_get(pool, GOAL2_TARGET_DATE_KEY).await?,
+            goal3_target_date: meta_get(pool, GOAL3_TARGET_DATE_KEY).await?,
+            final_target_date: meta_get(pool, FINAL_TARGET_DATE_KEY).await?,
             money_master_start_date: meta_get(pool, MM_START_DATE_KEY).await?,
             money_master_saved: meta_f64(pool, MM_SAVED_KEY).await?,
             money_master_target_months: meta_f64(pool, MM_TARGET_MONTHS_KEY).await?,
@@ -94,6 +106,10 @@ pub struct SettingsPatch {
     pub goal3_inflation: Option<Option<f64>>,
     pub goal3_years: Option<Option<f64>>,
     pub final_replacement: Option<Option<f64>>,
+    pub goal1_target_date: Option<Option<String>>,
+    pub goal2_target_date: Option<Option<String>>,
+    pub goal3_target_date: Option<Option<String>>,
+    pub final_target_date: Option<Option<String>>,
     pub money_master_start_date: Option<Option<String>>,
     pub money_master_saved: Option<Option<f64>>,
     pub money_master_target_months: Option<Option<f64>>,
@@ -126,6 +142,16 @@ impl SettingsPatch {
         ] {
             if let Some(value) = value {
                 meta_put(&mut *conn, key, value.map(|v| v.to_string()).as_deref()).await?;
+            }
+        }
+        for (key, value) in [
+            (GOAL1_TARGET_DATE_KEY, &self.goal1_target_date),
+            (GOAL2_TARGET_DATE_KEY, &self.goal2_target_date),
+            (GOAL3_TARGET_DATE_KEY, &self.goal3_target_date),
+            (FINAL_TARGET_DATE_KEY, &self.final_target_date),
+        ] {
+            if let Some(value) = value {
+                meta_put(&mut *conn, key, value.as_deref()).await?;
             }
         }
         if let Some(date) = &self.money_master_start_date {

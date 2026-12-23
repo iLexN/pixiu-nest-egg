@@ -159,6 +159,10 @@ mod tests {
         crate::store::settings::SettingsPatch {
             goal1_amount: Some(Some(1_550_000.0)),
             goal3_years: Some(Some(25.0)),
+            goal1_target_date: Some(Some("2027-06-30".to_string())),
+            goal2_target_date: Some(Some("2028-06-30".to_string())),
+            goal3_target_date: Some(Some("2038-06-30".to_string())),
+            final_target_date: Some(Some("2048-06-30".to_string())),
             ..Default::default()
         }
         .apply(&mut conn)
@@ -181,6 +185,20 @@ mod tests {
         assert!(goals.milestones[0].eta.is_none());
         assert!(goals.third.target.is_none());
         assert!(goals.final_goal.target.is_none());
+        // Stored dates are user metadata, so they survive the missing derived
+        // figures and never become late on their own.
+        assert_eq!(
+            goals.milestones[0].target_date.as_deref(),
+            Some("2027-06-30")
+        );
+        assert_eq!(
+            goals.milestones[1].target_date.as_deref(),
+            Some("2028-06-30")
+        );
+        assert_eq!(goals.third.target_date.as_deref(), Some("2038-06-30"));
+        assert_eq!(goals.final_goal.target_date.as_deref(), Some("2048-06-30"));
+        assert!(!goals.milestones[0].eta_after_target);
+        assert!(!goals.third.eta_after_target);
     }
 
     #[tokio::test]

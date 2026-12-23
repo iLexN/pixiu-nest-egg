@@ -260,12 +260,12 @@ fn export_months(forecast: &super::forecast::ForecastResponse) -> Vec<ExportMont
         .collect()
 }
 
-/// A forecast month's `YYYY-MM` label. The grid emits full `YYYY-MM-DD`
-/// dates (day 01); a string that does not parse passes through whole rather
+/// A forecast month's `YYYY-MM` label. The grid emits full canonical
+/// `YYYY-MM-DD` dates (day 01); any other string passes through whole rather
 /// than being silently truncated.
 fn month_label(month: &str) -> String {
-    chrono::NaiveDate::parse_from_str(month, "%Y-%m-%d").map_or_else(
-        |_| month.to_string(),
+    crate::calc::canonical_date(month).map_or_else(
+        || month.to_string(),
         |date| date.format("%Y-%m").to_string(),
     )
 }

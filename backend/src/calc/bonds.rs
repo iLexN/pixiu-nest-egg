@@ -1,4 +1,4 @@
-use super::FieldError;
+use super::{FieldError, canonical_date};
 
 use crate::models::CouponStatus;
 
@@ -34,7 +34,7 @@ pub fn validate_bond(input: &BondInput<'_>) -> Result<ValidatedBond, Vec<FieldEr
             "principal must be a positive number",
         ));
     }
-    if chrono::NaiveDate::parse_from_str(input.maturity_date, "%Y-%m-%d").is_err() {
+    if canonical_date(input.maturity_date).is_none() {
         errors.push(FieldError::new(
             "maturity_date",
             "maturity date must be a calendar date in YYYY-MM-DD form",
@@ -82,14 +82,14 @@ pub struct ValidatedCoupon {
 pub fn validate_coupon(input: &CouponInput<'_>) -> Result<ValidatedCoupon, Vec<FieldError>> {
     let mut errors = Vec::new();
 
-    if chrono::NaiveDate::parse_from_str(input.pay_date, "%Y-%m-%d").is_err() {
+    if canonical_date(input.pay_date).is_none() {
         errors.push(FieldError::new(
             "pay_date",
             "付息日 must be a calendar date in YYYY-MM-DD form",
         ));
     }
     if let Some(fixing_date) = input.fixing_date
-        && chrono::NaiveDate::parse_from_str(fixing_date, "%Y-%m-%d").is_err()
+        && canonical_date(fixing_date).is_none()
     {
         errors.push(FieldError::new(
             "fixing_date",

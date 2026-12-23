@@ -3,10 +3,10 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 use utoipa::ToSchema;
 
-use crate::calc::{FieldError, LiquidityTiersInput, liquidity_tiers};
+use crate::calc::{FieldError, LiquidityTiersInput, canonical_date, liquidity_tiers};
 use crate::models::{CashAccount, CashRole, Currency, IbkrPatch, ManualAssetLiquidity};
 use crate::service::ServiceError;
-use crate::store::{StoreError, cash_accounts, ibkr as ibkr_store, settings, today};
+use crate::store::{StoreError, cash_accounts, ibkr as ibkr_store, settings, stored_date, today};
 
 /// The 美股 sheet's IBKR account block (A1:B5 + B7): four manual inputs plus
 /// the derived cross-checks. `now_value` is the account total as the IBKR app
@@ -359,7 +359,7 @@ pub async fn build_with_ctx(
         start_date: stored
             .money_master_start_date
             .as_deref()
-            .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()),
+            .and_then(canonical_date),
         month_now_override: stored.money_master_month_now,
         saved: stored.money_master_saved,
         coming_save_override: stored.money_master_coming_save,
@@ -381,6 +381,24 @@ pub async fn build_with_ctx(
         .and_then(|row| row.assets.income_value_rate.map(|rate| (row.year, rate)));
     let (goal3_inflation, goal3_years, final_replacement) =
         super::settings::goal_constants_of(stored);
+    let parse_target_date =
+        |key, raw: Option<&str>| raw.map(|raw| stored_date(key, raw)).transpose();
+    let goal1_target_date = parse_target_date(
+        "goals.goal1_target_date",
+        stored.goal1_target_date.as_deref(),
+    )?;
+    let goal2_target_date = parse_target_date(
+        "goals.goal2_target_date",
+        stored.goal2_target_date.as_deref(),
+    )?;
+    let goal3_target_date = parse_target_date(
+        "goals.goal3_target_date",
+        stored.goal3_target_date.as_deref(),
+    )?;
+    let final_target_date = parse_target_date(
+        "goals.final_target_date",
+        stored.final_target_date.as_deref(),
+    )?;
     let goals = crate::calc::overview_goals(&crate::calc::OverviewGoalsInput {
         // K13 = 港股 + 債券 + IBKR — absent while the rate-derived B9 is.
         current_invest: ibkr
@@ -399,6 +417,10 @@ pub async fn build_with_ctx(
         salary,
         goal1_amount: stored.goal1_amount,
         goal2_amount: stored.goal2_amount,
+        goal1_target_date,
+        goal2_target_date,
+        goal3_target_date,
+        final_target_date,
         goal3_inflation,
         goal3_years,
         final_replacement,
@@ -480,5 +502,50 @@ mod tests {
         assert_eq!(labels, ["HS", "信用卡"]);
         assert_eq!(overview.semi_liquid.cash_sum, 18000.0);
         assert_eq!(overview.semi_liquid.total, 18000.0);
+    }
+
+    /// Stored target dates reach the goals input/response; a manually
+    /// corrupted one is storage corruption, never a silently omitted date.
+    #[tokio::test]
+    async fn goal_target_dates_compose_or_conflict() {
+        let pool = connect_memory().await.expect("memory db");
+        let mut conn = pool.acquire().await.unwrap();
+        settings::SettingsPatch {
+            goal1_target_date: Some(Some("2027-06-30".to_string())),
+            goal2_target_date: Some(Some("2028-06-30".to_string())),
+            goal3_target_date: Some(Some("2038-06-30".to_string())),
+            final_target_date: Some(Some("2048-06-30".to_string())),
+            ..Default::default()
+        }
+        .apply(&mut conn)
+        .await
+        .unwrap();
+        drop(conn);
+
+        let goals = build(&pool).await.expect("overview").goals;
+        assert_eq!(
+            goals.milestones[0].target_date.as_deref(),
+            Some("2027-06-30")
+        );
+        assert_eq!(
+            goals.milestones[1].target_date.as_deref(),
+            Some("2028-06-30")
+        );
+        assert_eq!(goals.third.target_date.as_deref(), Some("2038-06-30"));
+        assert_eq!(goals.final_goal.target_date.as_deref(), Some("2048-06-30"));
+
+        for raw in ["bad", "2028-6-30"] {
+            let pool = connect_memory().await.expect("memory db");
+            sqlx::query("INSERT INTO app_meta (key, value) VALUES ('goals.goal2_target_date', ?)")
+                .bind(raw)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let err = build(&pool).await.expect_err("corrupt date");
+            assert!(
+                matches!(err, StoreError::Corrupt(ref message) if message.contains("goals.goal2_target_date")),
+                "{raw} should conflict, got {err}"
+            );
+        }
     }
 }

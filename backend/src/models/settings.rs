@@ -43,6 +43,12 @@ pub struct AppSettings {
     /// `overview.final_replacement` — the Final Target's salary-replacement
     /// ratio (the sheet's `0.7`); the effective value.
     pub final_replacement: f64,
+    /// `goals.*_target_date` — the four fixed goal deadlines, `YYYY-MM-DD`;
+    /// `null` while unset.
+    pub goal1_target_date: Option<String>,
+    pub goal2_target_date: Option<String>,
+    pub goal3_target_date: Option<String>,
+    pub final_target_date: Option<String>,
     /// `calendar.private_id` — the Private Google calendar the 加到日曆
     /// links pre-select; `null` while unset (events open on the default
     /// calendar).
@@ -100,6 +106,15 @@ pub struct AppSettingsPatch {
     pub goal3_years: Option<Option<f64>>,
     #[serde(default, deserialize_with = "nullable")]
     pub final_replacement: Option<Option<f64>>,
+    /// `null` clears the goal deadline.
+    #[serde(default, deserialize_with = "nullable")]
+    pub goal1_target_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub goal2_target_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub goal3_target_date: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub final_target_date: Option<Option<String>>,
     /// `null` or a blank string clears the Private calendar ID.
     #[serde(default, deserialize_with = "nullable")]
     pub calendar_private_id: Option<Option<String>>,

@@ -401,7 +401,7 @@ A muted footnote SHALL expand the current year's `target` into its formula terms
 
 ### Requirement: Goals block
 
-`GET /api/overview` SHALL return a `goals` block mirroring the sheet's `J10:M20` milestone tracker and `N13:P16` formula targets. Every figure derives on read and is absent while its inputs are missing or its divisor is zero; the block never reports a figure the sheet would show as an error or a blank.
+`GET /api/overview` SHALL return a `goals` block mirroring the sheet's `J10:M20` milestone tracker and `N13:P16` formula targets. Every derived figure is absent while its inputs are missing or its divisor is zero; the block never reports a derived figure the sheet would show as an error or a blank. `target_date` is the exception: it is stored user-entered goal metadata echoed on read, not a derivation.
 
 #### Scenario: Sheet reproduction
 
@@ -577,6 +577,72 @@ The settings SHALL carry the five goal inputs as `app_meta` keys:
 - **WHEN** `goals.goal1_amount` is patched to `null`
 - **THEN** that milestone's figures blank
 
+### Requirement: Goal target date settings
+
+The settings SHALL carry four optional target dates as `app_meta` keys: `goals.goal1_target_date`, `goals.goal2_target_date`, `goals.goal3_target_date`, and `goals.final_target_date`. `GET /api/settings` SHALL return them as stored (`null` while unset); `PATCH /api/settings` SHALL accept a valid `YYYY-MM-DD` date, including a past date, or `null` to clear. An absent field SHALL leave the stored value untouched; an invalid date SHALL be rejected with a field error and nothing written.
+
+#### Scenario: Target dates round-trip
+
+- **WHEN** the patch carries `goal1_target_date` `2027-06-30` and `final_target_date` `2045-12-31`
+- **THEN** settings report those same values and the other target-date fields remain untouched
+
+#### Scenario: Past date accepted
+
+- **WHEN** the patch carries a target date before today
+- **THEN** the date is stored rather than rejected
+
+#### Scenario: Null clears a target date
+
+- **WHEN** `goal1_target_date` was stored and the patch carries `null`
+- **THEN** settings report `goal1_target_date` `null`
+
+#### Scenario: Invalid date rejected
+
+- **WHEN** the patch carries `goal2_target_date` `not-a-date` or an impossible calendar date
+- **THEN** the request is rejected with a field error on `goal2_target_date` and nothing is written
+
+### Requirement: Goal target dates in the goals block
+
+Each milestone and formula goal row SHALL carry `target_date`, the row's stored fixed date in `YYYY-MM-DD` form, absent while unset. The date SHALL NOT affect target, remain, years, pace, or `eta`, and SHALL remain present even when the row's other figures are absent.
+
+#### Scenario: Date independent of derived figures
+
+- **WHEN** `goals.goal1_target_date` is stored but the 1st milestone cannot derive `remain`, `years`, or `eta`
+- **THEN** the 1st milestone still reports `target_date` while those derived figures stay absent
+
+#### Scenario: Date does not feed calculations
+
+- **WHEN** the same goal inputs are read with and without a stored target date
+- **THEN** target, remain, years, pace, and `eta` are unchanged; only `target_date` and its comparison flag differ
+
+### Requirement: Goal forecast lateness comparison
+
+Each milestone and formula goal row SHALL carry backend-computed `eta_after_target`: `true` only when both `eta` and `target_date` exist and `eta` is strictly after `target_date`; otherwise `false`.
+
+#### Scenario: Forecast after target is late
+
+- **WHEN** a row's `eta` is `2027-02-01` and its `target_date` is `2027-01-31`
+- **THEN** `eta_after_target` is `true`
+
+#### Scenario: Equal dates are not late
+
+- **WHEN** a row's `eta` equals its `target_date`
+- **THEN** `eta_after_target` is `false`
+
+#### Scenario: Missing or reached forecast is not late
+
+- **WHEN** a row has no `eta` because inputs are missing or the goal is reached
+- **THEN** `eta_after_target` is `false` even when `target_date` is set
+
+### Requirement: Corrupt stored goal target dates
+
+A stored goal target date that is not a canonical `YYYY-MM-DD` calendar date SHALL surface as data corruption on `GET /api/overview` (409 conflict), never as a silently omitted, normalized, or substituted date.
+
+#### Scenario: Corrupt stored date conflicts
+
+- **WHEN** an `app_meta` goal target-date key contains a non-date value and the overview is requested
+- **THEN** the request fails with 409 conflict rather than rendering the goals block without that date
+
 ### Requirement: 目標 card
 
 The 總覽 page SHALL show a `目標` card: every goal row carries target, a `基數` cell naming the figure `remain` subtracts, remain, a `步伐` cell naming the pace `years` divides by, years, and the ETA date — the `基數`/`步伐` cells each also showing their live value. The shared current invest value, saving per year / per month, and passive return per year / per month SHALL also show in the table footer.
@@ -637,6 +703,39 @@ Each formula goal's 步伐 cell SHALL show that goal's `pace` from the response;
 
 - **WHEN** `goals.third.pace` is `370124.90` and `goals.final_goal.pace` is `719017.86`
 - **THEN** the 3rd row's 步伐 cell shows `370,124.90` and the Final row's shows `719,017.86`
+
+### Requirement: 目標 card target and forecast dates
+
+The 總覽 目標 card SHALL label its calculated date column **預測日期** and show a separate **目標日期** column after it. Each row SHALL render `target_date` or `—` independently of its derived figures. While `eta_after_target` is `true`, the 預測日期 cell SHALL use the existing negative/red style and carry a screen-reader-only `（遲於目標日期）` note; otherwise it SHALL render normally without that note or any extra visible late label.
+
+#### Scenario: Card shows both dates
+
+- **WHEN** a row reports `eta` `2027-02-01` and `target_date` `2027-01-31`
+- **THEN** the row shows `2027-02-01` under 預測日期 and `2027-01-31` under 目標日期
+
+#### Scenario: Late forecast highlighted accessibly
+
+- **WHEN** a row's `eta_after_target` is `true`
+- **THEN** its 預測日期 renders in the negative/red style and exposes `（遲於目標日期）` to screen readers, with no additional visible late label
+
+#### Scenario: Equal or early forecast not highlighted
+
+- **WHEN** a row's `eta_after_target` is `false`
+- **THEN** its 預測日期 renders normally and carries no late-deadline note
+
+#### Scenario: Target date survives missing figures
+
+- **WHEN** a row has a stored target date but no target amount or derivable forecast
+- **THEN** the 目標日期 cell still shows the stored date while unavailable figures render as `—` or the existing reached state
+
+### Requirement: Overview settings captions
+
+The 總覽 目標 and Money Master captions SHALL direct the user to the dedicated top-level 設定 page, not the retired 月結 → 設定 path.
+
+#### Scenario: Captions use the current navigation
+
+- **WHEN** the 總覽 page renders the 目標 and Money Master cards
+- **THEN** their settings captions point to 設定 and do not mention 月結 → 設定
 
 ### Requirement: 策略 liquidity tiers block
 

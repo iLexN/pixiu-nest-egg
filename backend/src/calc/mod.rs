@@ -89,8 +89,12 @@ fn first_of_month(date: chrono::NaiveDate) -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(date.year(), date.month(), 1).expect("valid month")
 }
 
-fn parse_month(month: &str) -> Option<chrono::NaiveDate> {
-    chrono::NaiveDate::parse_from_str(month, "%Y-%m-%d").ok()
+/// A canonical `YYYY-MM-DD` date: chrono accepts non-zero-padded months and
+/// days, so the parsed date must format back to the input exactly.
+pub fn canonical_date(raw: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .ok()
+        .filter(|date| date.to_string() == raw)
 }
 
 /// `YYYY-MM` or `YYYY-MM-01` normalised to `YYYY-MM-01`; `Err` carries the
@@ -102,7 +106,7 @@ pub fn parse_ym(ym: &str) -> Result<chrono::NaiveDate, FieldError> {
     } else {
         ym.to_string()
     };
-    let date = chrono::NaiveDate::parse_from_str(&candidate, "%Y-%m-%d").map_err(|_| invalid())?;
+    let date = canonical_date(&candidate).ok_or_else(invalid)?;
     if date.day() != 1 {
         return Err(invalid());
     }
@@ -216,6 +220,17 @@ pub(crate) mod test_helpers {
 #[cfg(test)]
 mod tests {
     use super::test_helpers::day;
+
+    #[test]
+    fn canonical_date_requires_zero_padding() {
+        assert_eq!(
+            super::canonical_date("2027-06-30").map(|date| date.to_string()),
+            Some("2027-06-30".to_string())
+        );
+        for raw in ["2027-6-30", "2027-06-3", "2027-02-29", "not-a-date"] {
+            assert!(super::canonical_date(raw).is_none(), "{raw} should fail");
+        }
+    }
 
     #[test]
     fn history_years_is_the_data_years_plus_today_sorted_distinct() {

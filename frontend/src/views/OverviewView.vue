@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api, isHkdBankAccount, type ForecastResponse, type OverviewResponse } from '../api'
 import EditableAmountCell from '../components/EditableAmountCell.vue'
 import ForecastGrid from '../components/ForecastGrid.vue'
+import GoalEtaCell from '../components/GoalEtaCell.vue'
 import IbkrCard from '../components/IbkrCard.vue'
 import InlineForm from '../components/InlineForm.vue'
 import { fmtMoney, fmtPercent, fmtPercentShort, fmtPrice, signClass } from '../format'
@@ -471,7 +472,8 @@ onMounted(reload)
             <th scope="col" class="num">剩餘</th>
             <th scope="col" class="num">步伐</th>
             <th scope="col" class="num">年</th>
-            <th scope="col" class="num">日期</th>
+            <th scope="col" class="num">預測日期</th>
+            <th scope="col" class="num">目標日期</th>
           </tr>
         </thead>
         <tbody>
@@ -491,7 +493,12 @@ onMounted(reload)
             <td class="num">
               {{ reached(m.remain) ? '已達成' : fmtYears(m.years) || '—' }}
             </td>
-            <td class="num">{{ reached(m.remain) ? '已達成' : m.eta || '—' }}</td>
+            <GoalEtaCell
+              :reached="reached(m.remain)"
+              :eta="m.eta"
+              :eta-after-target="m.eta_after_target"
+            />
+            <td class="num">{{ m.target_date || '—' }}</td>
           </tr>
           <!-- 3rd/Final: remain vs 流動資產/總數, each with its own pace. -->
           <tr v-for="row in formulaGoalRows" :key="row.name">
@@ -511,28 +518,33 @@ onMounted(reload)
             <td class="num">
               {{ reached(row.goal.remain) ? '已達成' : fmtYears(row.goal.years) || '—' }}
             </td>
-            <td class="num">{{ reached(row.goal.remain) ? '已達成' : row.goal.eta || '—' }}</td>
+            <GoalEtaCell
+              :reached="reached(row.goal.remain)"
+              :eta="row.goal.eta"
+              :eta-after-target="row.goal.eta_after_target"
+            />
+            <td class="num">{{ row.goal.target_date || '—' }}</td>
           </tr>
         </tbody>
         <tfoot>
           <tr>
             <td>現值</td>
             <td class="num">{{ fmtMoney(data.goals.current_invest) || '—' }}</td>
-            <td colspan="5"></td>
+            <td colspan="6"></td>
           </tr>
           <tr>
             <td>存/年</td>
             <td class="num">{{ fmtMoney(data.goals.saving_year) || '—' }}</td>
             <td>存/月</td>
             <td class="num">{{ fmtMoney(data.goals.saving_month) || '—' }}</td>
-            <td colspan="3"></td>
+            <td colspan="4"></td>
           </tr>
           <tr>
             <td>回報/年</td>
             <td class="num">{{ fmtMoney(data.goals.passive_return_year) || '—' }}</td>
             <td>回報/月</td>
             <td class="num">{{ fmtMoney(data.goals.passive_return_month) || '—' }}</td>
-            <td colspan="3"></td>
+            <td colspan="4"></td>
           </tr>
         </tfoot>
       </table>
@@ -541,7 +553,7 @@ onMounted(reload)
         }}<template v-if="data.goals.n4_year !== null"
           >（{{ data.goals.n4_year }}）</template
         >
-        · 目標金額及常數於 月結 → 設定 編輯
+        · 目標金額、目標日期及常數於 設定 編輯
       </p>
       <p class="muted">
         3rd = 生活預算 ({{ fmtMoney(data.averages.living_budget) || '—' }})
@@ -635,7 +647,7 @@ onMounted(reload)
           </tr>
         </tfoot>
       </table>
-      <p class="muted">於 總覽 → 月結 → 設定 更新 Money Master 數字</p>
+      <p class="muted">於 設定 更新 Money Master 數字</p>
     </div>
 
     <IbkrCard class="ibkr-card" :ibkr="data.ibkr" @saved="reload" />

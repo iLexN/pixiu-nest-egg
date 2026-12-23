@@ -189,7 +189,7 @@ fn to_stat_rows(
     stored
         .iter()
         .map(|row| {
-            let month = crate::store::months::parse_stored_month(&row.month)?;
+            let month = crate::store::stored_date("month", &row.month)?;
             let live = live.filter(|_| month >= live_from);
             let manual_interest = items
                 .get(&month)
@@ -216,8 +216,7 @@ fn present(
     interest: f64,
 ) -> MonthStat {
     let live = live.filter(|_| {
-        crate::store::months::parse_stored_month(&stored.month)
-            .is_ok_and(|month| month >= live_from())
+        crate::store::stored_date("month", &stored.month).is_ok_and(|month| month >= live_from())
     });
     MonthStat {
         month: stored.month.clone(),
@@ -253,8 +252,7 @@ fn needs_live(stored: &[StoredMonth]) -> bool {
     let live_from = live_from();
     stored.iter().any(|row| {
         (row.total_assets.is_none() || row.liquid_assets.is_none())
-            && crate::store::months::parse_stored_month(&row.month)
-                .is_ok_and(|month| month >= live_from)
+            && crate::store::stored_date("month", &row.month).is_ok_and(|month| month >= live_from)
     })
 }
 
@@ -264,7 +262,7 @@ fn needs_live(stored: &[StoredMonth]) -> bool {
 fn wants_live(stored: &[StoredMonth]) -> bool {
     needs_live(stored)
         || stored.last().is_some_and(|row| {
-            crate::store::months::parse_stored_month(&row.month).is_ok_and(|m| m == live_from())
+            crate::store::stored_date("month", &row.month).is_ok_and(|m| m == live_from())
         })
 }
 

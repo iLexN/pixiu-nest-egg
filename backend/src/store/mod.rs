@@ -104,9 +104,24 @@ pub fn today() -> chrono::NaiveDate {
     chrono::Local::now().date_naive()
 }
 
-/// A stored `YYYY-MM-DD` column value; one that won't parse is data
-/// corruption (`Corrupt`, served as 409), never a request error.
+/// A stored canonical `YYYY-MM-DD` column value; one that won't parse or is
+/// not zero-padded is data corruption (`Corrupt`, served as 409), never a
+/// request error.
 pub fn stored_date(column: &str, raw: &str) -> Result<chrono::NaiveDate, StoreError> {
-    chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d")
-        .map_err(|_| StoreError::Corrupt(format!("stored {column} {raw} is not valid")))
+    crate::calc::canonical_date(raw)
+        .ok_or_else(|| StoreError::Corrupt(format!("stored {column} {raw} is not valid")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StoreError, stored_date};
+
+    #[test]
+    fn stored_date_requires_canonical_yyyy_mm_dd() {
+        assert!(stored_date("date", "2027-06-30").is_ok());
+        for raw in ["2027-6-30", "2027-06-3", "not-a-date"] {
+            let err = stored_date("date", raw).expect_err("non-canonical date");
+            assert!(matches!(err, StoreError::Corrupt(_)));
+        }
+    }
 }

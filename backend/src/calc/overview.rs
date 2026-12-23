@@ -66,6 +66,10 @@ pub struct GoalMilestone {
     pub years: Option<f64>,
     /// J11/J17 = today + round(365 × years) days, `YYYY-MM-DD`.
     pub eta: Option<String>,
+    /// The row's stored fixed deadline, echoed independently of derivations.
+    pub target_date: Option<String>,
+    /// True only when `eta` exists and is strictly after `target_date`.
+    pub eta_after_target: bool,
 }
 
 /// One `N13:P16` formula goal (the sheet's 3rd target / Final Target): the
@@ -84,6 +88,10 @@ pub struct FormulaGoal {
     /// today + round(365 × years) days, `YYYY-MM-DD` — absent while `years`
     /// is absent, including once the goal is reached.
     pub eta: Option<String>,
+    /// The row's stored fixed deadline, echoed independently of derivations.
+    pub target_date: Option<String>,
+    /// True only when `eta` exists and is strictly after `target_date`.
+    pub eta_after_target: bool,
 }
 
 /// The five yearly 存/年 (L12) terms — each absent while its inputs are;
@@ -360,6 +368,11 @@ pub struct OverviewGoalsInput {
     /// `overview.goal1_amount`/`overview.goal2_amount` — K12/K18.
     pub goal1_amount: Option<f64>,
     pub goal2_amount: Option<f64>,
+    /// The rows' stored fixed deadlines, parsed from settings.
+    pub goal1_target_date: Option<chrono::NaiveDate>,
+    pub goal2_target_date: Option<chrono::NaiveDate>,
+    pub goal3_target_date: Option<chrono::NaiveDate>,
+    pub final_target_date: Option<chrono::NaiveDate>,
     /// The effective formula constants (`1.07`/`30`/`0.7` while unset).
     pub goal3_inflation: f64,
     pub goal3_years: f64,
@@ -368,16 +381,39 @@ pub struct OverviewGoalsInput {
     pub today: chrono::NaiveDate,
 }
 
-/// A goal's projected date: `today + round(365 × years)` days, `YYYY-MM-DD`;
-/// absent while `years` is absent (missing inputs, zero divisor, reached).
-fn goal_eta(today: chrono::NaiveDate, years: Option<f64>) -> Option<String> {
+/// A goal's projected date: `today + round(365 × years)` days; absent while
+/// `years` is absent (missing inputs, zero divisor, reached).
+fn goal_eta_date(today: chrono::NaiveDate, years: Option<f64>) -> Option<chrono::NaiveDate> {
     #[expect(
         clippy::as_conversions,
         clippy::cast_possible_truncation,
         reason = "the day count is rounded first and goals stay far inside i64"
     )]
     let days = chrono::TimeDelta::try_days((365.0 * years?).round() as i64)?;
-    today.checked_add_signed(days).map(|date| date.to_string())
+    today.checked_add_signed(days)
+}
+
+/// The response ETA plus its strict-after-target comparison.
+struct EtaForecast {
+    eta: Option<String>,
+    eta_after_target: bool,
+}
+
+/// The ETA forecast shared by the milestone and formula rows.
+fn eta_forecast(
+    today: chrono::NaiveDate,
+    years: Option<f64>,
+    target_date: Option<chrono::NaiveDate>,
+) -> EtaForecast {
+    let eta = goal_eta_date(today, years);
+    let eta_after_target = match (eta, target_date) {
+        (Some(eta), Some(target)) => eta > target,
+        _ => false,
+    };
+    EtaForecast {
+        eta: eta.map(|date| date.to_string()),
+        eta_after_target,
+    }
 }
 
 /// A formula goal's remain/years/eta: `target − assets`, then `remain ÷ pace`.
@@ -388,6 +424,7 @@ fn formula_goal(
     target: Option<f64>,
     assets: f64,
     pace: Option<f64>,
+    target_date: Option<chrono::NaiveDate>,
     today: chrono::NaiveDate,
 ) -> FormulaGoal {
     let remain = target.map(|target| target - assets);
@@ -395,12 +432,15 @@ fn formula_goal(
         (Some(remain), Some(pace)) if pace != 0.0 && remain > 0.0 => Some(remain / pace),
         _ => None,
     };
+    let forecast = eta_forecast(today, years, target_date);
     FormulaGoal {
         target,
         remain,
         years,
         pace,
-        eta: goal_eta(today, years),
+        eta: forecast.eta,
+        target_date: target_date.map(|date| date.to_string()),
+        eta_after_target: forecast.eta_after_target,
     }
 }
 
@@ -448,7 +488,7 @@ pub fn overview_goals(input: &OverviewGoalsInput) -> OverviewGoals {
     };
 
     // K14/L14/J11 for each milestone: the years stay absent once reached.
-    let milestone = |target: Option<f64>| {
+    let milestone = |target: Option<f64>, target_date: Option<chrono::NaiveDate>| {
         let remain = match (target, input.current_invest) {
             (Some(target), Some(invest)) => Some(target - invest),
             _ => None,
@@ -457,11 +497,14 @@ pub fn overview_goals(input: &OverviewGoalsInput) -> OverviewGoals {
             (Some(remain), Some(saving)) if saving != 0.0 && remain > 0.0 => Some(remain / saving),
             _ => None,
         };
+        let forecast = eta_forecast(input.today, years, target_date);
         GoalMilestone {
             target,
             remain,
             years,
-            eta: goal_eta(input.today, years),
+            eta: forecast.eta,
+            target_date: target_date.map(|date| date.to_string()),
+            eta_after_target: forecast.eta_after_target,
         }
     };
 
@@ -472,6 +515,7 @@ pub fn overview_goals(input: &OverviewGoalsInput) -> OverviewGoals {
         third_target,
         input.liquid_assets,
         combined_running,
+        input.goal3_target_date,
         input.today,
     );
 
@@ -485,6 +529,7 @@ pub fn overview_goals(input: &OverviewGoalsInput) -> OverviewGoals {
         final_target,
         input.total_assets,
         input.total_change_avg.map(|avg| avg * 12.0),
+        input.final_target_date,
         input.today,
     );
 
@@ -497,7 +542,10 @@ pub fn overview_goals(input: &OverviewGoalsInput) -> OverviewGoals {
         saving_terms,
         passive_return_year,
         passive_return_month: passive_return_year.map(|year| year / 12.0),
-        milestones: vec![milestone(input.goal1_amount), milestone(input.goal2_amount)],
+        milestones: vec![
+            milestone(input.goal1_amount, input.goal1_target_date),
+            milestone(input.goal2_amount, input.goal2_target_date),
+        ],
         third,
         final_goal,
         goal3_inflation: input.goal3_inflation,
@@ -733,6 +781,10 @@ mod tests {
             salary: Some(52_700.0),
             goal1_amount: Some(1_550_000.0),
             goal2_amount: Some(2_500_000.0),
+            goal1_target_date: None,
+            goal2_target_date: None,
+            goal3_target_date: None,
+            final_target_date: None,
             goal3_inflation: 1.07,
             goal3_years: 30.0,
             final_replacement: 0.7,
@@ -901,6 +953,78 @@ mod tests {
         assert!(goals.third.years.is_none());
         assert!(goals.third.eta.is_none());
         assert!(goals.third.remain.is_some());
+    }
+
+    /// Target dates echo even when the row cannot derive, and never feed the
+    /// derivation itself.
+    #[test]
+    fn overview_goals_target_dates_are_independent() {
+        let mut input = goals_input();
+        input.current_invest = None;
+        input.goal1_target_date = chrono::NaiveDate::from_ymd_opt(2027, 6, 30);
+        let goals = overview_goals(&input);
+        let first = &goals.milestones[0];
+        assert_eq!(first.target_date.as_deref(), Some("2027-06-30"));
+        assert!(first.remain.is_none() && first.years.is_none() && first.eta.is_none());
+        assert!(!first.eta_after_target);
+
+        let mut input = goals_input();
+        let without = overview_goals(&input);
+        input.goal1_target_date = chrono::NaiveDate::from_ymd_opt(2027, 6, 30);
+        let with = overview_goals(&input);
+        assert_eq!(with.milestones[0].target, without.milestones[0].target);
+        assert_eq!(with.milestones[0].remain, without.milestones[0].remain);
+        assert_eq!(with.milestones[0].years, without.milestones[0].years);
+        assert_eq!(
+            with.milestones[0].eta.as_deref(),
+            without.milestones[0].eta.as_deref()
+        );
+    }
+
+    /// The comparison is strict: after is late, equal is not, and formula
+    /// goals use the same rule as milestones.
+    #[test]
+    fn overview_goals_compare_eta_strictly_after_target() {
+        let mut input = goals_input();
+        input.goal1_target_date = chrono::NaiveDate::from_ymd_opt(2026, 11, 24);
+        input.goal2_target_date = chrono::NaiveDate::from_ymd_opt(2029, 8, 19);
+        input.goal3_target_date = chrono::NaiveDate::from_ymd_opt(2027, 1, 1);
+        input.final_target_date = chrono::NaiveDate::from_ymd_opt(2999, 1, 1);
+        let goals = overview_goals(&input);
+
+        assert_eq!(goals.milestones[0].eta.as_deref(), Some("2026-11-25"));
+        assert!(goals.milestones[0].eta_after_target);
+        assert_eq!(goals.milestones[1].eta.as_deref(), Some("2029-08-19"));
+        assert!(!goals.milestones[1].eta_after_target);
+        assert!(goals.third.eta.is_some());
+        assert!(goals.third.eta_after_target);
+        assert!(goals.final_goal.eta.is_some());
+        assert!(!goals.final_goal.eta_after_target);
+        assert_eq!(goals.third.target_date.as_deref(), Some("2027-01-01"));
+        assert_eq!(goals.final_goal.target_date.as_deref(), Some("2999-01-01"));
+    }
+
+    /// A missing ETA — whether inputs are absent or the goal is reached — is
+    /// never late, even with a target date stored.
+    #[test]
+    fn overview_goals_missing_or_reached_eta_is_never_late() {
+        let mut input = goals_input();
+        input.current_invest = None;
+        input.goal1_target_date = chrono::NaiveDate::from_ymd_opt(2020, 1, 1);
+        let goals = overview_goals(&input);
+        assert!(goals.milestones[0].eta.is_none());
+        assert!(!goals.milestones[0].eta_after_target);
+
+        let mut input = goals_input();
+        input.goal1_amount = Some(1_000_000.0); // below current_invest
+        input.goal1_target_date = chrono::NaiveDate::from_ymd_opt(2020, 1, 1);
+        input.total_assets = 20_000_000.0; // above the Final Target
+        input.final_target_date = chrono::NaiveDate::from_ymd_opt(2020, 1, 1);
+        let goals = overview_goals(&input);
+        assert!(goals.milestones[0].eta.is_none());
+        assert!(!goals.milestones[0].eta_after_target);
+        assert!(goals.final_goal.eta.is_none());
+        assert!(!goals.final_goal.eta_after_target);
     }
 
     #[test]

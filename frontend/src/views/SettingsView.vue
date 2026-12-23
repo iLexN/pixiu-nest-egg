@@ -14,6 +14,7 @@ import {
 } from '../api'
 import { fmtMoney, fmtPercent, fmtPercentShort } from '../format'
 import InlineForm from '../components/InlineForm.vue'
+import DateInput from '../components/DateInput.vue'
 import { numOrNull } from '../parse'
 import { usePage } from '../page'
 
@@ -164,6 +165,20 @@ const goal2Draft = ref<string | number>('')
 const goal3InflationDraft = ref<string | number>('')
 const goal3YearsDraft = ref<string | number>('')
 const finalReplacementDraft = ref<string | number>('')
+const goal1TargetDateDraft = ref('')
+const goal2TargetDateDraft = ref('')
+const goal3TargetDateDraft = ref('')
+const finalTargetDateDraft = ref('')
+
+const hasGoalTargetDates = computed(
+  () =>
+    Boolean(
+      settings.value?.goal1_target_date ||
+        settings.value?.goal2_target_date ||
+        settings.value?.goal3_target_date ||
+        settings.value?.final_target_date,
+    ),
+)
 
 function startGoalsEdit() {
   goal1Draft.value = settings.value?.goal1_amount ?? ''
@@ -171,6 +186,10 @@ function startGoalsEdit() {
   goal3InflationDraft.value = settings.value?.goal3_inflation ?? ''
   goal3YearsDraft.value = settings.value?.goal3_years ?? ''
   finalReplacementDraft.value = settings.value?.final_replacement ?? ''
+  goal1TargetDateDraft.value = settings.value?.goal1_target_date ?? ''
+  goal2TargetDateDraft.value = settings.value?.goal2_target_date ?? ''
+  goal3TargetDateDraft.value = settings.value?.goal3_target_date ?? ''
+  finalTargetDateDraft.value = settings.value?.final_target_date ?? ''
   editingSection.value = 'goals'
 }
 
@@ -199,6 +218,10 @@ function saveGoals() {
       goal3_inflation: goal3Inflation,
       goal3_years: goal3Years,
       final_replacement: finalReplacement,
+      goal1_target_date: goal1TargetDateDraft.value || null,
+      goal2_target_date: goal2TargetDateDraft.value || null,
+      goal3_target_date: goal3TargetDateDraft.value || null,
+      final_target_date: finalTargetDateDraft.value || null,
     })
     editingSection.value = null
   }, { message: '已儲存設定' })
@@ -680,6 +703,11 @@ onMounted(reload)
         {{ fmtPercentShort(settings?.final_replacement) || '—' }}
         <button type="button" class="link" @click="startGoalsEdit">編輯</button>
       </p>
+      <p v-if="hasGoalTargetDates" class="muted settings-line">
+        目標日期 1st {{ settings?.goal1_target_date || '—' }} · 2nd
+        {{ settings?.goal2_target_date || '—' }} · 3rd {{ settings?.goal3_target_date || '—' }} ·
+        Final {{ settings?.final_target_date || '—' }}
+      </p>
       <InlineForm
         v-if="editingSection === 'goals'"
         title="目標"
@@ -691,8 +719,16 @@ onMounted(reload)
           <input v-model="goal1Draft" type="number" step="any" inputmode="decimal" />
         </label>
         <label>
+          1st 目標日期（留空清除）
+          <DateInput v-model="goal1TargetDateDraft" />
+        </label>
+        <label>
           2nd 目標金額（留空清除）
           <input v-model="goal2Draft" type="number" step="any" inputmode="decimal" />
+        </label>
+        <label>
+          2nd 目標日期（留空清除）
+          <DateInput v-model="goal2TargetDateDraft" />
         </label>
         <label>
           3rd 通脹倍數（留空回復 1.07）
@@ -703,6 +739,10 @@ onMounted(reload)
           <input v-model="goal3YearsDraft" type="number" step="1" inputmode="numeric" />
         </label>
         <label>
+          3rd 目標日期（留空清除）
+          <DateInput v-model="goal3TargetDateDraft" />
+        </label>
+        <label>
           Final 薪金替代率（留空回復 0.7）
           <input
             v-model="finalReplacementDraft"
@@ -710,6 +750,10 @@ onMounted(reload)
             step="any"
             inputmode="decimal"
           />
+        </label>
+        <label>
+          Final 目標日期（留空清除）
+          <DateInput v-model="finalTargetDateDraft" />
         </label>
       </InlineForm>
     </div>
