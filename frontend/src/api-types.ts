@@ -1523,6 +1523,11 @@ export interface components {
             interest: number;
             /** Format: double */
             principal: number;
+            /**
+             * Format: double
+             * @description Σ principal ÷ the total active principal; absent when that total is 0.
+             */
+            share: number | null;
             /** Format: double */
             total: number;
         };

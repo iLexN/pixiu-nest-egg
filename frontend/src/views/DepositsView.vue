@@ -9,7 +9,7 @@ import {
   type Deposit,
   type DepositSummary,
 } from '../api'
-import { fmtBank, fmtMoney } from '../format'
+import { fmtBank, fmtMoney, fmtPercent } from '../format'
 import { usePage } from '../page'
 
 const summary = ref<DepositSummary | null>(null)
@@ -133,6 +133,7 @@ onMounted(reload)
             <th scope="col" class="num">合計</th>
             <th scope="col" class="num">利息</th>
             <th scope="col" class="num">定期</th>
+            <th scope="col" class="num">佔比</th>
           </tr>
         </thead>
         <tbody>
@@ -141,9 +142,10 @@ onMounted(reload)
             <td class="num">{{ fmtMoney(bank.total) }}</td>
             <td class="num">{{ fmtMoney(bank.interest) }}</td>
             <td class="num">{{ fmtMoney(bank.principal) }}</td>
+            <td class="num">{{ fmtPercent(bank.share) || '—' }}</td>
           </tr>
           <tr v-if="summary.banks.length === 0">
-            <td colspan="4" class="muted">沒有未到期的定期</td>
+            <td colspan="5" class="muted">沒有未到期的定期</td>
           </tr>
         </tbody>
       </table>

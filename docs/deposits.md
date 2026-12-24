@@ -60,8 +60,9 @@ DepositsView (定期 → 總覽)
   → GET /api/deposits/summary
       → upcoming list (unreceived deposits, earliest end first — an
         end_date in the past without 收訖 shows 已到期未收)
-      → active totals, month buckets, bank rollups (all receipt-based —
-        the same unreceived deposits the list shows)
+      → active totals, month buckets, bank rollups with each bank's
+        principal share (all receipt-based — the same unreceived
+        deposits the list shows)
       → year tables for every end year present, plus the current year
   → 收訖 on an upcoming row → POST /api/deposits/:id/receive
       → UPDATE deposits SET received_at (+ interest correction) guarded by

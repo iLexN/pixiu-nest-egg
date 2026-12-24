@@ -9,8 +9,8 @@ Canonical meanings for terms in API responses. Chinese labels are canonical; the
 | 提早贖回 (early redemption) | A 收訖 whose 收訖日 precedes the deposit's contract `end_date` — stored `end_date` shortens to the 收訖日 and `note1`/`note` gains a `提早贖回，原到期 <original end_date>` annotation. The dep-end item and month 利息 land in the received month. |
 | 待定 | Pending coupon/dividend with no fixed amount — an estimate, never money arrived. |
 | 已到期未收 | Past end/maturity date but unreceived — still ACTIVE. Activity is `!收訖`, never the date. |
-| 定期 | Time deposit; active until principal 收訖. Status `active|ended`. |
-| 債券 | Bond; active until principal 收訖, not maturity date. Status `active|matured`. |
+| 定期 | Time deposit; active until principal 收訖. Status `active/ended`. |
+| 債券 | Bond; active until principal 收訖, not maturity date. Status `active/matured`. |
 | Coupon | A bond's scheduled interest with `pay_date`; 待定 until its rate is fixed. |
 | 活期 | Demand money — the non-broker HKD cash accounts netted: `bank` deposits (HS, 渣打) plus `card` liabilities (信用卡); a negative card balance subtracts what is owed. IBKR broker cash is NOT 活期. |
 | Cash account | Stored balance — role `bank` (活期), `card` (活期 liability) or `broker` (IBKR HKD/USD). |

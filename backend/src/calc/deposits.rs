@@ -199,6 +199,8 @@ pub struct BankRollup {
     pub principal: f64,
     pub interest: f64,
     pub total: f64,
+    /// Σ principal ÷ the total active principal; absent when that total is 0.
+    pub share: Option<f64>,
 }
 
 /// One month row of a 定期Info year table.
@@ -287,6 +289,7 @@ pub fn bank_rollup(deposits: &[DepositFacts<'_>]) -> Vec<BankRollup> {
                     principal: 0.0,
                     interest: 0.0,
                     total: 0.0,
+                    share: None,
                 });
                 groups.len() - 1
             });
@@ -294,6 +297,10 @@ pub fn bank_rollup(deposits: &[DepositFacts<'_>]) -> Vec<BankRollup> {
         group.principal += deposit.principal.unwrap_or(0.0);
         group.interest += deposit.interest.unwrap_or(0.0);
         group.total += deposit_total(deposit.principal, deposit.interest);
+    }
+    let total: f64 = groups.iter().map(|group| group.principal).sum();
+    for group in &mut groups {
+        group.share = (total != 0.0).then(|| group.principal / total);
     }
     groups.sort_by(|a, b| {
         b.principal
@@ -590,8 +597,22 @@ mod tests {
         assert!(approx_eq(banks[0].principal, 365_000.0));
         assert!(approx_eq(banks[0].interest, 2085.0));
         assert!(approx_eq(banks[0].total, 367_085.0));
+        // SC 365,000 / HS 80,000 of the 445,000 active principal.
+        assert!(approx_eq(banks[0].share.expect("share"), 0.820_224_719_1));
         assert_eq!(banks[1].bank, "HS");
         assert!(approx_eq(banks[1].principal, 80000.0));
+        assert!(approx_eq(banks[1].share.expect("share"), 0.179_775_280_9));
+    }
+
+    #[test]
+    fn bank_rollup_share_is_absent_without_principal() {
+        let deposits = vec![
+            deposit(Some("SC"), None, Some(993.0), "2026-10-12", Received::No),
+            deposit(Some("HS"), Some(0.0), None, "2026-11-17", Received::No),
+        ];
+        let banks = bank_rollup(&deposits);
+        assert_eq!(banks.len(), 2);
+        assert!(banks.iter().all(|bank| bank.share.is_none()));
     }
 
     #[test]
