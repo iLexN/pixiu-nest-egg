@@ -190,6 +190,13 @@ Each row in the trade history SHALL offer a 複製 action, listed before 編輯,
 - **WHEN** the clipboard write succeeds
 - **THEN** the row briefly shows that the trade was copied, and if the write fails a visible 複製失敗 message is shown instead
 
+### Requirement: Copying over plain-HTTP LAN access
+The trade-history 複製 action SHALL copy the trade summary to the clipboard in current Chrome when the UI is accessed through a plain-HTTP LAN address.
+
+#### Scenario: Copying a trade over LAN HTTP
+- **WHEN** the user opens the UI at a plain-HTTP LAN address in current Chrome and chooses 複製 on a trade
+- **THEN** the clipboard holds that trade's four-line summary and the row briefly shows that the trade was copied
+
 ### Requirement: US trade cash settlement
 Recording a US trade with 股數 > 0 SHALL adjust the USD `broker` cash account by the trade's signed total — BUY subtracts the total, SELL adds it — in the same write as the trade itself. US trades with 股數 0 (price-adjustment rows) and all HK trades SHALL move no broker cash. Settlement SHALL record the applied signed amount on the trade so it can be reversed exactly; a trade carrying no recorded amount moved no cash. US trades SHALL record no month item — the money never touches 活期.
 

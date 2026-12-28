@@ -179,7 +179,8 @@ Editing a trade changes only that trade row (plus the broker cash its settlement
 ```text
 複製 in a TradeTable row's ⋯ menu
   → frontend builds a four-line labeled summary (code, 股數, $單價, 日期; 賣出 labels on SELL rows)
-  → navigator.clipboard.writeText
+  → copyText tries navigator.clipboard.writeText when available
+  → if unavailable or rejected, a temporary textarea uses document.execCommand('copy')
 ```
 
 Copying is frontend only — no API call — and the summary uses the raw stored values, so pasting re-types a trade exactly as entered.

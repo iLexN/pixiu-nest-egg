@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Stock, Trade } from '../api'
+import { copyText } from '../clipboard'
 import { fmtMoney, fmtPercent, fmtPrice, fmtShares, signClass } from '../format'
 import RowActions from './RowActions.vue'
 
@@ -61,14 +62,14 @@ async function copyTrade(trade: Trade) {
     `${buy ? '買入價格' : '賣出價格'}：\t$${String(trade.unit_price)}`,
     `${buy ? '買入日期' : '賣出日期'}：\t${trade.trade_date}`,
   ].join('\n')
-  try {
-    await navigator.clipboard.writeText(text)
+  const copied = await copyText(text).catch(() => false)
+  if (copied) {
     copiedId.value = trade.id
     copyErrorId.value = null
     setTimeout(() => {
       if (copiedId.value === trade.id) copiedId.value = null
     }, 1500)
-  } catch {
+  } else {
     copiedId.value = null
     copyErrorId.value = trade.id
   }
