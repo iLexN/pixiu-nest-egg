@@ -17,7 +17,7 @@ Page read models (`GET …/summary`) live in `service/`; routes only parse the q
 
 Stored `YYYY-MM-DD` columns parse through `store::stored_date` — a failed parse is `Corrupt` (409), never a request error. Two explicitly different rules, not drift: request-input dates validate to `FieldError` (routes/`service`), and deliberate leniency (`.ok()`/`.unwrap_or` defaults on optional stored values) stays lenient.
 
-### Amendment (2026-12-28)
+### Amendment (2026-12-28, reads)
 
 Single-domain list reads (`GET /api/…` list endpoints — stocks, trades, deposits,
 bonds, dividends, family, aia, cash-accounts, manual-assets, fx, ibkr transfers)
@@ -27,3 +27,14 @@ Reads that assemble multiple stores or derive figures (the `…/summary` page re
 models, and `months::list` through `MonthBook`) go through `service/`. The read
 convention is therefore: single-domain list → `store`, assembled/derived read →
 `service`.
+
+### Amendment (2026-12-28, writes)
+
+Write routes are pure "parse → call `service` → return": they reach neither
+`store/` nor domain logic. A `service` write function resolves its own defaults
+(e.g. `interest.or(deposit.interest)`, `credit_amount.or(bond.principal)`,
+`input_mode.unwrap_or(market.default_input_mode())`) and returns the reloaded
+row — never an `i64` the route must `load_*` back. Shape validation (parse,
+ranges, non-negative/finite) stays in the route; domain validation and default
+resolution travel with the `service` workflow. This is the write counterpart of
+the read convention above: routes touch `store` neither for reads nor writes.
