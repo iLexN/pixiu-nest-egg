@@ -120,21 +120,28 @@ pub struct ReceiveInput {
     pub bank_in: bool,
     /// The chosen account; `None` falls back to the currency default.
     pub account_id: Option<i64>,
-    /// The credited amount; the route defaults it to the principal.
-    pub credit_amount: f64,
+    /// The credited amount; `None` defaults to the principal.
+    pub credit_amount: Option<f64>,
 }
 
 /// 收訖 the bond's principal return — one transaction: mark received,
 /// credit the amount into a cash account, and record the maturity month's
 /// `bond-end` item at the credited amount (the principal when nothing was
-/// credited). `Err(Conflict)` on an already-received bond.
-pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result<(), ServiceError> {
+/// credited). `Err(Conflict)` on an already-received bond. Returns the
+/// reloaded row.
+pub async fn receive(
+    pool: &SqlitePool,
+    id: i64,
+    input: &ReceiveInput,
+) -> Result<Bond, ServiceError> {
     let bond = bonds::load_bond(pool, id).await?;
     if bond.received_at.is_some() {
         return Err(ServiceError::Conflict(format!(
             "bond {id} is already received"
         )));
     }
+    // A credited amount defaults to the principal.
+    let credit_amount = input.credit_amount.unwrap_or(bond.principal);
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
     // Zero rows means a concurrent receive won the race inside the
@@ -147,7 +154,7 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
     receipt::receive(
         &mut tx,
         receipt::ReceiptKey::BondEnd(id),
-        input.credit_amount,
+        credit_amount,
         &receipt::BankInTarget {
             currency: Currency::Hkd,
             bank_in: input.bank_in.into(),
@@ -157,7 +164,7 @@ pub async fn receive(pool: &SqlitePool, id: i64, input: &ReceiveInput) -> Result
     )
     .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(bonds::load_bond(pool, id).await?)
 }
 
 /// Create a bond: validate, take the next `sort_order`, insert (a past
@@ -365,7 +372,7 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: false,
                 account_id: None,
-                credit_amount: 100_000.0,
+                credit_amount: Some(100_000.0),
             },
         )
         .await
@@ -508,7 +515,7 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: true,
                 account_id: None,
-                credit_amount: 99500.0,
+                credit_amount: Some(99500.0),
             },
         )
         .await
@@ -526,7 +533,7 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: false,
                 account_id: None,
-                credit_amount: 100_000.0,
+                credit_amount: Some(100_000.0),
             },
         )
         .await
@@ -625,7 +632,7 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: true,
                 account_id: None,
-                credit_amount: 50000.0,
+                credit_amount: Some(50000.0),
             },
         )
         .await
@@ -650,7 +657,7 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: true,
                 account_id: None,
-                credit_amount: 50000.0,
+                credit_amount: Some(50000.0),
             },
         )
         .await
@@ -791,7 +798,7 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: true,
                 account_id: None,
-                credit_amount: 100_000.0,
+                credit_amount: Some(100_000.0),
             },
         )
         .await
@@ -850,7 +857,7 @@ mod tests {
                 received_at: today().to_string(),
                 bank_in: true,
                 account_id: None,
-                credit_amount: 100_000.0,
+                credit_amount: Some(100_000.0),
             },
         )
         .await

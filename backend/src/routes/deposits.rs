@@ -62,10 +62,9 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<NewDeposit>,
 ) -> Result<(StatusCode, Json<Deposit>), ApiError> {
-    let id = crate::service::deposits::create(&state.pool, &body).await?;
     Ok((
         StatusCode::CREATED,
-        Json(store::load_one(&state.pool, id).await?),
+        Json(crate::service::deposits::create(&state.pool, &body).await?),
     ))
 }
 
@@ -148,22 +147,21 @@ pub async fn receive(
     Path(id): Path<i64>,
     Json(body): Json<ReceiveDeposit>,
 ) -> Result<Json<Deposit>, ApiError> {
-    let existing = store::load_one(&state.pool, id).await?;
     let received_at = parse_received_at(body.received_at.as_deref())?;
-    let interest = non_negative_or("interest", body.interest, existing.interest)?;
-    crate::service::deposits::receive(
-        &state.pool,
-        id,
-        &crate::service::deposits::ReceiveInput {
-            received_at,
-            interest,
-            bank_in: body.bank_in.unwrap_or(true),
-            account_id: body.account_id,
-        },
-    )
-    .await?;
-
-    Ok(Json(store::load_one(&state.pool, id).await?))
+    let interest = non_negative_or("interest", body.interest, None)?;
+    Ok(Json(
+        crate::service::deposits::receive(
+            &state.pool,
+            id,
+            &crate::service::deposits::ReceiveInput {
+                received_at,
+                interest,
+                bank_in: body.bank_in.unwrap_or(true),
+                account_id: body.account_id,
+            },
+        )
+        .await?,
+    ))
 }
 
 /// Every figure here is derived from the stored deposits on each read.

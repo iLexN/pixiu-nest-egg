@@ -4,7 +4,6 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 
 use super::{AppState, parse_market, parse_order};
-use crate::calc::{TradeInput, validate_trade};
 use crate::error::{ApiError, ErrorBody};
 use crate::models::{NewTrade, Trade, TradePatch};
 use crate::store::trades as store;
@@ -69,38 +68,9 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body): Json<NewTrade>,
 ) -> Result<(StatusCode, Json<Trade>), ApiError> {
-    let (stock_id, market) = crate::service::stocks::resolve_field(
-        &state.pool,
-        body.stock_id,
-        body.market,
-        body.code.as_deref(),
-    )
-    .await?;
-
-    let input_mode = body.input_mode.unwrap_or(market.default_input_mode());
-    let validated = validate_trade(&TradeInput {
-        trade_type: &body.trade_type,
-        trade_date: &body.trade_date,
-        shares: body.shares,
-        unit_price: body.unit_price,
-        total: body.total,
-        fee: body.fee,
-        input_mode,
-        note: body.note.as_deref(),
-    })
-    .map_err(ApiError::Validation)?;
-
-    let id = crate::service::trades::create(
-        &state.pool,
-        stock_id,
-        market,
-        &validated,
-        body.note.as_deref(),
-    )
-    .await?;
     Ok((
         StatusCode::CREATED,
-        Json(store::load_one(&state.pool, id).await?),
+        Json(crate::service::trades::create(&state.pool, &body).await?),
     ))
 }
 

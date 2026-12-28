@@ -181,7 +181,7 @@ pub async fn create_event(
     policy_id: i64,
     validated: &ValidatedAiaEvent,
     note: Option<&str>,
-) -> Result<i64, ServiceError> {
+) -> Result<AiaEvent, ServiceError> {
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
     let policy = aia::row_to_policy(&aia::policy_row(&mut *tx, policy_id).await?)?;
 
@@ -238,7 +238,7 @@ pub async fn create_event(
     }
 
     tx.commit().await.map_err(StoreError::from)?;
-    Ok(id)
+    Ok(aia::load_event(pool, id).await?)
 }
 
 /// Delete an event and undo it in one transaction: the amount leaves its
@@ -320,7 +320,8 @@ mod tests {
         };
         let id = create_event(&pool, policy_id, &validated, None)
             .await
-            .expect("event");
+            .expect("event")
+            .id;
 
         let (premium, years, next) = figures(&pool, policy_id).await;
         assert_eq!(premium, 1100.0);

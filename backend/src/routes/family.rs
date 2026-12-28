@@ -146,9 +146,8 @@ pub async fn receive(
     Path(id): Path<i64>,
     Json(body): Json<ReceiveFamilyDeposit>,
 ) -> Result<Json<FamilyDeposit>, ApiError> {
-    let existing = store::load_one(&state.pool, id).await?;
     let received_at = parse_received_at(body.received_at.as_deref())?;
-    let interest = finite_or("interest", body.interest, existing.interest)?;
+    let interest = finite_or("interest", body.interest, None)?;
 
     Ok(Json(
         crate::service::family::mark_received(

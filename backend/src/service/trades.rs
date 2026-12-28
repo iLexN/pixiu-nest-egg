@@ -1,7 +1,7 @@
 use sqlx::SqlitePool;
 
 use crate::calc::{FieldError, TradeInput, ValidatedTrade, validate_trade};
-use crate::models::{Currency, InputMode, Market, Trade, TradePatch, TradeType};
+use crate::models::{Currency, InputMode, Market, NewTrade, Trade, TradePatch, TradeType};
 use crate::patch::merge_text;
 use crate::service::ServiceError;
 use crate::store::{StoreError, now_timestamp, trades as store};
@@ -20,17 +20,39 @@ fn settlement(trade: &ValidatedTrade, market: Market) -> Option<f64> {
     })
 }
 
-/// Create a trade and, in the same transaction, apply its settlement to the
-/// USD broker account when the rule applies — recording the applied amount
-/// on the row so a later edit or delete reverses exactly it. The market's
-/// totals are recorded post-commit (ADR-0007).
-pub async fn create(
+/// Create a trade: resolve the stock, default `input_mode`, validate, then
+/// settle and write in one transaction. The market's totals are recorded
+/// post-commit (ADR-0007). Returns the reloaded row.
+pub async fn create(pool: &SqlitePool, body: &NewTrade) -> Result<Trade, ServiceError> {
+    let (stock_id, market) =
+        super::stocks::resolve_field(pool, body.stock_id, body.market, body.code.as_deref())
+            .await?;
+    let input_mode = body.input_mode.unwrap_or(market.default_input_mode());
+    let validated = validate_trade(&TradeInput {
+        trade_type: &body.trade_type,
+        trade_date: &body.trade_date,
+        shares: body.shares,
+        unit_price: body.unit_price,
+        total: body.total,
+        fee: body.fee,
+        input_mode,
+        note: body.note.as_deref(),
+    })
+    .map_err(ServiceError::Validation)?;
+
+    create_validated(pool, stock_id, market, &validated, body.note.as_deref()).await
+}
+
+/// The settlement half of [`create`]: apply the signed amount to the USD
+/// broker account when the rule applies — recording the applied amount on the
+/// row so a later edit or delete reverses exactly it — then reload the row.
+async fn create_validated(
     pool: &SqlitePool,
     stock_id: i64,
     market: Market,
     trade: &ValidatedTrade,
     note: Option<&str>,
-) -> Result<i64, ServiceError> {
+) -> Result<Trade, ServiceError> {
     let applied = settlement(trade, market);
     let now = now_timestamp();
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
@@ -40,7 +62,7 @@ pub async fn create(
     }
     tx.commit().await?;
     super::summary::record_market(pool, market).await?;
-    Ok(id)
+    Ok(store::load_one(pool, id).await?)
 }
 
 /// Update a trade: load (`Err(NotFound)` while `id` names no trade), resolve
@@ -178,7 +200,9 @@ mod tests {
         set_broker_cash(&pool, Currency::Usd, 5000.0).await;
         let trade = validated(TradeType::Buy, 3.0, 696.04, 2089.12);
 
-        create(&pool, voo, Market::Us, &trade, None).await.unwrap();
+        create_validated(&pool, voo, Market::Us, &trade, None)
+            .await
+            .unwrap();
 
         assert!((broker_cash_amount(&pool, Currency::Usd).await - 2910.88).abs() < 1e-6);
         assert_eq!(
@@ -193,7 +217,7 @@ mod tests {
         let voo = seed_stock(&pool, "US", "VOO").await;
         set_broker_cash(&pool, Currency::Usd, 500.0).await;
 
-        create(
+        create_validated(
             &pool,
             voo,
             Market::Us,
@@ -212,7 +236,7 @@ mod tests {
         let voo = seed_stock(&pool, "US", "VOO").await;
         set_broker_cash(&pool, Currency::Usd, 1200.0).await;
 
-        create(
+        create_validated(
             &pool,
             voo,
             Market::Us,
@@ -233,7 +257,7 @@ mod tests {
         set_broker_cash(&pool, Currency::Usd, 100.0).await;
         set_broker_cash(&pool, Currency::Hkd, 765.42).await;
 
-        create(
+        create_validated(
             &pool,
             hk,
             Market::Hk,
@@ -243,7 +267,7 @@ mod tests {
         .await
         .unwrap();
         // A zero-share US row is a price correction, not a cash event.
-        create(
+        create_validated(
             &pool,
             voo,
             Market::Us,
@@ -263,7 +287,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let voo = seed_stock(&pool, "US", "VOO").await;
         set_broker_cash(&pool, Currency::Usd, 5000.0).await;
-        let id = create(
+        let id = create_validated(
             &pool,
             voo,
             Market::Us,
@@ -271,7 +295,8 @@ mod tests {
             None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .id;
 
         update(
             &pool,
@@ -296,7 +321,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let voo = seed_stock(&pool, "US", "VOO").await;
         set_broker_cash(&pool, Currency::Usd, 5000.0).await;
-        let id = create(
+        let id = create_validated(
             &pool,
             voo,
             Market::Us,
@@ -304,7 +329,8 @@ mod tests {
             None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .id;
 
         update(
             &pool,
@@ -358,7 +384,7 @@ mod tests {
         let pool = connect_memory().await.expect("memory db");
         let voo = seed_stock(&pool, "US", "VOO").await;
         set_broker_cash(&pool, Currency::Usd, 5000.0).await;
-        let id = create(
+        let id = create_validated(
             &pool,
             voo,
             Market::Us,
@@ -366,7 +392,8 @@ mod tests {
             None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .id;
 
         remove(&pool, id).await.unwrap();
 
@@ -386,7 +413,7 @@ mod tests {
         .await
         .unwrap();
 
-        let first = create(
+        let first = create_validated(
             &pool,
             voo,
             Market::Us,
@@ -394,13 +421,14 @@ mod tests {
             None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .id;
         assert_eq!(
             market_history_rows(&pool, "US").await,
             vec![(crate::store::today().to_string(), 2000.0, 2100.0)]
         );
 
-        let second = create(
+        let second = create_validated(
             &pool,
             voo,
             Market::Us,
@@ -408,7 +436,8 @@ mod tests {
             None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .id;
         assert_eq!(
             market_history_rows(&pool, "US").await,
             vec![(crate::store::today().to_string(), 4800.0, 4900.0)]
@@ -452,7 +481,7 @@ mod tests {
         let voo = seed_stock(&pool, "US", "VOO").await;
         let qqq = seed_stock(&pool, "US", "QQQ").await;
         let hsbc = seed_stock(&pool, "HK", "0005").await;
-        let id = create(
+        let id = create_validated(
             &pool,
             voo,
             Market::Us,
@@ -460,7 +489,8 @@ mod tests {
             None,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .id;
 
         for wrong in [hsbc, 9999] {
             let err = update(
@@ -510,9 +540,10 @@ mod tests {
             input_mode: InputMode::HkTotal,
             ..validated(TradeType::Buy, 30000.0, 3.2, 96523.15)
         };
-        let id = create(&pool, hk, Market::Hk, &hk_total, None)
+        let id = create_validated(&pool, hk, Market::Hk, &hk_total, None)
             .await
-            .unwrap();
+            .unwrap()
+            .id;
 
         // HK_TOTAL: total is authoritative, fee derives; absent input_mode
         // keeps the stored mode.

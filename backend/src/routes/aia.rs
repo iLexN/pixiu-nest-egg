@@ -181,17 +181,17 @@ pub async fn create_event(
     })
     .map_err(ApiError::Validation)?;
 
-    let id = crate::service::aia::create_event(
-        &state.pool,
-        body.policy_id,
-        &validated,
-        body.note.as_deref(),
-    )
-    .await?;
-
     Ok((
         StatusCode::CREATED,
-        Json(store::load_event(&state.pool, id).await?),
+        Json(
+            crate::service::aia::create_event(
+                &state.pool,
+                body.policy_id,
+                &validated,
+                body.note.as_deref(),
+            )
+            .await?,
+        ),
     ))
 }
 

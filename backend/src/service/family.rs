@@ -125,6 +125,8 @@ pub async fn mark_received(
     input: &ReceiveInput,
 ) -> Result<FamilyDeposit, ServiceError> {
     let deposit = family::load_one(pool, id).await?;
+    // A corrected interest defaults to the stored one.
+    let interest = input.interest.or(deposit.interest);
     let (end_date, note) = early_redemption(
         &deposit.end_date,
         &input.received_at,
@@ -135,7 +137,7 @@ pub async fn mark_received(
         id,
         family::MarkReceived {
             received_at: &input.received_at,
-            interest: input.interest,
+            interest,
             end_date: &end_date,
             note: note.as_deref(),
         },

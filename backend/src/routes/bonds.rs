@@ -120,22 +120,21 @@ pub async fn receive(
     Path(id): Path<i64>,
     Json(body): Json<ReceiveBond>,
 ) -> Result<Json<Bond>, ApiError> {
-    let existing = store::load_bond(&state.pool, id).await?;
     let received_at = parse_received_at(body.received_at.as_deref())?;
-    let credit_amount = non_negative_or("credit_amount", body.credit_amount, existing.principal)?;
-    crate::service::bonds::receive(
-        &state.pool,
-        id,
-        &crate::service::bonds::ReceiveInput {
-            received_at,
-            bank_in: body.bank_in.unwrap_or(true),
-            account_id: body.account_id,
-            credit_amount,
-        },
-    )
-    .await?;
-
-    Ok(Json(store::load_bond(&state.pool, id).await?))
+    let credit_amount = non_negative_or("credit_amount", body.credit_amount, None)?;
+    Ok(Json(
+        crate::service::bonds::receive(
+            &state.pool,
+            id,
+            &crate::service::bonds::ReceiveInput {
+                received_at,
+                bank_in: body.bank_in.unwrap_or(true),
+                account_id: body.account_id,
+                credit_amount,
+            },
+        )
+        .await?,
+    ))
 }
 
 /// Deleting a bond removes its coupons: nothing outside the bond references
@@ -308,7 +307,7 @@ mod tests {
                 received_at: "2026-11-12".to_string(),
                 bank_in: false,
                 account_id: None,
-                credit_amount: 50000.0,
+                credit_amount: Some(50000.0),
             },
         )
         .await
@@ -349,7 +348,7 @@ mod tests {
                 received_at: "2026-11-12".to_string(),
                 bank_in: true,
                 account_id: Some(hs_id),
-                credit_amount: 50000.0,
+                credit_amount: Some(50000.0),
             },
         )
         .await

@@ -109,10 +109,9 @@ pub async fn convert(
     Path(id): Path<i64>,
     Json(body): Json<NewDeposit>,
 ) -> Result<(StatusCode, Json<Deposit>), ApiError> {
-    let deposit_id = crate::service::deposits::convert_plan(&state.pool, id, body).await?;
     Ok((
         StatusCode::CREATED,
-        Json(crate::store::deposits::load_one(&state.pool, deposit_id).await?),
+        Json(crate::service::deposits::convert_plan(&state.pool, id, body).await?),
     ))
 }
 
