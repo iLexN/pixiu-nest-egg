@@ -16,3 +16,14 @@ Page read models (`GET …/summary`) live in `service/`; routes only parse the q
 ### Amendment (2026-11-18)
 
 Stored `YYYY-MM-DD` columns parse through `store::stored_date` — a failed parse is `Corrupt` (409), never a request error. Two explicitly different rules, not drift: request-input dates validate to `FieldError` (routes/`service`), and deliberate leniency (`.ok()`/`.unwrap_or` defaults on optional stored values) stays lenient.
+
+### Amendment (2026-12-28)
+
+Single-domain list reads (`GET /api/…` list endpoints — stocks, trades, deposits,
+bonds, dividends, family, aia, cash-accounts, manual-assets, fx, ibkr transfers)
+call `store/` directly from `routes/`: a forwarding `service::<domain>::list` would
+be the shallow pass-through rejected above under "Everything through service".
+Reads that assemble multiple stores or derive figures (the `…/summary` page read
+models, and `months::list` through `MonthBook`) go through `service/`. The read
+convention is therefore: single-domain list → `store`, assembled/derived read →
+`service`.
