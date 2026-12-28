@@ -8,7 +8,7 @@ import {
   type AiaSummary,
 } from '../api'
 import { fmtMoney, fmtMonth, fmtPercent, signClass, shiftYearIso, todayIso } from '../format'
-import { numOrNull } from '../parse'
+import { numOrNull, strOrNull } from '../parse'
 import DateInput from '../components/DateInput.vue'
 import InlineForm from '../components/InlineForm.vue'
 import RowActions from '../components/RowActions.vue'
@@ -112,14 +112,14 @@ function savePolicy() {
     }
     const body = {
       label: policyDraft.value.label.trim(),
-      policy_no: policyDraft.value.policy_no.trim() || null,
+      policy_no: strOrNull(policyDraft.value.policy_no),
       next_pay_date: policyDraft.value.next_pay_date || null,
       premium_usd: premium,
       value_usd: value,
       remaining_years: numOrNull(policyDraft.value.remaining_years),
       withdrew_usd: withdrew,
-      note: policyDraft.value.note.trim() || null,
-      link: policyDraft.value.link.trim() || null,
+      note: strOrNull(policyDraft.value.note),
+      link: strOrNull(policyDraft.value.link),
       excluded: policyDraft.value.excluded,
       in_account: policyDraft.value.in_account,
     }
@@ -181,7 +181,7 @@ function savePay() {
       event_date: current.event_date,
       amount_usd: amount,
       next_pay_date: current.next_pay_date || null,
-      note: current.note.trim() || null,
+      note: strOrNull(current.note),
     })
     paying.value = null
   }, { message: '已記錄繳費 — 已繳保費、餘下年期及下期繳費日已更新' })
@@ -211,7 +211,7 @@ function saveWithdraw() {
       kind: 'withdrawal',
       event_date: current.event_date,
       amount_usd: amount,
-      note: current.note.trim() || null,
+      note: strOrNull(current.note),
     })
     withdrawing.value = null
   }, { message: '已記錄提取' })
@@ -241,7 +241,7 @@ function startNote() {
 
 function saveNote() {
   run(async () => {
-    await api.updateAiaNote(noteDraft.value.trim() || null)
+    await api.updateAiaNote(strOrNull(noteDraft.value))
     noteLoaded.value = false
   }, { message: '已儲存備註' })
 }

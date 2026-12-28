@@ -5,6 +5,7 @@ import { compareClass, fmtFigures, fmtMoney, fmtPercent, signClass } from '../fo
 import InlineForm from '../components/InlineForm.vue'
 import RowActions from '../components/RowActions.vue'
 import { usePage } from '../page'
+import { strOrNull } from '../parse'
 
 const { data, message, error, reload, run } = usePage(() => api.mpfOverview())
 const overview = computed(() => data.value)
@@ -70,11 +71,11 @@ function saveAccount() {
     const balance = parseAmount('balance')
     const body = {
       label: draft.value.label.trim(),
-      trustee: draft.value.trustee.trim() || null,
+      trustee: strOrNull(draft.value.trustee),
       contributions,
       balance,
-      plan_name: draft.value.plan_name.trim() || null,
-      member_no: draft.value.member_no.trim() || null,
+      plan_name: strOrNull(draft.value.plan_name),
+      member_no: strOrNull(draft.value.member_no),
     }
     if (wasNew) {
       await api.createMpfAccount(body)
@@ -106,7 +107,7 @@ function startNote() {
 
 function saveNote() {
   run(async () => {
-    await api.updateMpfNote(noteDraft.value.trim() || null)
+    await api.updateMpfNote(strOrNull(noteDraft.value))
     noteLoaded.value = false
   }, { message: '已儲存備註' })
 }

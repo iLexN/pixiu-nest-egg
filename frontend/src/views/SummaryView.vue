@@ -23,6 +23,7 @@ import {
   signClass,
 } from '../format'
 import { usePage } from '../page'
+import { strOrNull } from '../parse'
 
 const props = defineProps<{ market: Market }>()
 
@@ -103,7 +104,7 @@ function startNoteEdit(stock: SummaryStock) {
 
 function saveNote(id: number) {
   run(async () => {
-    await api.updateStock(id, { note: noteDraft.value.trim() || null })
+    await api.updateStock(id, { note: strOrNull(noteDraft.value) })
     editingNote.value = null
   })
 }

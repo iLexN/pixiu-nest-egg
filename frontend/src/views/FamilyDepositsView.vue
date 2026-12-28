@@ -11,7 +11,7 @@ import {
   type FamilyHolderSummary,
 } from '../api'
 import { fmtBank, fmtBankName, fmtMoney, googleCalendarUrl, todayIso } from '../format'
-import { numOrNull } from '../parse'
+import { numOrNull, strOrNull } from '../parse'
 import { usePage } from '../page'
 
 const summary = ref<FamilyDepositSummary | null>(null)
@@ -120,7 +120,7 @@ function startNote(holder: FamilyHolderSummary) {
 
 function saveNote(holder: string) {
   run(async () => {
-    await api.updateFamilyHolderNote(holder, noteDraft.value.trim() || null)
+    await api.updateFamilyHolderNote(holder, strOrNull(noteDraft.value))
     editingNote.value = null
   }, { message: '已儲存備註' })
 }
@@ -195,13 +195,13 @@ function saveDeposit() {
     }
     const body = {
       holder,
-      label: draft.value.label.trim() || null,
-      bank: draft.value.bank.trim() || null,
+      label: strOrNull(draft.value.label),
+      bank: strOrNull(draft.value.bank),
       principal: numOrNull(draft.value.principal),
       interest: numOrNull(draft.value.interest),
       start_date: draft.value.start_date || null,
       end_date: draft.value.end_date,
-      note: draft.value.note.trim() || null,
+      note: strOrNull(draft.value.note),
     }
     if (editing.value) {
       await api.updateFamilyDeposit(editing.value.id, body)

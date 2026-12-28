@@ -10,7 +10,7 @@ import {
 } from '../api'
 import { fmtMoney, fmtMonth, signClass, todayIso } from '../format'
 import InlineForm from './InlineForm.vue'
-import { numOrNull } from '../parse'
+import { numOrNull, strOrNull } from '../parse'
 import type { PageRun } from '../page'
 
 const props = defineProps<{ detail: MonthDetail; run: PageRun }>()
@@ -99,7 +99,7 @@ function saveMonth() {
     salary: numOrNull(monthDraft.value.salary),
     end_cash_override: numOrNull(monthDraft.value.end_cash_override),
     pool_input: numOrNull(monthDraft.value.pool_input) ?? 0,
-    note: monthDraft.value.note.trim() || null,
+    note: strOrNull(monthDraft.value.note),
   }
   props.run(() => api.patchMonth(props.detail.month.month, patch), {
     message: '已儲存月份',
@@ -168,11 +168,11 @@ function saveItem() {
       throw new Error('金額必須是數字')
     }
     await api.updateMonthItem(item.id, {
-      label: itemDraft.value.label.trim() || null,
+      label: strOrNull(itemDraft.value.label),
       amount,
       exclude_from_living:
         item.category === 'entertainment' ? itemDraft.value.exclude_from_living : false,
-      note: itemDraft.value.note.trim() || null,
+      note: strOrNull(itemDraft.value.note),
     })
     editingItem.value = null
   }, { message: '已儲存項目' })
@@ -207,11 +207,11 @@ function addItem() {
     }
     await api.createMonthItem(props.detail.month.month, {
       category: newItem.value.category,
-      label: newItem.value.label.trim() || null,
+      label: strOrNull(newItem.value.label),
       amount,
       exclude_from_living:
         newItem.value.category === 'entertainment' ? newItem.value.exclude_from_living : false,
-      note: newItem.value.note.trim() || null,
+      note: strOrNull(newItem.value.note),
     })
     newItem.value = {
       category: 'adjustment',

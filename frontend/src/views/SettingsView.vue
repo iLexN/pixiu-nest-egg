@@ -15,7 +15,7 @@ import {
 import { fmtMoney, fmtPercent, fmtPercentShort } from '../format'
 import InlineForm from '../components/InlineForm.vue'
 import DateInput from '../components/DateInput.vue'
-import { numOrNull } from '../parse'
+import { numOrNull, strOrNull } from '../parse'
 import { usePage } from '../page'
 
 const settings = ref<AppSettings | null>(null)
@@ -239,7 +239,7 @@ function startCalendarEdit() {
 function saveCalendar() {
   run(async () => {
     await api.updateSettings({
-      calendar_private_id: privateCalendarDraft.value.trim() || null,
+      calendar_private_id: strOrNull(privateCalendarDraft.value),
     })
     editingSection.value = null
   }, { message: '已儲存設定' })
@@ -285,7 +285,7 @@ function saveAsset() {
       label: assetDraft.value.label.trim(),
       liquidity: assetDraft.value.liquidity,
       amount,
-      note: assetDraft.value.note.trim() || null,
+      note: strOrNull(assetDraft.value.note),
     }
     if (wasNew) {
       await api.createManualAsset(body)

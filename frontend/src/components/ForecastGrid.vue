@@ -11,7 +11,7 @@ import {
 } from '../api'
 import DepositForm from './DepositForm.vue'
 import { fmtMoney, signClass } from '../format'
-import { numOrNull } from '../parse'
+import { numOrNull, strOrNull } from '../parse'
 import type { PageRun } from '../page'
 
 const props = defineProps<{
@@ -116,7 +116,7 @@ function saveItem(item: ForecastItem) {
     }
     await api.updateForecastItem(item.id, {
       amount,
-      note: draft.note.trim() || null,
+      note: strOrNull(draft.note),
       // `type="month"` yields YYYY-MM; empty clears the override.
       ...(item.kind === 'hs_deposit' || item.kind === 'sc_deposit'
         ? { return_month: draft.return_month || null }

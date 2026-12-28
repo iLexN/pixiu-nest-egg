@@ -9,7 +9,7 @@ import {
   type CashAccount,
 } from '../api'
 import { fmtMoney, fmtPercent, signClass, todayIso } from '../format'
-import { numOrNull } from '../parse'
+import { numOrNull, strOrNull } from '../parse'
 import DateInput from '../components/DateInput.vue'
 import InlineForm from '../components/InlineForm.vue'
 import RowActions from '../components/RowActions.vue'
@@ -87,10 +87,10 @@ function saveBond() {
     }
     const body = {
       label: bondDraft.value.label.trim(),
-      issue_no: bondDraft.value.issue_no.trim() || null,
+      issue_no: strOrNull(bondDraft.value.issue_no),
       principal,
       maturity_date: bondDraft.value.maturity_date,
-      note: bondDraft.value.note.trim() || null,
+      note: strOrNull(bondDraft.value.note),
     }
     if (wasNew) {
       await api.createBond(body)
@@ -163,7 +163,7 @@ function saveCoupon() {
       annual_rate: ratePct === null ? null : ratePct / 100,
       per_10k: numOrNull(couponDraft.value.per_10k),
       received_amount: numOrNull(couponDraft.value.received_amount),
-      note: couponDraft.value.note.trim() || null,
+      note: strOrNull(couponDraft.value.note),
     }
     if (wasNew) {
       await api.createCoupon(body)
