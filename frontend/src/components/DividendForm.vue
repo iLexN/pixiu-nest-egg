@@ -109,7 +109,7 @@ const { form, submit, busy, error, uid } = useForm<FormState, Dividend>(
         ...payload,
       })
     },
-    onSaved: (form) => {
+    onCreate: (form) => {
       const stockId = form.stock_id
       Object.assign(form, emptyState())
       form.stock_id = stockId

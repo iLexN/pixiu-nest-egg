@@ -87,7 +87,7 @@ const { form, submit, busy, error, uid, reload } = useForm<FormState, Deposit>(
           ? await api.convertForecastItem(props.converting.id, payload)
           : await api.createDeposit(payload)
     },
-    onSaved: (form) => {
+    onCreate: (form) => {
       if (props.converting) return
       debitTouched.value = false
       Object.assign(form, emptyState())

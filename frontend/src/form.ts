@@ -10,7 +10,7 @@ export interface FormOptions<S extends object, R> {
   /** Build the payload, call the API (create vs update), return the saved row. */
   save: (form: UnwrapNestedRefs<S>, editing: R | null) => Promise<R>
   /** Optional post-create reset; defaults to re-running `empty`. */
-  onSaved?: (form: UnwrapNestedRefs<S>) => void
+  onCreate?: (form: UnwrapNestedRefs<S>) => void
 }
 
 /**
@@ -48,7 +48,7 @@ export function useForm<S extends object, R>(
       async () => {
         const saved = await opts.save(form, editing())
         if (editing() === null) {
-          if (opts.onSaved) opts.onSaved(form)
+          if (opts.onCreate) opts.onCreate(form)
           else reset()
         }
         emit(saved)
