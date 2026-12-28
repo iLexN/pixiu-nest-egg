@@ -4,21 +4,14 @@ import DepositForm from '../components/DepositForm.vue'
 import DepositReceiveForm from '../components/DepositReceiveForm.vue'
 import DepositTable from '../components/DepositTable.vue'
 import { api, type CashAccount, type Deposit } from '../api'
-import { usePage } from '../page'
+import { useEditableForm, usePage } from '../page'
 
-const showForm = ref(false)
-const editing = ref<Deposit | null>(null)
 const receiving = ref<Deposit | null>(null)
 const accounts = ref<CashAccount[]>([])
 
 const history = ref<Deposit[]>([])
 const historyYears = ref<number[]>([])
 const selectedYear = ref<number>(new Date().getFullYear())
-
-async function fetchHistory() {
-  editing.value = null
-  history.value = await api.listDeposits({ year: selectedYear.value, order: 'desc' })
-}
 
 const { message, error, reload, run } = usePage(async () => {
   const [summary, accountsData] = await Promise.all([
@@ -33,6 +26,17 @@ const { message, error, reload, run } = usePage(async () => {
   await fetchHistory()
 })
 
+const { editing, showForm, toggle, cancel, edit, saved } = useEditableForm<Deposit>(
+  reload,
+  message,
+  (deposit) => `已儲存定期 #${deposit.id}`,
+)
+
+async function fetchHistory() {
+  editing.value = null
+  history.value = await api.listDeposits({ year: selectedYear.value, order: 'desc' })
+}
+
 function loadHistory() {
   run(fetchHistory, { reload: false })
 }
@@ -43,29 +47,6 @@ function remove(deposit: Deposit) {
     confirm: `刪除定期 ${name}（${deposit.end_date} 到期）？`,
     message: `已刪除定期 ${name}`,
   })
-}
-
-function toggleForm() {
-  // While editing, 新增定期 switches to a fresh create form instead of closing.
-  showForm.value = editing.value ? true : !showForm.value
-  editing.value = null
-}
-
-function cancelForm() {
-  editing.value = null
-  showForm.value = false
-}
-
-function startEdit(deposit: Deposit) {
-  editing.value = deposit
-  showForm.value = true
-}
-
-function onSaved(deposit: Deposit) {
-  message.value = `已儲存定期 #${deposit.id}`
-  editing.value = null
-  showForm.value = false
-  reload()
 }
 
 function onReceived() {
@@ -79,12 +60,12 @@ onMounted(reload)
 
 <template>
   <section>
-    <button type="button" class="toggle-form" @click="toggleForm">新增定期</button>
+    <button type="button" class="toggle-form" @click="toggle">新增定期</button>
     <DepositForm
       v-if="showForm"
       :editing="editing"
-      @saved="onSaved"
-      @cancelled="cancelForm"
+      @saved="saved"
+      @cancelled="cancel"
     />
 
     <DepositReceiveForm
@@ -114,7 +95,7 @@ onMounted(reload)
         :deposits="history"
         :show-status="true"
         empty-text="這年沒有到期記錄"
-        @edit="startEdit"
+        @edit="edit"
         @remove="remove"
         @receive="receiving = $event"
       />

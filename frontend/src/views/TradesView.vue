@@ -4,15 +4,12 @@ import DateInput from '../components/DateInput.vue'
 import TradeForm from '../components/TradeForm.vue'
 import TradeTable from '../components/TradeTable.vue'
 import { api, type Market, type Stock, type Trade } from '../api'
-import { usePage } from '../page'
+import { useEditableForm, usePage } from '../page'
 
 const props = defineProps<{ market: Market }>()
 
 const stocks = ref<Stock[]>([])
 const trades = ref<Trade[]>([])
-const editing = ref<Trade | null>(null)
-
-const showForm = ref(false)
 
 const filterCode = ref('')
 const from = ref('')
@@ -32,6 +29,12 @@ const { message, error, reload, run } = usePage(async () => {
   })
 })
 
+const { editing, showForm, toggle, cancel, edit, saved } = useEditableForm<Trade>(
+  reload,
+  message,
+  (trade) => `已儲存交易 #${trade.id}`,
+)
+
 function toggleOrder() {
   order.value = order.value === 'asc' ? 'desc' : 'asc'
   reload()
@@ -42,29 +45,6 @@ function remove(trade: Trade) {
     confirm: `刪除 ${trade.trade_date} ${trade.code} 的交易？`,
     message: `已刪除交易 #${trade.id}`,
   })
-}
-
-function toggleForm() {
-  // While editing, 新增交易 switches to a fresh create form instead of closing.
-  showForm.value = editing.value ? true : !showForm.value
-  editing.value = null
-}
-
-function cancelForm() {
-  editing.value = null
-  showForm.value = false
-}
-
-function startEdit(trade: Trade) {
-  editing.value = trade
-  showForm.value = true
-}
-
-function onSaved(trade: Trade) {
-  message.value = `已儲存交易 #${trade.id}`
-  editing.value = null
-  showForm.value = false
-  reload()
 }
 
 function clearFilters() {
@@ -84,14 +64,14 @@ watch(() => props.market, () => {
 
 <template>
   <section>
-    <button type="button" class="toggle-form" @click="toggleForm">新增交易</button>
+    <button type="button" class="toggle-form" @click="toggle">新增交易</button>
     <TradeForm
       v-if="showForm"
       :market="props.market"
       :stocks="stocks"
       :editing="editing"
-      @saved="onSaved"
-      @cancelled="cancelForm"
+      @saved="saved"
+      @cancelled="cancel"
     />
 
     <div class="card">
@@ -123,7 +103,7 @@ watch(() => props.market, () => {
         :trades="trades"
         :stocks="stocks"
         :order="order"
-        @edit="startEdit"
+        @edit="edit"
         @remove="remove"
         @toggle-order="toggleOrder"
       />

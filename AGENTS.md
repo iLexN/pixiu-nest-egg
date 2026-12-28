@@ -67,7 +67,7 @@ cargo fmt --check
 cd frontend && pnpm test && pnpm build && pnpm exec vue-tsc --noEmit
 ```
 
-Backend tests are inline `#[cfg(test)]` modules next to the code they cover. The frontend unit-tests only `src/form.ts` (`useForm`) and `src/parse.ts` via Vitest (`pnpm test`); everything else is checked by `vue-tsc` and the build.
+Backend tests are inline `#[cfg(test)]` modules next to the code they cover. The frontend unit-tests only `src/form.ts` (`useForm`), `src/page.ts` (`useEditableForm`), and `src/parse.ts` via Vitest (`pnpm test`); everything else is checked by `vue-tsc` and the build.
 
 ## Working rules
 

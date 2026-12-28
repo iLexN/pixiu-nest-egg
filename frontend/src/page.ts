@@ -83,3 +83,44 @@ export function usePage<T = undefined>(loader?: () => Promise<T>) {
 
   return { data, message, error, busy, reload, run }
 }
+
+/**
+ * The Form host (GLOSSARY.md) — a page's editable-form state machine and the
+ * save → report → reload handoff. `reload` and `message` come from the page's
+ * `usePage`; `savedMessage(entity, wasEditing)` names the success message
+ * before the form resets, so a create/edit split stays possible.
+ */
+export function useEditableForm<T>(
+  reload: () => Promise<void>,
+  message: Ref<string>,
+  savedMessage: (entity: T, wasEditing: boolean) => string,
+) {
+  const editing = ref<T | null>(null)
+  const showForm = ref(false)
+
+  function toggle() {
+    // While editing, the 新增 button switches to a fresh create form.
+    showForm.value = editing.value ? true : !showForm.value
+    editing.value = null
+  }
+
+  function cancel() {
+    editing.value = null
+    showForm.value = false
+  }
+
+  function edit(entity: T) {
+    editing.value = entity
+    showForm.value = true
+  }
+
+  function saved(entity: T) {
+    const wasEditing = editing.value !== null
+    message.value = savedMessage(entity, wasEditing)
+    editing.value = null
+    showForm.value = false
+    void reload()
+  }
+
+  return { editing, showForm, toggle, cancel, edit, saved }
+}

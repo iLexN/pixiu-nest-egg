@@ -11,7 +11,7 @@ import {
   type SummaryStock,
 } from '../api'
 import { fmtMoney, fmtPercent } from '../format'
-import { usePage } from '../page'
+import { useEditableForm, usePage } from '../page'
 
 const props = defineProps<{ market: Market }>()
 
@@ -20,9 +20,7 @@ const stocks = ref<SummaryStock[]>([])
 const received = ref<Dividend[]>([])
 const year = ref<number | null>(new Date().getFullYear())
 const filterStockId = ref<number | null>(null)
-const editing = ref<Dividend | null>(null)
 const receiving = ref<Dividend | null>(null)
-const showForm = ref(false)
 
 const { message, error, reload, run } = usePage(async () => {
   const [dividendSummary, marketSummary] = await Promise.all([
@@ -44,6 +42,12 @@ const { message, error, reload, run } = usePage(async () => {
   })
 })
 
+const { editing, showForm, toggle, cancel, edit, saved } = useEditableForm<Dividend>(
+  reload,
+  message,
+  () => '已儲存派息記錄',
+)
+
 function remove(dividend: Dividend) {
   run(() => api.deleteDividend(dividend.id), {
     confirm: `刪除 ${dividend.code}（${dividend.pay_date}）派息記錄？`,
@@ -51,29 +55,14 @@ function remove(dividend: Dividend) {
   })
 }
 
-function toggleForm() {
-  // While editing, 記錄派息 switches to a fresh create form instead of closing.
-  showForm.value = editing.value ? true : !showForm.value
-  editing.value = null
-}
-
-function cancelForm() {
-  editing.value = null
-  showForm.value = false
-}
-
 function startEdit(dividend: Dividend) {
-  editing.value = dividend
+  edit(dividend)
   receiving.value = null
-  showForm.value = true
 }
 
-function onSaved() {
-  message.value = '已儲存派息記錄'
-  editing.value = null
+function onSaved(dividend: Dividend) {
+  saved(dividend)
   receiving.value = null
-  showForm.value = false
-  reload()
 }
 
 const yearOptions = computed(() => summary.value?.history_years ?? [])
@@ -87,9 +76,8 @@ function yearChange(index: number): number | null {
 }
 
 watch(() => props.market, () => {
-  editing.value = null
+  cancel()
   receiving.value = null
-  showForm.value = false
   year.value = new Date().getFullYear()
   filterStockId.value = null
   reload()
@@ -101,7 +89,7 @@ onMounted(reload)
 
 <template>
   <section>
-    <button type="button" class="toggle-form" @click="toggleForm">記錄派息</button>
+    <button type="button" class="toggle-form" @click="toggle">記錄派息</button>
     <DividendReceiveForm
       v-if="receiving"
       :dividend="receiving"
@@ -113,7 +101,7 @@ onMounted(reload)
       :stocks="stocks"
       :editing="editing"
       @saved="onSaved"
-      @cancelled="cancelForm"
+      @cancelled="cancel"
     />
 
     <div v-if="summary" class="card">

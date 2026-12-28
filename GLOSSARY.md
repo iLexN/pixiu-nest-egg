@@ -350,6 +350,12 @@ _Avoid_: view model, page state, controller, store
 **Form lifecycle**: the per-form counterpart of the Page lifecycle — the
 `useForm` module owning one form's draft state, the editing sync
 (`empty` ↔ `fromEntity`), the submit-through-`run` protocol, and
-reset-on-create; the form shell (`InlineForm`) owns the shared
+reset-on-create; the `.form-*` shell classes in `style.css` own the shared
 grid/actions markup. One `useForm` instance per editable form.
 _Avoid_: form state, form draft, form model
+
+**Form host**: the page-side counterpart of the Form lifecycle — the
+`useEditableForm` module owning whether an editable form is open (create
+vs edit) and the save → report → reload handoff, keyed by the page's
+`showForm`/`editing` state. One per page that hosts an editable form.
+_Avoid_: form controller, modal state, edit state
