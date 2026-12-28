@@ -5,6 +5,7 @@ import { fieldA11y } from '../a11y'
 import FieldError from './FieldError.vue'
 import { fmtMoney } from '../format'
 import { usePage } from '../page'
+import { numOrNull } from '../parse'
 
 const props = defineProps<{
   dividend: Dividend
@@ -63,37 +64,29 @@ watch(
   { immediate: true },
 )
 
-// v-model on type="number" casts to number, so accept both.
-function num(value: string | number | null): number | null {
-  const text = String(value ?? '').trim()
-  if (text === '') return null
-  const parsed = Number(text)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
 // Display-only preview: the backend computes the authoritative net amount.
 const netPreview = computed(() => {
-  const gross = num(form.gross_amount)
+  const gross = numOrNull(form.gross_amount)
   if (gross === null) return null
-  return gross - (num(form.withholding_tax) ?? 0)
+  return gross - (numOrNull(form.withholding_tax) ?? 0)
 })
 
 function submit() {
   run(async () => {
-    const receivedPrice = num(form.received_price)
+    const receivedPrice = numOrNull(form.received_price)
     const saved = await api.updateDividend(
       props.dividend.id,
       props.dividend.market === 'US'
         ? {
-            gross_amount: num(form.gross_amount),
-            withholding_tax: num(form.withholding_tax),
+            gross_amount: numOrNull(form.gross_amount),
+            withholding_tax: numOrNull(form.withholding_tax),
             received_price: receivedPrice,
             ...(form.account_id === null
               ? { bank_in: false }
               : { account_id: form.account_id }),
           }
         : {
-            received_amount: num(form.received_amount),
+            received_amount: numOrNull(form.received_amount),
             received_price: receivedPrice,
             ...(form.account_id === null
               ? { bank_in: false }
@@ -113,12 +106,12 @@ onMounted(reload)
 </script>
 
 <template>
-  <form class="card receive-form" @submit.prevent="submit">
+  <form class="card form-card" @submit.prevent="submit">
     <h3>收訖派息 {{ props.dividend.code }}（派息日 {{ props.dividend.pay_date }}）</h3>
 
-    <div class="grid">
+    <div class="form-grid">
       <template v-if="props.dividend.market === 'US'">
-        <div class="field">
+        <div class="form-field">
           <label>
             派息
             <input
@@ -132,7 +125,7 @@ onMounted(reload)
           <FieldError :id="`${uid}-gross-amount`" :error="error" field="gross_amount" />
         </div>
 
-        <div class="field">
+        <div class="form-field">
           <label>
             Tax
             <input
@@ -147,7 +140,7 @@ onMounted(reload)
         </div>
       </template>
 
-      <div v-else class="field">
+      <div v-else class="form-field">
         <label>
           實收派息
           <input
@@ -161,7 +154,7 @@ onMounted(reload)
         <FieldError :id="`${uid}-received-amount`" :error="error" field="received_amount" />
       </div>
 
-      <div class="field">
+      <div class="form-field">
         <label>
           當時現價
           <input
@@ -176,7 +169,7 @@ onMounted(reload)
       </div>
     </div>
 
-    <label class="checkbox" style="flex-direction: column; align-items: stretch">
+    <label class="form-checkbox" style="flex-direction: column; align-items: stretch">
       存入活期
       <select v-model="form.account_id">
         <option :value="null">不存入</option>
@@ -186,7 +179,7 @@ onMounted(reload)
       </select>
     </label>
 
-    <label class="checkbox">
+    <label class="form-checkbox">
       <input v-model="form.also_update_price" type="checkbox" />
       同時更新 {{ props.dividend.code }} 現價
     </label>
@@ -201,7 +194,7 @@ onMounted(reload)
 
     <p v-if="error && error.fields.length === 0" class="error">{{ error.message }}</p>
 
-    <div class="actions">
+    <div class="form-actions">
       <button type="submit" :disabled="busy">確認收訖</button>
       <button type="button" class="secondary" @click="emit('cancelled')">取消</button>
     </div>
@@ -209,35 +202,6 @@ onMounted(reload)
 </template>
 
 <style scoped>
-.receive-form h3 {
-  margin: 0 0 0.75rem;
-}
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 0.75rem;
-}
-label,
-.field {
-  display: flex;
-  flex-direction: column;
-  font-size: 0.85rem;
-  gap: 0.25rem;
-}
-.field > label {
-  display: contents;
-  font-size: inherit;
-}
-.checkbox {
-  flex-direction: row;
-  align-items: center;
-  margin-top: 0.75rem;
-}
-.actions {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
 .muted {
   margin: 0.5rem 0 0;
 }

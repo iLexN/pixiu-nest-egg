@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, useId, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api, isHkdBankAccount, type CashAccount, type Deposit, type ForecastItem } from '../api'
 import { fieldA11y } from '../a11y'
 import FieldError from './FieldError.vue'
 import DateInput from './DateInput.vue'
 import { fmtMoney, todayIso } from '../format'
-import { usePage } from '../page'
+import { useForm } from '../form'
+import { numOrNull, strOrNull } from '../parse'
 
 const props = defineProps<{
   editing: Deposit | null
@@ -27,7 +28,7 @@ interface FormState {
   note2: string
 }
 
-function emptyForm(): FormState {
+function emptyState(): FormState {
   return {
     label: '',
     bank: '',
@@ -41,49 +42,18 @@ function emptyForm(): FormState {
   }
 }
 
-const form = reactive<FormState>(emptyForm())
-
 // 扣自: the HKD bank accounts the principal can be debited from (create
 // and convert only — an edit never re-syncs the stored debit).
 const debitAccounts = ref<CashAccount[]>([])
 const debitAccountId = ref<number | null>(null)
 const debitTouched = ref(false)
 
-// A form instance: the loader fetches the 扣自 accounts; `busy` gates submit.
-const { error, busy, reload, run } = usePage(async () => {
-  debitAccounts.value = (await api.listCashAccounts()).filter(isHkdBankAccount)
-  if (!debitTouched.value) debitAccountId.value = defaultDebitAccount()
-})
-const uid = useId()
-
-function defaultDebitAccount(): number | null {
-  const labelled = (label: string) =>
-    debitAccounts.value.find((account) => account.label === label)?.id ?? null
-  const fallback = debitAccounts.value.find((account) => account.is_default_receipt)?.id ?? null
-  if (form.bank === 'HS') return labelled('HS') ?? fallback
-  if (form.bank === 'SC') return labelled('渣打') ?? fallback
-  return fallback
-}
-
-watch(
-  () => form.bank,
-  () => {
-    if (!debitTouched.value) debitAccountId.value = defaultDebitAccount()
-  },
-)
-
-onMounted(reload)
-
-watch(
+const { form, submit, busy, error, uid, reload } = useForm<FormState, Deposit>(
   () => props.editing,
-  (deposit) => {
-    if (!deposit) {
-      Object.assign(form, emptyForm())
-      debitTouched.value = false
-      debitAccountId.value = defaultDebitAccount()
-      return
-    }
-    Object.assign(form, {
+  (saved) => emit('saved', saved),
+  {
+    empty: emptyState,
+    fromEntity: (deposit) => ({
       label: deposit.label ?? '',
       bank: deposit.bank ?? '',
       principal: deposit.principal === null ? '' : String(deposit.principal),
@@ -95,10 +65,54 @@ watch(
       end_date: deposit.end_date,
       note1: deposit.note1 ?? '',
       note2: deposit.note2 ?? '',
-    })
+    }),
+    save: async (form, editing) => {
+      // The form takes rate as a percent (2.8); the API stores the fraction.
+      const ratePct = numOrNull(form.rate)
+      const payload = {
+        label: strOrNull(form.label),
+        bank: strOrNull(form.bank),
+        principal: numOrNull(form.principal),
+        rate: ratePct === null ? null : ratePct / 100,
+        interest: numOrNull(form.interest),
+        start_date: form.start_date === '' ? null : form.start_date,
+        end_date: form.end_date,
+        note1: strOrNull(form.note1),
+        note2: strOrNull(form.note2),
+        ...(editing ? {} : { debit_account_id: debitAccountId.value }),
+      }
+      return editing
+        ? await api.updateDeposit(editing.id, payload)
+        : props.converting
+          ? await api.convertForecastItem(props.converting.id, payload)
+          : await api.createDeposit(payload)
+    },
+    onSaved: (form) => {
+      if (props.converting) return
+      debitTouched.value = false
+      Object.assign(form, emptyState())
+    },
   },
-  { immediate: true },
+  async () => {
+    debitAccounts.value = (await api.listCashAccounts()).filter(isHkdBankAccount)
+  },
 )
+
+/** Bank code → the cash account label it debits from. */
+function defaultDebitAccount(): number | null {
+  const labelled = (label: string) =>
+    debitAccounts.value.find((account) => account.label === label)?.id ?? null
+  const fallback = debitAccounts.value.find((account) => account.is_default_receipt)?.id ?? null
+  if (form.bank === 'HS') return labelled('HS') ?? fallback
+  if (form.bank === 'SC') return labelled('渣打') ?? fallback
+  return fallback
+}
+
+watch([() => form.bank, debitAccounts], () => {
+  if (!debitTouched.value) debitAccountId.value = defaultDebitAccount()
+})
+
+onMounted(reload)
 
 /** `YYYY-MM-01` (or `YYYY-MM`) → the month's last day as `YYYY-MM-DD`. */
 function monthEnd(month: string): string {
@@ -112,7 +126,7 @@ watch(
     if (!item) return
     const bank = item.kind === 'hs_deposit' ? 'HS' : item.kind === 'sc_deposit' ? 'SC' : ''
     Object.assign(form, {
-      ...emptyForm(),
+      ...emptyState(),
       bank,
       // Plans are stored negative (cash out); the deposit principal is −amount.
       principal: String(-item.amount),
@@ -123,13 +137,6 @@ watch(
   { immediate: true },
 )
 
-function num(value: string | number | null): number | null {
-  const text = String(value ?? '').trim()
-  if (text === '') return null
-  const parsed = Number(text)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
 const ratePlaceholder = computed(() =>
   props.editing?.rate_derived && props.editing.rate !== null
     ? `${(props.editing.rate * 100).toFixed(3)}（計算）`
@@ -137,44 +144,15 @@ const ratePlaceholder = computed(() =>
 )
 
 const preview = computed(() => {
-  const principal = num(form.principal)
-  const interest = num(form.interest)
+  const principal = numOrNull(form.principal)
+  const interest = numOrNull(form.interest)
   if (principal === null && interest === null) return null
   return { total: (principal ?? 0) + (interest ?? 0) }
 })
-
-function submit() {
-  run(async () => {
-    // The form takes rate as a percent (2.8); the API stores the fraction.
-    const ratePct = num(form.rate)
-    const payload = {
-      label: String(form.label).trim() === '' ? null : String(form.label).trim(),
-      bank: String(form.bank).trim() === '' ? null : String(form.bank).trim(),
-      principal: num(form.principal),
-      rate: ratePct === null ? null : ratePct / 100,
-      interest: num(form.interest),
-      start_date: form.start_date === '' ? null : form.start_date,
-      end_date: form.end_date,
-      note1: String(form.note1).trim() === '' ? null : String(form.note1).trim(),
-      note2: String(form.note2).trim() === '' ? null : String(form.note2).trim(),
-      ...(props.editing ? {} : { debit_account_id: debitAccountId.value }),
-    }
-    const saved = props.editing
-      ? await api.updateDeposit(props.editing.id, payload)
-      : props.converting
-        ? await api.convertForecastItem(props.converting.id, payload)
-        : await api.createDeposit(payload)
-    if (!props.editing && !props.converting) {
-      debitTouched.value = false
-      Object.assign(form, emptyForm())
-    }
-    emit('saved', saved)
-  }, { reload: false })
-}
 </script>
 
 <template>
-  <form class="card deposit-form" @submit.prevent="submit">
+  <form class="card form-card" @submit.prevent="submit">
     <h3>
       {{
         props.editing
@@ -185,8 +163,8 @@ function submit() {
       }}
     </h3>
 
-    <div class="grid">
-      <div class="field">
+    <div class="form-grid">
+      <div class="form-field">
         <label>
           id
           <input
@@ -208,7 +186,7 @@ function submit() {
         </datalist>
       </label>
 
-      <div class="field">
+      <div class="form-field">
         <label>
           本金
           <input
@@ -222,7 +200,7 @@ function submit() {
         <FieldError :id="`${uid}-principal`" :error="error" field="principal" />
       </div>
 
-      <div class="field">
+      <div class="form-field">
         <label>
           rate（%）
           <input
@@ -237,7 +215,7 @@ function submit() {
         <FieldError :id="`${uid}-rate`" :error="error" field="rate" />
       </div>
 
-      <div class="field">
+      <div class="form-field">
         <label>
           利息
           <input
@@ -251,7 +229,7 @@ function submit() {
         <FieldError :id="`${uid}-interest`" :error="error" field="interest" />
       </div>
 
-      <div v-if="!props.editing" class="field">
+      <div v-if="!props.editing" class="form-field">
         <label>
           扣自
           <select
@@ -268,7 +246,7 @@ function submit() {
         <FieldError :id="`${uid}-debit-account`" :error="error" field="debit_account_id" />
       </div>
 
-      <div class="field">
+      <div class="form-field">
         <label>
           開始日
           <DateInput
@@ -279,7 +257,7 @@ function submit() {
         <FieldError :id="`${uid}-start-date`" :error="error" field="start_date" />
       </div>
 
-      <div class="field">
+      <div class="form-field">
         <label>
           end date
           <DateInput
@@ -296,20 +274,20 @@ function submit() {
         <input v-model="form.note1" type="text" />
       </label>
 
-      <label class="wide">
+      <label class="form-wide">
         note2
         <textarea v-model="form.note2" rows="4" placeholder="分段利率等備註"></textarea>
       </label>
     </div>
 
-    <p v-if="preview" class="preview">
+    <p v-if="preview" class="form-preview">
       <span>total（本金 + 利息） <strong>{{ fmtMoney(preview.total) }}</strong></span>
     </p>
-    <p v-else class="preview muted">填入 input 或 利息 後顯示 total</p>
+    <p v-else class="form-preview muted">填入 input 或 利息 後顯示 total</p>
 
     <p v-if="error && error.fields.length === 0" class="error">{{ error.message }}</p>
 
-    <div class="actions">
+    <div class="form-actions">
       <button type="submit" :disabled="busy">{{ props.editing ? '儲存' : '新增' }}</button>
       <button
         v-if="props.editing || props.converting"
@@ -322,44 +300,3 @@ function submit() {
     </div>
   </form>
 </template>
-
-<style scoped>
-.deposit-form h3 {
-  margin: 0 0 0.75rem;
-}
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 0.75rem;
-}
-label,
-.field {
-  display: flex;
-  flex-direction: column;
-  font-size: 0.85rem;
-  gap: 0.25rem;
-}
-.field > label {
-  display: contents;
-  font-size: inherit;
-}
-.wide {
-  grid-column: 1 / -1;
-}
-textarea {
-  font: inherit;
-  resize: vertical;
-}
-.preview {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1.5rem;
-  margin: 0.75rem 0 0;
-  font-size: 0.9rem;
-}
-.actions {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-</style>

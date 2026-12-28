@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
+    "test": "vitest run",
     "preview": "vite preview",
     "gen:api": "cargo run -p wealth-backend --bin export_openapi -- openapi.json && openapi-typescript openapi.json -o src/api-types.ts && node scripts/gen-api-paths.mjs"
   },
@@ -15,10 +16,13 @@
   "devDependencies": {
     "@types/node": "26.6.11",
     "@vitejs/plugin-vue": "6.1.1",
+    "@vue/test-utils": "^2.6.0",
     "@vue/tsconfig": "^0.9.1",
+    "happy-dom": "^21.0.4",
     "openapi-typescript": "^7.13.0",
     "typescript": "~6.0.3",
     "vite": "8.4.2",
+    "vitest": "^5.1.2",
     "vue-tsc": "3.4.1"
   }
 }

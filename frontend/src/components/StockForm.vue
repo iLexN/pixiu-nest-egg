@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { reactive, useId, watch } from 'vue'
+import { watch } from 'vue'
 import { api, type Market, type Stock } from '../api'
 import { fieldA11y } from '../a11y'
 import FieldError from './FieldError.vue'
-import { usePage } from '../page'
+import { useForm } from '../form'
+import { numOrNull, strOrNull } from '../parse'
 
 const props = defineProps<{
   market: Market
@@ -28,33 +29,23 @@ interface FormState {
   note: string
 }
 
-function emptyForm(): FormState {
-  return {
-    code: '',
-    ticker: '',
-    exchange: '',
-    sector: '',
-    manual_price: '',
-    pe: '',
-    eps: '',
-    high52: '',
-    low52: '',
-    note: '',
-  }
-}
-
-const form = reactive<FormState>(emptyForm())
-const { error, busy, run } = usePage()
-const uid = useId()
-
-watch(
+const { form, submit, reset, busy, error, uid } = useForm<FormState, Stock>(
   () => props.editing,
-  (stock) => {
-    if (!stock) {
-      Object.assign(form, emptyForm())
-      return
-    }
-    Object.assign(form, {
+  (saved) => emit('saved', saved),
+  {
+    empty: () => ({
+      code: '',
+      ticker: '',
+      exchange: '',
+      sector: '',
+      manual_price: '',
+      pe: '',
+      eps: '',
+      high52: '',
+      low52: '',
+      note: '',
+    }),
+    fromEntity: (stock) => ({
       code: stock.code,
       ticker: stock.ticker ?? '',
       exchange: stock.exchange ?? '',
@@ -65,53 +56,35 @@ watch(
       high52: stock.high52 === null ? '' : String(stock.high52),
       low52: stock.low52 === null ? '' : String(stock.low52),
       note: stock.note ?? '',
-    })
+    }),
+    save: async (form, editing) => {
+      const payload = {
+        code: String(form.code).trim(),
+        ticker: strOrNull(form.ticker),
+        exchange: strOrNull(form.exchange),
+        sector: strOrNull(form.sector),
+        manual_price: numOrNull(form.manual_price),
+        pe: numOrNull(form.pe),
+        eps: numOrNull(form.eps),
+        high52: numOrNull(form.high52),
+        low52: numOrNull(form.low52),
+        note: strOrNull(form.note),
+      }
+      return editing
+        ? await api.updateStock(editing.id, payload)
+        : await api.createStock({ market: props.market, ...payload })
+    },
   },
-  { immediate: true },
 )
 
 watch(
   () => props.market,
-  () => Object.assign(form, emptyForm()),
+  () => reset(),
 )
-
-function optional(value: string | number | null): string | null {
-  const text = String(value ?? '').trim()
-  return text === '' ? null : text
-}
-
-function optionalNumber(value: string | number | null): number | null {
-  const text = String(value ?? '').trim()
-  if (text === '') return null
-  const parsed = Number(text)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
-function submit() {
-  run(async () => {
-    const payload = {
-      code: String(form.code).trim(),
-      ticker: optional(form.ticker),
-      exchange: optional(form.exchange),
-      sector: optional(form.sector),
-      manual_price: optionalNumber(form.manual_price),
-      pe: optionalNumber(form.pe),
-      eps: optionalNumber(form.eps),
-      high52: optionalNumber(form.high52),
-      low52: optionalNumber(form.low52),
-      note: optional(form.note),
-    }
-    const saved = props.editing
-      ? await api.updateStock(props.editing.id, payload)
-      : await api.createStock({ market: props.market, ...payload })
-    if (!props.editing) Object.assign(form, emptyForm())
-    emit('saved', saved)
-  }, { reload: false })
-}
 </script>
 
 <template>
-  <form class="card stock-form" @submit.prevent="submit">
+  <form class="card form-card" @submit.prevent="submit">
     <h3>
       {{
         props.editing
@@ -119,8 +92,8 @@ function submit() {
           : `新增${props.market === 'HK' ? '港股' : '美股'}股票`
       }}
     </h3>
-    <div class="grid">
-      <div class="field">
+    <div class="form-grid">
+      <div class="form-field">
         <label>
           股票代碼
           <input
@@ -164,13 +137,13 @@ function submit() {
         52週低
         <input v-model="form.low52" type="number" step="any" />
       </label>
-      <label class="wide">
+      <label class="form-wide">
         備註
         <textarea v-model="form.note" rows="3"></textarea>
       </label>
     </div>
     <p v-if="error && error.fields.length === 0" class="error">{{ error.message }}</p>
-    <div class="actions">
+    <div class="form-actions">
       <button type="submit" :disabled="busy">{{ props.editing ? '儲存' : '新增' }}</button>
       <button v-if="props.editing" type="button" class="secondary" @click="emit('cancelled')">
         取消
@@ -178,33 +151,3 @@ function submit() {
     </div>
   </form>
 </template>
-
-<style scoped>
-.stock-form h3 {
-  margin: 0 0 0.75rem;
-}
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-  gap: 0.75rem;
-}
-label,
-.field {
-  display: flex;
-  flex-direction: column;
-  font-size: 0.85rem;
-  gap: 0.25rem;
-}
-.field > label {
-  display: contents;
-  font-size: inherit;
-}
-.wide {
-  grid-column: 1 / -1;
-}
-.actions {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-</style>

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, reactive, useId, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { api, type Dividend, type SummaryStock } from '../api'
 import { fieldA11y } from '../a11y'
 import FieldError from './FieldError.vue'
 import DateInput from './DateInput.vue'
 import { fmtMoney, fmtPrice, fmtShares, todayIso } from '../format'
-import { usePage } from '../page'
+import { useForm } from '../form'
+import { numOrNull, strOrNull } from '../parse'
 
 const props = defineProps<{
   stocks: SummaryStock[]
@@ -27,7 +28,7 @@ interface FormState {
   refresh_snapshots: boolean
 }
 
-function emptyForm(): FormState {
+function emptyState(): FormState {
   return {
     stock_id: props.stocks[0]?.id ?? null,
     pay_date: todayIso(),
@@ -42,33 +43,18 @@ function emptyForm(): FormState {
   }
 }
 
-const form = reactive<FormState>(emptyForm())
-const { error, busy, run } = usePage()
-const uid = useId()
-
-watch(
-  () => props.stocks,
-  (stocks) => {
-    if (!stocks.some((stock) => stock.id === form.stock_id)) {
-      form.stock_id = stocks[0]?.id ?? null
-    }
-  },
-)
-
 // Inputs can't show the stored f64 verbatim (e.g. 0.22557833333333335);
 // trim to 6 decimals for display.
 function toInput(value: number): string {
   return String(Number(value.toFixed(6)))
 }
 
-watch(
+const { form, submit, busy, error, uid } = useForm<FormState, Dividend>(
   () => props.editing,
-  (dividend) => {
-    if (!dividend) {
-      Object.assign(form, emptyForm())
-      return
-    }
-    Object.assign(form, {
+  (saved) => emit('saved', saved),
+  {
+    empty: emptyState,
+    fromEntity: (dividend) => ({
       stock_id: dividend.stock_id,
       pay_date: dividend.pay_date,
       per_share: dividend.per_share === null ? '' : toInput(dividend.per_share),
@@ -86,18 +72,59 @@ watch(
         dividend.received_price === null ? '' : toInput(dividend.received_price),
       note: dividend.note ?? '',
       refresh_snapshots: false,
-    })
+    }),
+    save: async (form, editing) => {
+      const payload = {
+        pay_date: form.pay_date,
+        per_share: numOrNull(form.per_share),
+        estimated_amount: numOrNull(form.estimated_amount),
+        note: strOrNull(form.note),
+      }
+      if (editing) {
+        return await api.updateDividend(editing.id, {
+          ...payload,
+          // Receipt fields only appear when the record is already received.
+          ...(editing.status === 'RECEIVED'
+            ? editing.market === 'US'
+              ? {
+                  // A blank 派息 clears the receipt, like a blank 實收派息 on HK.
+                  ...(numOrNull(form.gross_amount) === null
+                    ? { received_amount: null }
+                    : {
+                        gross_amount: numOrNull(form.gross_amount),
+                        withholding_tax: numOrNull(form.withholding_tax),
+                      }),
+                  received_price: numOrNull(form.received_price),
+                }
+              : {
+                  received_amount: numOrNull(form.received_amount),
+                  received_price: numOrNull(form.received_price),
+                }
+            : {}),
+          refresh_snapshots: form.refresh_snapshots || undefined,
+        })
+      }
+      return await api.createDividend({
+        stock_id: form.stock_id ?? undefined,
+        ...payload,
+      })
+    },
+    onSaved: (form) => {
+      const stockId = form.stock_id
+      Object.assign(form, emptyState())
+      form.stock_id = stockId
+    },
   },
-  { immediate: true },
 )
 
-// v-model on type="number" casts to number, so accept both.
-function num(value: string | number | null): number | null {
-  const text = String(value ?? '').trim()
-  if (text === '') return null
-  const parsed = Number(text)
-  return Number.isFinite(parsed) ? parsed : null
-}
+watch(
+  () => props.stocks,
+  (stocks) => {
+    if (!stocks.some((stock) => stock.id === form.stock_id)) {
+      form.stock_id = stocks[0]?.id ?? null
+    }
+  },
+)
 
 const selectedStock = computed(
   () => props.stocks.find((stock) => stock.id === form.stock_id) ?? null,
@@ -112,66 +139,22 @@ const snapshotShares = computed(
 
 // Non-authoritative hints only; the server freezes its own snapshot on save.
 const preview = computed(() => {
-  const perShare = num(form.per_share)
+  const perShare = numOrNull(form.per_share)
   const shares = snapshotShares.value
   if (perShare === null || shares === undefined) return null
   return perShare * shares
 })
 
 const perSharePreview = computed(() => {
-  const amount = num(form.estimated_amount)
+  const amount = numOrNull(form.estimated_amount)
   const shares = snapshotShares.value
   if (amount === null || !shares) return null
   return amount / shares
 })
-
-function submit() {
-  run(async () => {
-    const payload = {
-      pay_date: form.pay_date,
-      per_share: num(form.per_share),
-      estimated_amount: num(form.estimated_amount),
-      note: form.note.trim() === '' ? null : form.note.trim(),
-    }
-    const saved = props.editing
-      ? await api.updateDividend(props.editing.id, {
-          ...payload,
-          // Receipt fields only appear when the record is already received.
-          ...(props.editing.status === 'RECEIVED'
-            ? props.editing.market === 'US'
-              ? {
-                  // A blank 派息 clears the receipt, like a blank 實收派息 on HK.
-                  ...(num(form.gross_amount) === null
-                    ? { received_amount: null }
-                    : {
-                        gross_amount: num(form.gross_amount),
-                        withholding_tax: num(form.withholding_tax),
-                      }),
-                  received_price: num(form.received_price),
-                }
-              : {
-                  received_amount: num(form.received_amount),
-                  received_price: num(form.received_price),
-                }
-            : {}),
-          refresh_snapshots: form.refresh_snapshots || undefined,
-        })
-      : await api.createDividend({
-          stock_id: form.stock_id ?? undefined,
-          ...payload,
-        })
-    if (!props.editing) {
-      const stockId = form.stock_id
-      Object.assign(form, emptyForm())
-      form.stock_id = stockId
-    }
-    emit('saved', saved)
-  }, { reload: false })
-}
 </script>
 
 <template>
-  <form class="card dividend-form" @submit.prevent="submit">
+  <form class="card form-card" @submit.prevent="submit">
     <h3>
       {{
         props.editing
@@ -180,8 +163,8 @@ function submit() {
       }}
     </h3>
 
-    <div class="grid">
-      <div class="field">
+    <div class="form-grid">
+      <div class="form-field">
         <label>
           股票
           <select
@@ -198,7 +181,7 @@ function submit() {
         <FieldError :id="`${uid}-code`" :error="error" field="code" />
       </div>
 
-      <div class="field">
+      <div class="form-field">
         <label>
           派息日
           <DateInput
@@ -210,7 +193,7 @@ function submit() {
         <FieldError :id="`${uid}-pay-date`" :error="error" field="pay_date" />
       </div>
 
-      <div class="field">
+      <div class="form-field">
         <label>
           每股派息
           <input
@@ -225,7 +208,7 @@ function submit() {
         <FieldError :id="`${uid}-per-share`" :error="error" field="per_share" />
       </div>
 
-      <div class="field">
+      <div class="form-field">
         <label>
           預期派息
           <input
@@ -242,7 +225,7 @@ function submit() {
 
       <template v-if="props.editing?.status === 'RECEIVED'">
         <template v-if="props.editing.market === 'US'">
-          <div class="field">
+          <div class="form-field">
             <label>
               派息
               <input
@@ -256,7 +239,7 @@ function submit() {
             <FieldError :id="`${uid}-gross-amount`" :error="error" field="gross_amount" />
           </div>
 
-          <div class="field">
+          <div class="form-field">
             <label>
               Tax
               <input
@@ -271,7 +254,7 @@ function submit() {
           </div>
         </template>
 
-        <div v-else class="field">
+        <div v-else class="form-field">
           <label>
             實收派息
             <input
@@ -285,7 +268,7 @@ function submit() {
           <FieldError :id="`${uid}-received-amount`" :error="error" field="received_amount" />
         </div>
 
-        <div class="field">
+        <div class="form-field">
           <label>
             當時現價
             <input
@@ -300,35 +283,35 @@ function submit() {
         </div>
       </template>
 
-      <label class="wide">
+      <label class="form-wide">
         note
         <input v-model="form.note" type="text" placeholder="匯率、手續費等假設" />
       </label>
     </div>
 
-    <p v-if="preview !== null && form.estimated_amount === ''" class="preview">
+    <p v-if="preview !== null && form.estimated_amount === ''" class="form-preview">
       <span
         >預估 {{ fmtShares(snapshotShares) }} 股 →
         <strong>{{ fmtMoney(preview) }}</strong></span
       >
     </p>
-    <p v-else-if="perSharePreview !== null && form.per_share === ''" class="preview">
+    <p v-else-if="perSharePreview !== null && form.per_share === ''" class="form-preview">
       <span
-        >{{ fmtMoney(num(form.estimated_amount)) }} ÷
+        >{{ fmtMoney(numOrNull(form.estimated_amount)) }} ÷
         {{ fmtShares(snapshotShares) }} 股 → 每股
         <strong>{{ fmtPrice(perSharePreview) }}</strong></span
       >
     </p>
-    <p v-else class="preview muted">填入 每股派息 或 預期派息</p>
+    <p v-else class="form-preview muted">填入 每股派息 或 預期派息</p>
 
-    <label v-if="props.editing" class="checkbox">
+    <label v-if="props.editing" class="form-checkbox">
       <input v-model="form.refresh_snapshots" type="checkbox" />
       依派息日重新計算 股數／總買入成本 快照
     </label>
 
     <p v-if="error && error.fields.length === 0" class="error">{{ error.message }}</p>
 
-    <div class="actions">
+    <div class="form-actions">
       <button type="submit" :disabled="busy">{{ props.editing ? '儲存' : '新增' }}</button>
       <button v-if="props.editing" type="button" class="secondary" @click="emit('cancelled')">
         取消
@@ -336,45 +319,3 @@ function submit() {
     </div>
   </form>
 </template>
-
-<style scoped>
-.dividend-form h3 {
-  margin: 0 0 0.75rem;
-}
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 0.75rem;
-}
-label,
-.field {
-  display: flex;
-  flex-direction: column;
-  font-size: 0.85rem;
-  gap: 0.25rem;
-}
-.field > label {
-  display: contents;
-  font-size: inherit;
-}
-.wide {
-  grid-column: 1 / -1;
-}
-.checkbox {
-  flex-direction: row;
-  align-items: center;
-  margin-top: 0.75rem;
-}
-.preview {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1.5rem;
-  margin: 0.75rem 0 0;
-  font-size: 0.9rem;
-}
-.actions {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-</style>
