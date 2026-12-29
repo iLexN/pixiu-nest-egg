@@ -33,7 +33,7 @@ pub struct Deposit {
     /// When the principal left the bank account; NULL when unknown.
     pub start_date: Option<String>,
     pub end_date: String,
-    /// 收訖日: when the user confirmed the money came back; NULL while the
+    /// 收訖日: when the money came back; NULL while the
     /// deposit is still on the books (it stays in 未到期定期 until then).
     pub received_at: Option<String>,
     /// The cash account the 收訖 banked into; NULL when nothing was banked.

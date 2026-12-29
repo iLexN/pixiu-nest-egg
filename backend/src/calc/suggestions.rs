@@ -17,7 +17,7 @@ pub struct SuggestionDeposit {
     pub principal: f64,
     pub interest: f64,
     pub label: Option<String>,
-    /// 收訖: the user confirmed the principal + interest came back. Interest
+    /// 收訖: the principal + interest came back. Interest
     /// counts in the end month only once received.
     pub received: bool,
     /// The deposit's bank — maps its placement to a grid row (HS → 定期 HS,

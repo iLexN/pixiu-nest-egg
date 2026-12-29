@@ -175,7 +175,7 @@ One row per market per day its totals changed on a successful write — `UNIQUE(
 | `id` | Internal history ID |
 | `market` | `HK` or `US` |
 | `recorded_on` | `YYYY-MM-DD` text date |
-| `buy_cost_priced`, `market_value` | The market totals' priced cost basis and market value on that date |
+| `buy_cost_priced`, `market_value` | The market totals' priced buy cost and market value on that date |
 | `synthetic` | `1` for rows that came from the retired workbook import or the retired month-end backfill; `0` for real records |
 
 Rows are written on stock/trade create-update-delete, manual 現價 saves, and bulk price imports — never on reads: summary, yearly and year-review responses derive without touching the table. A write records nothing when the market's totals equal the latest stored row, and no month-end backfill runs: 上月 reads the latest row on or before the last day of the previous month. A market with no priced stock records nothing. Rows migrated from the workbook include a `YYYY-12-31` mark per market per `year_snapshots` year with both 成本 and 總市值, so 最高 has history from day one.

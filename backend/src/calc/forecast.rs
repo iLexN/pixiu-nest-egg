@@ -93,7 +93,7 @@ pub struct ForecastMonth {
     pub interest: f64,
     /// The auto receipts behind `interest` (deposit/coupon/dividend) — unlike
     /// the month stat's breakdown, pending components DO count here at their
-    /// expected figure; `received` marks confirmed ones.
+    /// expected figure; `received` marks the 收訖'd entries.
     pub interest_components: Vec<InterestComponent>,
     /// Row 34 繳費: −`bill_amount` on Jan/Apr/Jul/Oct, or Σ `bill` items when
     /// any exist; absent otherwise.

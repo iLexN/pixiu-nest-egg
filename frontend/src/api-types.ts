@@ -1557,7 +1557,7 @@ export interface components {
             /** Format: double */
             principal: number;
             /**
-             * @description 收訖日: when the user confirmed the principal came back; NULL while
+             * @description 收訖日: when the principal came back; NULL while
              *     the bond is still on the books (the coupon lifecycle is separate).
              */
             received_at: string | null;
@@ -1824,7 +1824,7 @@ export interface components {
              */
             rate_derived: boolean;
             /**
-             * @description 收訖日: when the user confirmed the money came back; NULL while the
+             * @description 收訖日: when the money came back; NULL while the
              *     deposit is still on the books (it stays in 未到期定期 until then).
              */
             received_at: string | null;
@@ -2325,7 +2325,7 @@ export interface components {
             /**
              * @description The auto receipts behind `interest` (deposit/coupon/dividend) — unlike
              *     the month stat's breakdown, pending components DO count here at their
-             *     expected figure; `received` marks confirmed ones.
+             *     expected figure; `received` marks the 收訖'd entries.
              */
             interest_components: components["schemas"]["InterestComponent"][];
             /**

@@ -32,7 +32,7 @@ pub struct Bond {
     pub principal: f64,
     /// The sheet's `end` column.
     pub maturity_date: String,
-    /// 收訖日: when the user confirmed the principal came back; NULL while
+    /// 收訖日: when the principal came back; NULL while
     /// the bond is still on the books (the coupon lifecycle is separate).
     pub received_at: Option<String>,
     /// The cash account the principal banked into; NULL when nothing was banked.
