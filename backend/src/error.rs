@@ -30,9 +30,13 @@ impl From<StoreError> for ApiError {
         match err {
             StoreError::Database(err) => ApiError::Database(err),
             StoreError::NotFound(message) => ApiError::NotFound(message),
-            StoreError::Corrupt(message) | StoreError::Conflict(message) => {
+            // Corruption is a real bug, not a request error: surface it in
+            // logs even though the client still gets a 409 it can act on.
+            StoreError::Corrupt(message) => {
+                tracing::error!("corrupt stored data: {message}");
                 ApiError::Conflict(message)
             }
+            StoreError::Conflict(message) => ApiError::Conflict(message),
         }
     }
 }

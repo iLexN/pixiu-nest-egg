@@ -84,6 +84,22 @@ fn trimmed(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// A concurrent write can trip the `UNIQUE (market, code)` constraint between
+/// the friendly `find_by_code` pre-check and the actual insert/update. Re-map
+/// that rare violation to the same precise `Conflict` the pre-check produces,
+/// rather than the generic "duplicate key" text, so the client always sees the
+/// offending 股票代碼.
+fn conflict_on_unique(err: StoreError, code: &str, market: Market) -> ServiceError {
+    if err.is_unique_violation() {
+        ServiceError::Conflict(format!(
+            "{code} already exists in market {}",
+            market.as_str()
+        ))
+    } else {
+        ServiceError::Store(err)
+    }
+}
+
 /// A manually entered 現價: negative is rejected — it would subtract from
 /// every market-value total. Zero stays legal and follows the no-現價
 /// exclusion. Only the incoming input is checked, never the merged state, so
@@ -147,7 +163,8 @@ pub async fn create(pool: &SqlitePool, body: &NewStock) -> Result<Stock, Service
             note: note.as_deref(),
         },
     )
-    .await?;
+    .await
+    .map_err(|err| conflict_on_unique(err, &code, body.market))?;
     super::summary::record_market(pool, body.market).await?;
 
     Ok(store::load_one(pool, id).await?)
@@ -241,7 +258,8 @@ pub async fn update(pool: &SqlitePool, id: i64, patch: &StockPatch) -> Result<St
             note: note.as_deref(),
         },
     )
-    .await?;
+    .await
+    .map_err(|err| conflict_on_unique(err, &code, existing.market))?;
     super::summary::record_market(pool, existing.market).await?;
 
     Ok(store::load_one(pool, id).await?)
@@ -358,6 +376,47 @@ mod tests {
         create(&pool, &new_stock(Market::Hk, "VOO"))
             .await
             .expect("other market");
+    }
+
+    #[tokio::test]
+    async fn conflict_on_unique_remaps_the_rare_constraint_race() {
+        let pool = connect_memory().await.expect("memory db");
+
+        // A non-unique store error passes through untouched.
+        let not_found = StoreError::NotFound("stock 1 not found".to_string());
+        assert!(matches!(
+            conflict_on_unique(not_found, "VOO", Market::Us),
+            ServiceError::Store(StoreError::NotFound(_))
+        ));
+
+        // A direct store insert that trips the real UNIQUE (market, code)
+        // constraint is re-mapped to the precise conflict the pre-check
+        // produces, not the generic "duplicate key" text.
+        let fields = store::StockFields {
+            code: "VOO",
+            ticker: None,
+            exchange: None,
+            sector: None,
+            manual_price: None,
+            price_updated_at: None,
+            pe: None,
+            eps: None,
+            high52: None,
+            low52: None,
+            note: None,
+        };
+        store::insert_stock(&pool, Market::Us, 1, &fields)
+            .await
+            .expect("first");
+        let err = store::insert_stock(&pool, Market::Us, 2, &fields)
+            .await
+            .expect_err("duplicate code");
+        match conflict_on_unique(err, "VOO", Market::Us) {
+            ServiceError::Conflict(message) => {
+                assert_eq!(message, "VOO already exists in market US");
+            }
+            other => panic!("expected conflict, got {other:?}"),
+        }
     }
 
     #[tokio::test]

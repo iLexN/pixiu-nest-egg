@@ -71,6 +71,7 @@ Backend tests are inline `#[cfg(test)]` modules next to the code they cover. The
 
 ## Working rules
 
+- Use `trail` for any task in this repo: `trail ask` before exploring source, `trail check` before committing or pushing. Prior decisions and ruled-out approaches live in `.trail/learnings/`; if `trail check` flags a false positive, say why in the commit message.
 - **Browser support:** current Chrome only (no Safari); modern APIs (popover, invoker commands, anchor positioning) used without polyfills or fallbacks.
 - When asking the user questions, ask one focused question at a time and wait for the answer — never batch a list of questions. This holds even when an invoked skill prescribes asking several questions per round (e.g. grilling's frontier rounds): run the skill's process but put each question to the user separately.
 - When a task changes backend or frontend-built code, restart the running backend so http://127.0.0.1:8787/ reflects it: `lsof -ti :8787 | xargs kill`, then `nohup cargo run -p wealth-backend --bin wealth-backend > /tmp/wealth-backend.log 2>&1 < /dev/null & disown` (bare `&` dies with the agent's shell), and confirm the API answers from a separate shell. The user verifies against the live `data/wealth.db` — this restart is expected, not an experiment on it.

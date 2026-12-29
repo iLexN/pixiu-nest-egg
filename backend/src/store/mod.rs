@@ -27,14 +27,34 @@ pub(super) mod meta;
 pub enum StoreError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    /// A stored id/row the caller named does not exist. The message embeds
+    /// the id/value so the caller can render it. `NotFound`/`Conflict` are
+    /// deliberately repeated in `ServiceError` so each layer can fail with a
+    /// domain error without depending on the layer above it.
     #[error("{0}")]
     NotFound(String),
+    /// Stored data that fails to parse back (e.g. a non-canonical date) —
+    /// data corruption, mapped to 409 so the UI prompts a fix; `error.rs`
+    /// also logs it so a real bug is not silently hidden.
     #[error("{0}")]
     Corrupt(String),
     /// A state conflict the caller maps to HTTP 409 (e.g. deleting a
     /// protected cash account).
     #[error("{0}")]
     Conflict(String),
+}
+
+impl StoreError {
+    /// Whether this is a unique-constraint violation on the database. The
+    /// write path pre-checks uniqueness for a friendly message; this catches
+    /// the rare concurrent insert/update so it maps to the same precise
+    /// conflict rather than the generic "duplicate key" text.
+    pub(crate) fn is_unique_violation(&self) -> bool {
+        matches!(
+            self,
+            StoreError::Database(sqlx::Error::Database(db)) if db.is_unique_violation()
+        )
+    }
 }
 
 /// Sort direction for the store list functions: ascending or descending on

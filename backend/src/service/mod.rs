@@ -10,8 +10,12 @@ pub enum ServiceError {
     Store(#[from] StoreError),
     #[error("validation failed")]
     Validation(Vec<crate::calc::FieldError>),
+    /// Repeats `StoreError::NotFound` so a service can fail on a cross-store
+    /// invariant without returning a store error directly; the message embeds
+    /// the id/value.
     #[error("{0}")]
     NotFound(String),
+    /// Repeats `StoreError::Conflict` for the same reason as `NotFound`.
     #[error("{0}")]
     Conflict(String),
 }

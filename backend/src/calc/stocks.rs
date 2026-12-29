@@ -413,8 +413,7 @@ pub fn sector_rollup(rows: &[RollupInput<'_>]) -> Vec<SectorRollup> {
     groups.sort_by(|a, b| {
         b.market_value
             .unwrap_or(f64::MIN)
-            .partial_cmp(&a.market_value.unwrap_or(f64::MIN))
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .total_cmp(&a.market_value.unwrap_or(f64::MIN))
             .then_with(|| a.sector.cmp(&b.sector))
     });
     groups
