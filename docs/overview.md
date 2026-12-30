@@ -1,4 +1,4 @@
-# 總覽 flows — Overview, Month Stat, Year in Review, IBKR
+# 總覽 flows — Overview, Month Stat, Trend, Year in Review, IBKR
 
 Part of the [data-flow guide](DATA_FLOW.md). Table definitions: [`month_stats`, `month_items`, `year_review`, `manual_assets`, `cash_accounts`, `fx_rates`, `ibkr_transfers`, `app_meta`](database.md).
 
@@ -155,6 +155,19 @@ MonthStatView loads GET /api/months/summary + /api/months?year=YYYY
 
 **Settings**: `PATCH /api/settings` writes `ledger.salary`, the `pool_rates` row for `pool_rate_year`, `forecast.bill_amount`, `strategy.semi_liquid_target`, and the 目標 settings `goals.goal1_amount`/`goal2_amount`/`goal3_inflation`/`goal3_years`/`final_replacement` — all through `store::settings`, the only module that touches `app_meta`. The 活期 rows live in `cash_accounts` (with a per-currency default-receipt flag) and the asset rows in `manual_assets`; both are editable on the 設定 tab. Deposits carry `start_date` (optional, `YYYY-MM-DD`) which enables `dep-start` suggestions. Settings and `deposits.start_date` are seeded once by import and never overwritten afterward.
 
+## Load the 總覽 → 趨勢 view
+
+```text
+TrendView uses usePage(() => api.listMonths()) → GET /api/months
+  → the Month Book derives every row's effective total_assets/liquid_assets,
+    resolving live values where applicable
+  → TrendView selects `(data ?? []).slice(-7)`, preserving chronological order
+  → TrendChart renders the shared-scale 總數 and 流動資產 lines, with gaps and
+    `—` tooltip values for absent figures; the frontend does no financial math
+```
+
+The full-width 資產趨勢 card reuses the existing month-list read model. It adds no endpoint, stored value, or recalculation; with no rows or no asset values it shows a no-data placeholder.
+
 ## Load the 總覽 → 年結 view
 
 ```text
@@ -224,7 +237,7 @@ The month ledger, deposits, dividends, coupons, and MPF all roll across the boun
 ## Download the analysis export
 
 ```text
-Export link (總覽 sub-tab row, after HappyPool) → GET /api/export/analysis
+Export link (總覽 sub-tab row, after 趨勢) → GET /api/export/analysis
   → routes/export.rs hands off to service/export.rs, which composes
     service::overview::build + service::forecast::build +
     service::summary::summarize_market (HK and US) — no stored data of its own

@@ -21,6 +21,7 @@ import OverviewView from './views/OverviewView.vue'
 import YearReviewView from './views/YearReviewView.vue'
 import HappyPoolView from './views/HappyPoolView.vue'
 import AssessmentView from './views/AssessmentView.vue'
+import TrendView from './views/TrendView.vue'
 import FamilyDepositsView from './views/FamilyDepositsView.vue'
 import SettingsView from './views/SettingsView.vue'
 
@@ -41,6 +42,7 @@ type Tab =
   | 'yearReview'
   | 'happyPool'
   | 'assessment'
+  | 'trend'
   | 'family-deposits'
   | 'settings'
 type Group =
@@ -68,6 +70,7 @@ const NAV: {
       { id: 'yearReview', label: '年結' },
       { id: 'happyPool', label: 'HappyPool' },
       { id: 'assessment', label: '評估' },
+      { id: 'trend', label: '趨勢' },
     ],
     links: [{ label: 'Export', href: '/api/export/analysis' }],
   },
@@ -238,6 +241,7 @@ async function fetchPrices() {
     <YearReviewView v-else-if="tab === 'yearReview'" />
     <HappyPoolView v-else-if="tab === 'happyPool'" />
     <AssessmentView v-else-if="tab === 'assessment'" />
+    <TrendView v-else-if="tab === 'trend'" />
     <FamilyDepositsView v-else-if="tab === 'family-deposits'" />
     <SettingsView v-else-if="tab === 'settings'" />
     <IbkrTransfersView v-else-if="tab === 'ibkrTransfers'" />

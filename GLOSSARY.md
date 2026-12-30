@@ -250,6 +250,10 @@ while it is unset.
 **總覽**: the overview page — headline totals, asset allocation, IBKR block,
 averages, 投資目標, 目標, 策略, 預測, Money Master.
 
+**趨勢 (Trend)**: the recent-history view under 總覽 — a shared-scale chart of
+the effective 總數 and 流動資產 for the seven most recent stored month rows,
+oldest to newest. Absent values stay absent rather than becoming zero.
+
 **半流動資金 (semi-liquid funds)**: assets liquid within days — tracked
 against a configurable target ratio.
 
