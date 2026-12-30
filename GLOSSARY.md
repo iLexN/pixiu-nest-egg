@@ -299,6 +299,23 @@ planned stock trades are never rigid expenses.
 (`start_date`/`target_months`/`target_amount`/`month_now`) copied from the
 bank app, not derivations of tracked data.
 
+## 評估 (Assessment)
+
+**評估 (Assessment)**: one rule's advice line — a rule detects a condition in live
+data on read and the backend composes the sentence with the figures inside;
+never stored, triggering is pure derivation. Each carries a stable `rule_key`,
+one of the five domains (流動性、應收款、股票、現金流、目標), and a severity.
+_Avoid_: tip, suggestion (that is Candidate), note
+
+**Rule key**: a stable string identifying which rule produced an assessment —
+the contract future dismissal or dedup can attach to without wording changes
+(mirrors the Candidate's `auto_key`).
+_Avoid_: rule id, rule code
+
+**需行動 / 留意 / 正面**: the three severities — something to fix, drift worth
+knowing, and advisor-style good news.
+_Avoid_: warning, alert, importance, level
+
 ## Year review (年結)
 
 **年結**: the per-year cross-domain review — ledger aggregates, investment

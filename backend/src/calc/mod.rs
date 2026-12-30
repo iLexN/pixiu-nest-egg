@@ -5,6 +5,7 @@
 //! 加權平均買入單價 dividing by shares *bought* rather than shares held.
 
 mod aia;
+mod assessment;
 mod bonds;
 mod candidates;
 mod deposits;
@@ -19,6 +20,7 @@ mod year_review;
 mod yearly;
 
 pub use aia::*;
+pub use assessment::*;
 pub use bonds::*;
 pub use candidates::*;
 pub use deposits::*;

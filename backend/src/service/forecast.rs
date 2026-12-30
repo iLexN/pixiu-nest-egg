@@ -19,6 +19,8 @@ use crate::store::{StoreError, forecast};
 pub struct ForecastResponse {
     /// The effective quarterly bill amount (`forecast.bill_amount` or 2158).
     pub bill_amount: f64,
+    /// The 活期 red line shared by the grid and 評估 cash-dip rule.
+    pub cash_red_line: f64,
     pub months: Vec<calc::ForecastMonth>,
 }
 
@@ -36,7 +38,6 @@ pub async fn build_with_ctx(
     pool: &SqlitePool,
     ctx: &super::wealth::LiveContext,
 ) -> Result<ForecastResponse, StoreError> {
-    let input = &ctx.input;
     let totals = ctx.totals;
     let stored = &ctx.stored;
     let salary = stored.salary;
@@ -46,11 +47,11 @@ pub async fn build_with_ctx(
     let semi_liquid_target = ctx.semi_liquid_target();
     let first = super::months::live_from();
     // The first column anchors on the current month's 月初(出糧後); while it is
-    // unset the live 活期 sum stands in.
+    // unset the context's live 活期 sum stands in (zero with no bank/card row).
     let start = crate::store::months::load_month(pool, &first.to_string())
         .await?
         .and_then(|stored| stored.start_cash)
-        .or(Some(input.cash_sum));
+        .or(Some(ctx.input.cash_sum));
 
     let trailing = ctx.book.trailing_averages();
     let spend = trailing.living_budget.map(|budget| -budget);
@@ -95,6 +96,7 @@ pub async fn build_with_ctx(
     });
     Ok(ForecastResponse {
         bill_amount,
+        cash_red_line: calc::FORECAST_CASH_RED,
         months,
     })
 }
@@ -254,6 +256,18 @@ mod tests {
             .iter()
             .find(|cell| cell.kind == ForecastItemKind::Stock)
             .expect("stock cell")
+    }
+
+    #[tokio::test]
+    async fn no_cash_accounts_still_anchor_the_forecast_at_zero() {
+        let pool = connect_memory().await.expect("memory db");
+
+        let response = build(&pool).await.expect("forecast");
+
+        assert_eq!(response.months[0].start, Some(0.0));
+        assert_eq!(response.months[0].cash, Some(0.0));
+        assert_eq!(response.months[1].start, response.months[0].cash);
+        assert!(response.months[1].cash.is_some());
     }
 
     /// An in-window transfer lands in its column's `stock` cell `ibkr_lines`

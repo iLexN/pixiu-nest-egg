@@ -12,6 +12,7 @@ export const OP_PATHS: Record<keyof operations, { path: string; method: string }
   aia_update: { path: '/aia/policies/{id}', method: 'PATCH' },
   aia_update_note: { path: '/aia/note', method: 'PATCH' },
   analysis_export: { path: '/export/analysis', method: 'GET' },
+  assessment: { path: '/assessment', method: 'GET' },
   bonds_create: { path: '/bonds', method: 'POST' },
   bonds_create_coupon: { path: '/coupons', method: 'POST' },
   bonds_list: { path: '/bonds', method: 'GET' },

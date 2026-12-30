@@ -65,6 +65,10 @@ export type AiaSummary = S['AiaSummaryResponse']
 
 export type MonthDetail = S['MonthDetailResponse']
 
+export type AssessmentResponse = S['AssessmentResponse']
+
+export type Assessment = S['Assessment']
+
 export type MonthSummary = S['MonthSummaryResponse']
 
 export type Market = S['Market']
@@ -568,6 +572,10 @@ export const api = {
   },
   forecast(): Promise<ForecastResponse> {
     return call('forecast_forecast')
+  },
+  /** GET /api/assessment — the fired 評估 cards in display order. */
+  assessment(): Promise<AssessmentResponse> {
+    return call('assessment')
   },
   createForecastItem(ym: string, item: NewForecastItem): Promise<ForecastItem> {
     return call('forecast_create_item', { path: { ym }, body: item })

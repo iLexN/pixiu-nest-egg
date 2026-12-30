@@ -225,7 +225,7 @@ function onConverted() {
               v-for="month in forecast.months"
               :key="month.month"
               class="num"
-              :class="{ negative: month.cash !== null && month.cash < 20000 }"
+              :class="{ negative: month.cash !== null && month.cash < forecast.cash_red_line }"
             >
               {{ fmtMoney(month.cash) || '—' }}
             </td>

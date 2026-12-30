@@ -1,4 +1,5 @@
 pub mod aia;
+pub mod assessment;
 pub mod bonds;
 pub mod cash_accounts;
 pub mod deposits;
@@ -37,6 +38,10 @@ struct ApiDoc;
 /// Build the API router and the `OpenAPI` document describing it. Routes MUST be
 /// registered via `routes!` — a plain `.route()` on an `OpenApiRouter` compiles
 /// but silently leaves the endpoint out of the doc.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pinned registration list of the API surface; splitting it would obscure the pin"
+)]
 pub fn api_router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
     let (router, api) = utoipa_axum::router::OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(utoipa_axum::routes!(stocks::list, stocks::create))
@@ -136,6 +141,7 @@ pub fn api_router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
         ))
         .routes(utoipa_axum::routes!(forecast::convert))
         .routes(utoipa_axum::routes!(export::analysis))
+        .routes(utoipa_axum::routes!(assessment::assessment))
         .split_for_parts();
     (router.with_state(state), api)
 }
@@ -303,6 +309,7 @@ mod tests {
             ("/api/ibkr/transfers", "get"),
             ("/api/ibkr/transfers", "post"),
             ("/api/ibkr/transfers/{id}", "delete"),
+            ("/api/assessment", "get"),
             ("/api/manual-assets", "get"),
             ("/api/manual-assets", "post"),
             ("/api/manual-assets/{id}", "delete"),

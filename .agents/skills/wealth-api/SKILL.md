@@ -1,6 +1,6 @@
 ---
 name: wealth-api
-description: Wealth report data — answer money questions (holdings, market value, cash, deposits/bonds/dividends, spending, HappyPool/開心Pool, forecast, year review) and refresh stock prices via the local app's HTTP API at 127.0.0.1:8787.
+description: Wealth report data — answer money questions (holdings, market value, cash, deposits/bonds/dividends, spending, HappyPool/開心Pool, forecast, year review) and refresh stock prices via the local app's HTTP API at 127.0.0.1:8787. Advisor-style checks ("what needs attention") come from GET /api/assessment.
 ---
 
 # Wealth API
@@ -30,6 +30,7 @@ Append `| python3 -m json.tool` only when you want pretty output — compact JSO
 | Asked about | Call |
 |---|---|
 | Open-ended ("how am I doing") | `GET /api/export/analysis` — the snapshot built for AI consumption; start here |
+| Rules / advisor checks ("what needs attention") | `GET /api/assessment` — the fired 評估 cards (`rule_key`, `需行動`/`留意`/`正面`, sentence with the figures inside); empty list means everything quiet |
 | Headline wealth, allocation, targets | `GET /api/overview` |
 | Holdings / unrealized P·L | `GET /api/summary?market=HK` and `?market=US` (per-stock rows, sector rollup, totals, `excluded_codes`); `GET /api/stocks?market=` raw list; `GET /api/summary/yearly` yearly sheet; `GET /api/trades` trade history |
 | Cash | `GET /api/cash-accounts` (`bank`/`card` = 活期; `broker` = IBKR); `GET /api/ibkr` IBKR block; `GET /api/ibkr/transfers` transfer log |
@@ -62,4 +63,4 @@ Reads plus this one write are the whole surface. A request to record a trade, ma
 
 ## Future: MCP
 
-Reads plus one fixed-body write don't earn an MCP server. Revisit if write actions beyond price refresh get added (record trades, mark 收訖) or a consumer without shell access appears — then curate a small server rather than wrapping all ~95 ops.
+Reads plus one fixed-body write don't earn an MCP server. Revisit if write actions beyond price refresh get added (record trades, mark 收訖) or a consumer without shell access appears — then curate a small server rather than wrapping all ~97 ops.

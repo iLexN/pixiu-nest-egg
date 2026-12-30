@@ -119,6 +119,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assessment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The fired 評估 cards, in display order; empty reads render the page's
+         *     all-clear line.
+         */
+        get: operations["assessment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bonds": {
         parameters: {
             query?: never;
@@ -1513,6 +1533,56 @@ export interface components {
              */
             semi_liquid_target?: number | null;
         };
+        /**
+         * @description One rule's advice line: a backend-composed Chinese sentence carrying a
+         *     stable `rule_key`, its domain and severity, the raw figures the sentence
+         *     cites, and the entities it names.
+         */
+        Assessment: {
+            domain: components["schemas"]["Domain"];
+            /** @description The named numeric values the sentence cites, keyed by name. */
+            figures: {
+                [key: string]: number;
+            };
+            /** @description The entities the sentence names. */
+            refs: components["schemas"]["AssessmentRef"][];
+            /**
+             * @description A stable string identifying which rule produced this assessment (the
+             *     contract future dismissal can attach to).
+             */
+            rule_key: string;
+            severity: components["schemas"]["Severity"];
+            /** @description The composed sentence; money formatted `HK$` + thousands + 2 dp. */
+            text: string;
+        };
+        /**
+         * @description One entity a sentence mentions: what it names, its row id where one
+         *     exists, and the label the sentence shows. Display data only — the app
+         *     adds no interaction on refs.
+         */
+        AssessmentRef: {
+            /**
+             * Format: int64
+             * @description The referenced row's id; stocks reference by code instead.
+             */
+            id: number | null;
+            /** @description The referenced entity's kind, serialized as its snake-case wire value. */
+            kind: components["schemas"]["AssessmentRefKind"];
+            /** @description The label the sentence shows (股票代碼, deposit label, ...). */
+            label: string;
+        };
+        /**
+         * @description The entity kinds an assessment reference may name on the wire.
+         * @enum {string}
+         */
+        AssessmentRefKind: "deposit" | "bond" | "cash_account" | "aia_policy" | "stock" | "coupon" | "dividend";
+        /**
+         * @description `GET /api/assessment`: the fired assessments in display order; empty while
+         *     every rule is quiet — the page renders its 「一切如常 — 無需行動」 line.
+         */
+        AssessmentResponse: {
+            assessments: components["schemas"]["Assessment"][];
+        };
         AutoKeyBody: {
             auto_key: string;
         };
@@ -2040,6 +2110,12 @@ export interface components {
             /** Format: int32 */
             year: number;
         };
+        /**
+         * @description The five 評估 domains, ordered for display: 流動性 → 應收款 → 股票 →
+         *     現金流 → 目標.
+         * @enum {string}
+         */
+        Domain: "流動性" | "應收款" | "股票" | "現金流" | "目標";
         EquityHoldings: {
             hk_stocks: components["schemas"]["ExportHolding"][];
             us_stocks: components["schemas"]["ExportHolding"][];
@@ -2392,6 +2468,11 @@ export interface components {
              * @description The effective quarterly bill amount (`forecast.bill_amount` or 2158).
              */
             bill_amount: number;
+            /**
+             * Format: double
+             * @description The 活期 red line shared by the grid and 評估 cash-dip rule.
+             */
+            cash_red_line: number;
             months: components["schemas"]["ForecastMonth"][];
         };
         /**
@@ -3960,6 +4041,12 @@ export interface components {
              */
             time_deposits_hkd: number;
         };
+        /**
+         * @description The three 評估 severities, ordered for display: 需行動 first, 留意 second,
+         *     正面 last.
+         * @enum {string}
+         */
+        Severity: "需行動" | "留意" | "正面";
         Stock: {
             code: string;
             /** Format: double */
@@ -4924,6 +5011,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiaSummaryResponse"];
+                };
+            };
+        };
+    };
+    assessment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fired assessments in display order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentResponse"];
                 };
             };
         };

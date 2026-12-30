@@ -27,6 +27,7 @@ impl From<sqlx::Error> for ServiceError {
 }
 
 pub mod aia;
+pub mod assessment;
 pub mod bonds;
 pub mod cash_accounts;
 pub mod cash_movement;

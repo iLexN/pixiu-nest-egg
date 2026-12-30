@@ -120,6 +120,9 @@ pub struct ForecastMonth {
     pub ref_check: Option<f64>,
 }
 
+/// The 活期 red line shared by the forecast grid and 評估 cash-dip rule.
+pub const FORECAST_CASH_RED: f64 = 20000.0;
+
 /// The forecast window: the current month plus six ahead (sheet columns B:H).
 pub const FORECAST_MONTHS: u32 = 7;
 
