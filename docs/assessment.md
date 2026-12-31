@@ -24,7 +24,10 @@ the backend composes the Chinese sentence (money at `HK$` + thousands + 2 dp,
 percentages at 3 dp), `figures` carries the named numbers the sentence cites,
 and `refs` names the entities it mentions through a serialized `kind` enum
 (deposit/bond/cash_account/aia_policy/stock/coupon/dividend — display data only,
-no interaction).
+no interaction). A goal row is cited by its `GoalName` — the advice's own name for
+the row, not the 總覽 card's short row label (`calc/assessment.rs`) — and
+`goals.eta_after_target` closes with the rounded-up month count it derives from
+the two dates (`（遲 N 個月）`).
 
 ## The response reads live data and writes nothing
 
@@ -52,7 +55,7 @@ goal row's `eta_after_target`.
 | `stocks.excluded_count` | 股票 | 留意 | Active stocks excluded from totals for want of 現價 |
 | `cashflow.forecast_cash_low` | 現金流 | 需行動 | A 預測 column's 活期 < `forecast.cash_red_line` (20000; every offending month named) |
 | `cashflow.money_master_gap` | 現金流 | 留意 | Money Master `coming_save` > salary |
-| `goals.eta_after_target` | 目標 | 需行動 | A goal row's `eta_after_target` |
+| `goals.eta_after_target` | 目標 | 需行動 | A goal row's `eta_after_target` (cited by its advice-line goal name, lag in whole months rounded up) |
 | `goals.living_budget_red` | 目標 | 留意 | 生活預算 past the 預測 floor (the page's red state) |
 | `goals.invest_target_pace` | 目標 | 留意 | The current year's `invested < target` |
 

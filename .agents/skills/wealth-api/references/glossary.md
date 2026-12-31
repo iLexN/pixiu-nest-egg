@@ -28,6 +28,7 @@ Canonical meanings for terms in API responses. Chinese labels are canonical; the
 | USD fx rate | Stored USD→HKD rate; USD figures absent while unset. A US price fetch stores it. |
 | 預測日期 | A goal row's backend-calculated date (`eta`) — today + round(365 × years) days; distinct from the separate 預測 cash-flow grid. |
 | 目標日期 | A goal row's user-entered fixed deadline (`target_date`), stored in settings and echoed independently of derived figures. |
+| 目標 (goals) | A goal row of the 總覽 目標 card (1st/2nd milestone, 3rd, Final); the assessment advice cites each row by its `calc::assessment::GoalName` at 需行動, its own name for that row (`GLOSSARY.md`'s 目標 (goals) entry carries the wording). |
 | Hidden stock | Display-only flag — still counted in totals and sector rollups. |
 | Candidate | A suggested month item derived from an event (deposit finish, bond coupon, dividend, IBKR 轉入). The API exposes it in `/api/months/{ym}` as `suggestions` with `auto_key`, `category`, `amount`, `source`, `dismissed`. Accepting stores it as a `Month item`; dismissing records `auto_key` and keeps it flagged 忽略（不計）. `suggestions_actionable` is false for months before the previous one — list-only, no actions. |
 | interest_auto | Auto-derived components of a month's 利息 from received deposits, bonds, HK dividends. Returned by `/api/months/{ym}` as objects with `source`, `label`, `amount`, `received`. Only `received: true` rows are summed; US dividends are excluded. |

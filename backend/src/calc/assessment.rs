@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Months, NaiveDate};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -219,11 +219,34 @@ pub struct MoneyMasterFacts {
     pub salary: Option<f64>,
 }
 
-/// One goal row's `eta_after_target` facts; the label is the goal row's
-/// displayed name (1st/2nd for milestones, 3rd/Final Target for formulas).
+/// The advice line's name for a goal row: `1st 目標`/`2nd 目標`/`3rd 目標`/
+/// `最終目標`. The 總覽 card labels the same four rows more briefly —
+/// `1st`/`2nd`/`3rd`/`Final` — so `最終目標` is this advice's own name for the
+/// row the card labels `Final`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalName {
+    One,
+    Two,
+    Three,
+    Final,
+}
+
+impl std::fmt::Display for GoalName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::One => "1st 目標",
+            Self::Two => "2nd 目標",
+            Self::Three => "3rd 目標",
+            Self::Final => "最終目標",
+        })
+    }
+}
+
+/// One goal row's `eta_after_target` facts.
 #[derive(Debug, Clone)]
 pub struct GoalEtaFacts {
-    pub label: String,
+    /// The name the advice sentence uses for this row.
+    pub name: GoalName,
     /// The row's derived 預測日期.
     pub eta: Option<NaiveDate>,
     /// The row's stored 目標日期.
@@ -780,6 +803,22 @@ fn money_master_gap(input: &RulesInput) -> Option<Assessment> {
     })
 }
 
+/// Whole calendar months `eta` runs past `target_date`, any part-month rounded
+/// up: the smallest whole-month step whose clamped `target_date + n months`
+/// reaches `eta`. Clamped addition keeps month ends honest (2029-01-31 + 1
+/// month = 2029-02-28); a step past `NaiveDate::MAX` cannot be computed, so the
+/// count reached so far is returned instead of panicking.
+fn whole_months_late(target_date: NaiveDate, eta: NaiveDate) -> u32 {
+    let mut months: u32 = 1;
+    while target_date
+        .checked_add_months(Months::new(months))
+        .is_some_and(|landed| landed < eta)
+    {
+        months += 1;
+    }
+    months
+}
+
 /// `goals.eta_after_target`: each goal row whose 預測日期 is past its
 /// 目標日期 (the 總覽 already computes `eta_after_target`).
 fn eta_after_target(input: &RulesInput) -> Vec<Assessment> {
@@ -795,8 +834,11 @@ fn eta_after_target(input: &RulesInput) -> Vec<Assessment> {
                     Domain::Goals,
                     Severity::ActionNeeded,
                     format!(
-                        "{} 的預測日期 {} 已晚於目標日期 {}。",
-                        goal.label, eta, target
+                        "{}的預測日期 {} 已晚於目標日期 {}（遲 {} 個月）。",
+                        goal.name,
+                        eta,
+                        target,
+                        whole_months_late(target, eta)
                     ),
                     BTreeMap::new(),
                     Vec::new(),
@@ -1376,29 +1418,123 @@ mod tests {
     #[test]
     fn eta_after_target_fires_per_late_goal() {
         let mut case = input();
-        case.goal_etas = vec![
-            GoalEtaFacts {
-                label: "1st".to_string(),
-                eta: Some(day("2028-01-15")),
-                target_date: Some(day("2026-12-31")),
-                eta_after_target: true,
-            },
-            GoalEtaFacts {
-                label: "Final Target".to_string(),
-                eta: Some(day("2040-01-01")),
-                target_date: None,
-                eta_after_target: false,
-            },
-        ];
+        case.goal_etas = vec![GoalEtaFacts {
+            name: GoalName::One,
+            eta: Some(day("2028-01-15")),
+            target_date: Some(day("2026-12-31")),
+            eta_after_target: true,
+        }];
         let results = assess(&case);
         let fired = fired_keys(&results, "goals.eta_after_target");
         assert_eq!(fired.len(), 1);
         assert_eq!(fired[0].severity, Severity::ActionNeeded);
         assert_eq!(
             fired[0].text,
-            "1st 的預測日期 2028-01-15 已晚於目標日期 2026-12-31。"
+            "1st 目標的預測日期 2028-01-15 已晚於目標日期 2026-12-31（遲 13 個月）。"
         );
-        assert_quiet(&assess(&input()), "goals.eta_after_target");
+
+        // Two late rows fire one assessment each — the rule fires "for each
+        // goal row whose `eta_after_target` is true".
+        let mut two_late = input();
+        two_late.goal_etas = vec![
+            GoalEtaFacts {
+                name: GoalName::One,
+                eta: Some(day("2029-03-21")),
+                target_date: Some(day("2028-12-31")),
+                eta_after_target: true,
+            },
+            GoalEtaFacts {
+                name: GoalName::Final,
+                eta: Some(day("2031-04-03")),
+                target_date: Some(day("2030-12-31")),
+                eta_after_target: true,
+            },
+        ];
+        let results = assess(&two_late);
+        let fired = fired_keys(&results, "goals.eta_after_target");
+        let texts: Vec<&str> = fired.iter().map(|goal| goal.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec![
+                "1st 目標的預測日期 2029-03-21 已晚於目標日期 2028-12-31（遲 3 個月）。",
+                "最終目標的預測日期 2031-04-03 已晚於目標日期 2030-12-31（遲 4 個月）。",
+            ],
+            "both late rows are named, in row order"
+        );
+
+        // All on schedule: a row carrying both dates but an eta on its target
+        // date stays quiet — the spec's scenario is about a present row, not
+        // an absent one.
+        let mut on_time = input();
+        on_time.goal_etas = vec![
+            GoalEtaFacts {
+                name: GoalName::Two,
+                eta: Some(day("2027-01-01")),
+                target_date: Some(day("2027-01-01")),
+                eta_after_target: false,
+            },
+            GoalEtaFacts {
+                name: GoalName::Final,
+                eta: Some(day("2040-01-01")),
+                target_date: None,
+                eta_after_target: false,
+            },
+        ];
+        assert_quiet(&assess(&on_time), "goals.eta_after_target");
+    }
+
+    /// The delta's round-up scenario pins the sentence verbatim, so these cases
+    /// assert sentences; the main spec carries them once this change archives.
+    #[test]
+    fn eta_after_target_sentence_pins_the_rounded_month_count() {
+        let sentence = |name: GoalName, eta: &str, target: &str| {
+            let mut case = input();
+            case.goal_etas = vec![GoalEtaFacts {
+                name,
+                eta: Some(day(eta)),
+                target_date: Some(day(target)),
+                eta_after_target: true,
+            }];
+            let results = assess(&case);
+            let fired = fired_keys(&results, "goals.eta_after_target");
+            assert_eq!(fired.len(), 1);
+            fired[0].text.clone()
+        };
+
+        // 2 months 21 days late rounds up to 3.
+        assert_eq!(
+            sentence(GoalName::One, "2029-03-21", "2028-12-31"),
+            "1st 目標的預測日期 2029-03-21 已晚於目標日期 2028-12-31（遲 3 個月）。"
+        );
+        // Exactly 2 calendar months (2028-12-31 + 2 months clamps to 02-28) stays 2.
+        assert_eq!(
+            sentence(GoalName::Two, "2029-02-28", "2028-12-31"),
+            "2nd 目標的預測日期 2029-02-28 已晚於目標日期 2028-12-31（遲 2 個月）。"
+        );
+        // A five-day overshoot is still a whole month, never zero.
+        assert_eq!(
+            sentence(GoalName::Three, "2027-01-05", "2026-12-31"),
+            "3rd 目標的預測日期 2027-01-05 已晚於目標日期 2026-12-31（遲 1 個月）。"
+        );
+        // `最終目標` is the advice's own name for the row the card labels
+        // `Final` — the one name a sentence here has to carry itself.
+        assert_eq!(
+            sentence(GoalName::Final, "2031-04-03", "2030-12-31"),
+            "最終目標的預測日期 2031-04-03 已晚於目標日期 2030-12-31（遲 4 個月）。"
+        );
+    }
+
+    /// The month-end and calendar-limit steps a sentence cannot show.
+    #[test]
+    fn whole_months_late_clamps_month_ends_and_stops_at_the_calendar_limit() {
+        // 2029-01-31 + 1 month clamps to 2029-02-28 — the anniversary itself.
+        assert_eq!(whole_months_late(day("2029-01-31"), day("2029-02-28")), 1);
+        // The same day-of-month anniversary where no clamp is needed.
+        assert_eq!(whole_months_late(day("2026-12-31"), day("2027-01-31")), 1);
+        // `NaiveDate::MAX` has no next month, so the first step fails and the
+        // helper returns the count it reached rather than panicking (no stored
+        // date reaches it).
+        assert_eq!(whole_months_late(NaiveDate::MAX, NaiveDate::MAX), 1);
     }
 
     #[test]
@@ -1483,7 +1619,7 @@ mod tests {
             Some(100_000.0),
         )]; // 需行動 (stock) + 留意 (worst) + 正面 (best)
         case.goal_etas = vec![GoalEtaFacts {
-            label: "1st".to_string(),
+            name: GoalName::One,
             eta: Some(day("2028-01-15")),
             target_date: Some(day("2026-12-31")),
             eta_after_target: true,

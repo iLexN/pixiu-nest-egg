@@ -8,9 +8,9 @@ use sqlx::SqlitePool;
 use utoipa::ToSchema;
 
 use crate::calc::{
-    AiaNextPayFacts, CardFacts, ForecastCashFacts, GoalEtaFacts, InvestTargetFacts,
-    MarketStocksFacts, MoneyMasterFacts, PendingReceiptFacts, ReceiptKind, ReceivableFacts,
-    RulesInput, StockFacts,
+    AiaNextPayFacts, CardFacts, ForecastCashFacts, FormulaGoal, GoalEtaFacts, GoalMilestone,
+    GoalName, InvestTargetFacts, MarketStocksFacts, MoneyMasterFacts, OverviewGoals,
+    PendingReceiptFacts, ReceiptKind, ReceivableFacts, RulesInput, StockFacts,
 };
 use crate::models::{CashRole, Market};
 use crate::store::{StoreError, stored_date};
@@ -22,24 +22,63 @@ pub struct AssessmentResponse {
     pub assessments: Vec<crate::calc::Assessment>,
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "private mapping helper carries the goal row's existing flag, not a behavior switch"
-)]
-fn goal_eta_facts(
-    label: &str,
-    eta: Option<&str>,
-    target_date: Option<&str>,
+/// The three fields the advice reads off any 總覽 goal row, so the row travels
+/// as one value and no call site passes a bare flag.
+#[derive(Debug, Clone, Copy)]
+struct GoalEtaRow<'a> {
+    eta: Option<&'a str>,
+    target_date: Option<&'a str>,
     eta_after_target: bool,
+}
+
+impl<'a> From<&'a GoalMilestone> for GoalEtaRow<'a> {
+    fn from(milestone: &'a GoalMilestone) -> Self {
+        Self {
+            eta: milestone.eta.as_deref(),
+            target_date: milestone.target_date.as_deref(),
+            eta_after_target: milestone.eta_after_target,
+        }
+    }
+}
+
+impl<'a> From<&'a FormulaGoal> for GoalEtaRow<'a> {
+    fn from(goal: &'a FormulaGoal) -> Self {
+        Self {
+            eta: goal.eta.as_deref(),
+            target_date: goal.target_date.as_deref(),
+            eta_after_target: goal.eta_after_target,
+        }
+    }
+}
+
+fn goal_eta_facts<'a>(
+    name: GoalName,
+    row: impl Into<GoalEtaRow<'a>>,
 ) -> Result<GoalEtaFacts, StoreError> {
+    let row = row.into();
     Ok(GoalEtaFacts {
-        label: label.to_string(),
-        eta: eta.map(|date| stored_date("eta", date)).transpose()?,
-        target_date: target_date
+        name,
+        eta: row.eta.map(|date| stored_date("eta", date)).transpose()?,
+        target_date: row
+            .target_date
             .map(|date| stored_date("target_date", date))
             .transpose()?,
-        eta_after_target,
+        eta_after_target: row.eta_after_target,
     })
+}
+
+/// The four goal rows the advice sentence names, in 總覽 order.
+fn goal_eta_rows(goals: &OverviewGoals) -> Result<Vec<GoalEtaFacts>, StoreError> {
+    // The card paints exactly two milestone rows (1st, 2nd); a third would
+    // have no advice name, so it is left out rather than mislabelled.
+    let milestones = goals.milestones.iter().zip([GoalName::One, GoalName::Two]);
+    let mut rows = Vec::with_capacity(4);
+    for (milestone, name) in milestones {
+        rows.push(goal_eta_facts(name, milestone)?);
+    }
+    rows.push(goal_eta_facts(GoalName::Three, &goals.third)?);
+    rows.push(goal_eta_facts(GoalName::Final, &goals.final_goal)?);
+    Ok(rows)
 }
 
 /// The one 評估 read: pages' builders for figures, `calc::assess` for the
@@ -188,33 +227,7 @@ pub async fn build(pool: &SqlitePool) -> Result<AssessmentResponse, StoreError> 
     // IBKR USD cash make the ref-check comparison unavailable without a rate.
     let ref_check_needs_usd_rate = us_exposure || ibkr_usd_exposure;
 
-    // Goal rows carrying the names the 目標 card shows (1st/2nd/3rd/Final).
-    let mut goal_etas: Vec<GoalEtaFacts> = overview
-        .goals
-        .milestones
-        .iter()
-        .enumerate()
-        .map(|(index, milestone)| {
-            goal_eta_facts(
-                if index == 0 { "1st" } else { "2nd" },
-                milestone.eta.as_deref(),
-                milestone.target_date.as_deref(),
-                milestone.eta_after_target,
-            )
-        })
-        .collect::<Result<Vec<_>, StoreError>>()?;
-    goal_etas.push(goal_eta_facts(
-        "3rd",
-        overview.goals.third.eta.as_deref(),
-        overview.goals.third.target_date.as_deref(),
-        overview.goals.third.eta_after_target,
-    )?);
-    goal_etas.push(goal_eta_facts(
-        "Final Target",
-        overview.goals.final_goal.eta.as_deref(),
-        overview.goals.final_goal.target_date.as_deref(),
-        overview.goals.final_goal.eta_after_target,
-    )?);
+    let goal_etas = goal_eta_rows(&overview.goals)?;
 
     let invest_targets = overview
         .invest_targets
@@ -304,6 +317,7 @@ mod tests {
     use crate::calc::{Assessment, AssessmentRefKind, Domain, Severity};
     use crate::db::connect_memory;
     use crate::test_support::*;
+    use chrono::NaiveDate;
     use sqlx::SqlitePool;
     use std::collections::BTreeMap;
 
@@ -745,14 +759,72 @@ mod tests {
             .expect("1st goal behind schedule");
         assert_eq!(eta.domain, Domain::Goals);
         assert_eq!(eta.severity, Severity::ActionNeeded);
+        // The 預測日期 is derived from today, so only the sentence's shape is
+        // stable here — never its absolute date or month count.
         assert!(
-            eta.text.starts_with("1st 的預測日期 20"),
+            eta.text.starts_with("1st 目標的預測日期 "),
             "the milestone sentence: {}",
             eta.text
         );
-        assert!(eta.text.ends_with("已晚於目標日期 2020-01-01。"));
+        assert!(
+            eta.text.contains("已晚於目標日期 2020-01-01（遲 "),
+            "the milestone sentence: {}",
+            eta.text
+        );
+        assert!(
+            eta.text.ends_with(" 個月）。"),
+            "the milestone sentence: {}",
+            eta.text
+        );
+        let late_months: u32 = eta
+            .text
+            .split_once("（遲 ")
+            .and_then(|(_, rest)| rest.split_once(" 個月）"))
+            .and_then(|(months, _)| months.parse().ok())
+            .expect("a whole month count in the sentence");
+        assert!(
+            late_months >= 1,
+            "late months: {late_months} in {}",
+            eta.text
+        );
         assert!(eta.figures.is_empty());
         assert_eq!(eta.refs, Vec::new());
+    }
+
+    /// The four goal rows take the four advice names in 總覽 order; swapping
+    /// any two names in `goal_eta_rows` fails here.
+    #[test]
+    fn goal_eta_rows_name_each_goal_the_advice_does() {
+        let milestone = |target_date: &str| GoalMilestone {
+            target_date: Some(target_date.to_string()),
+            ..Default::default()
+        };
+        let goals = OverviewGoals {
+            milestones: vec![milestone("2020-01-01"), milestone("2021-01-01")],
+            third: FormulaGoal {
+                target_date: Some("2022-01-01".to_string()),
+                ..Default::default()
+            },
+            final_goal: FormulaGoal {
+                target_date: Some("2023-01-01".to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let rows = goal_eta_rows(&goals).expect("goal rows");
+        let named: Vec<(GoalName, Option<NaiveDate>)> =
+            rows.iter().map(|row| (row.name, row.target_date)).collect();
+        let date = |raw: &str| Some(NaiveDate::parse_from_str(raw, "%Y-%m-%d").unwrap());
+        assert_eq!(
+            named,
+            vec![
+                (GoalName::One, date("2020-01-01")),
+                (GoalName::Two, date("2021-01-01")),
+                (GoalName::Three, date("2022-01-01")),
+                (GoalName::Final, date("2023-01-01")),
+            ]
+        );
     }
 
     /// Three policies sharing a near due date: only the counted one fires —

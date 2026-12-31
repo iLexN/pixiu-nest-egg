@@ -260,7 +260,9 @@ against a configurable target ratio.
 **投資目標 (investment target)**: the savings/investment goal formula —
 target/remain/growth derived from income, 月薪增幅, and running averages.
 
-**目標 (goals)**: the milestone cards — formula footnotes and reached flags.
+**目標 (goals)**: the milestone cards — formula footnotes and reached flags; the
+assessment advice names the same four rows `1st 目標`/`2nd 目標`/`3rd 目標`/`最終目標`
+(`最終目標` being the advice's name for the row the card labels `Final`).
 
 **預測日期 (goal ETA)**: a goal row's backend-calculated date (`eta`) —
 today + round(365 × years) days; distinct from the separate 預測 cash-flow grid.
