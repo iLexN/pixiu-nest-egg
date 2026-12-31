@@ -8,7 +8,7 @@ import {
 } from '../api'
 import InlineForm from '../components/InlineForm.vue'
 import MonthDetailPanel from '../components/MonthDetailPanel.vue'
-import { fmtMoney, fmtMonth, fmtPercent, signClass, todayIso } from '../format'
+import { costClass, fmtMoney, fmtMonth, fmtPercent, signClass, todayIso } from '../format'
 import { usePage } from '../page'
 
 const summary = ref<MonthSummary | null>(null)
@@ -29,14 +29,6 @@ const yearOptions = computed(() => {
 
 /** The sheet's A1:N4 yearly block — last 3 years. */
 const recentYears = computed(() => (summary.value?.years ?? []).slice(-3))
-
-/** 生活按年: spending less than last year is green, >2% inflation is red. */
-function yoyClass(value: number | null): string {
-  if (value === null) return ''
-  if (value < 0) return 'positive'
-  if (value > 0.02) return 'negative'
-  return ''
-}
 
 async function load() {
   const [summaryData, monthsData, allMonths] = await Promise.all([
@@ -243,7 +235,7 @@ onMounted(reload)
             </td>
             <td class="num">{{ fmtMoney(m.month_spend) || '—' }}</td>
             <td class="num">{{ fmtMoney(m.living_spend) || '—' }}</td>
-            <td class="num" :class="yoyClass(m.living_yoy)">
+            <td class="num" :class="costClass(m.living_yoy, 0.02)">
               {{ fmtPercent(m.living_yoy) || '—' }}
             </td>
             <td class="num" :class="signClass(m.saved)">{{ fmtMoney(m.saved) || '—' }}</td>

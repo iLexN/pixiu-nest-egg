@@ -6,7 +6,7 @@ import {
   type YearReviewRow,
 } from '../api'
 import EditableAmountCell from '../components/EditableAmountCell.vue'
-import { fmtMoney, fmtPercent, signClass } from '../format'
+import { costClass, fmtMoney, fmtPercent, signClass } from '../format'
 import { usePage } from '../page'
 
 const { data, error, reload, run } = usePage(() => api.yearReview())
@@ -24,6 +24,10 @@ interface MetricRow {
   fmt?: 'pct'
   /** YoY ratio shown inline next to the value. */
   yoy?: (row: YearReviewRow) => number | null
+  /** 'cost' inverts the YoY colour — a fall is the improvement; default higher-is-better. */
+  direction?: 'cost'
+  /** Uncoloured band above zero for a cost row's YoY, e.g. 0.02 for the 2% inflation allowance. */
+  tolerance?: number
   /** Secondary money figure shown muted beneath the value (e.g. HKD under USD). */
   sub?: (row: YearReviewRow) => number | null
   /** Editable manual field, if this row takes input. */
@@ -36,12 +40,19 @@ const sections: { label: string; rows: MetricRow[] }[] = [
     rows: [
       { label: '總數+', get: (r) => r.ledger.asset_gain, yoy: (r) => r.ledger.asset_gain_yoy },
       { label: '平均總數+', get: (r) => r.ledger.asset_gain_avg },
-      { label: '支出', get: (r) => r.ledger.spend, yoy: (r) => r.ledger.spend_yoy },
+      {
+        label: '支出',
+        get: (r) => r.ledger.spend,
+        yoy: (r) => r.ledger.spend_yoy,
+        direction: 'cost',
+      },
       { label: '平均支出', get: (r) => r.ledger.spend_avg },
       {
         label: '生活平均支出',
         get: (r) => r.ledger.living_avg,
         yoy: (r) => r.ledger.living_yoy,
+        direction: 'cost',
+        tolerance: 0.02,
       },
       {
         label: '開心 Pool 收入',
@@ -213,7 +224,11 @@ function saveCell(row: YearReviewRow, field: EditField) {
             <span
               v-if="metric.yoy && metric.yoy(year) !== null"
               class="yoy"
-              :class="signClass(metric.yoy(year))"
+              :class="
+                metric.direction === 'cost'
+                  ? costClass(metric.yoy(year), metric.tolerance)
+                  : signClass(metric.yoy(year))
+              "
               >{{ fmtPercent(metric.yoy(year)) }}</span
             >
             <span v-if="metric.sub && metric.sub(year) !== null" class="sub">

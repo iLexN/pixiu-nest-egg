@@ -102,6 +102,14 @@ export function signClass(value: number | null | undefined): string {
   return value > 0 ? 'positive' : 'negative'
 }
 
+/** A cost metric's delta (支出, 生活平均支出): spending less is the improvement, so the
+ * sign inverts. Values in the `0…tolerance` band stay uncoloured — the 2% inflation allowance. */
+export function costClass(value: number | null | undefined, tolerance = 0): string {
+  if (value === null || value === undefined || value === 0) return ''
+  if (value < 0) return 'positive'
+  return value > tolerance ? 'negative' : ''
+}
+
 /** Green when `value` beats `reference` (now vs. last month), red when worse. */
 export function compareClass(
   value: number | null | undefined,

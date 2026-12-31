@@ -338,6 +338,13 @@ override, else `max(0, lastSalary(Y) − lastSalary(Y−1))`.
 `total_value_rate`, `income_value_rate`; USD figures blend at the fx rate and
 are absent while it is unset.
 
+## Deltas (按年)
+
+**支出型指標 (cost metric)**: a figure whose fall is the improvement and whose
+rise is the harm — 支出 and 生活平均支出 are the cases, while every other 年結
+delta reads the usual higher-is-better way.
+_Avoid_: expense metric, inverse metric
+
 ## Backend structure
 
 **Page read model**: the response behind a page's `GET …/summary`-style
