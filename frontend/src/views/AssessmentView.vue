@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { api, type AssessmentResponse } from '../api'
+import { api, type Assessment } from '../api'
 import { usePage } from '../page'
 
 const { data, error, reload } = usePage(() => api.assessment())
@@ -8,12 +8,21 @@ const { data, error, reload } = usePage(() => api.assessment())
 /** The fired cards in the response's display order. */
 const assessments = computed(() => data.value?.assessments ?? [])
 
-/** The severity class per level (the envelope's own Chinese labels). */
-const severityClass = {
-  需行動: 'needs-action',
-  留意: 'watch',
-  正面: 'positive',
-} as const satisfies Record<AssessmentResponse['assessments'][number]['severity'], string>
+/**
+ * The CSS class carrying a level's colour, switched on the envelope's own
+ * Chinese label. The labels are wire values, so they stay string literals;
+ * the switch is exhaustive, so a new severity fails the type check.
+ */
+function severityClass(severity: Assessment['severity']): string {
+  switch (severity) {
+    case '需行動':
+      return 'needs-action'
+    case '留意':
+      return 'watch'
+    case '正面':
+      return 'positive'
+  }
+}
 
 onMounted(reload)
 </script>
@@ -33,11 +42,11 @@ onMounted(reload)
         v-for="(assessment, index) in assessments"
         :key="`${assessment.rule_key}-${assessment.refs[0]?.label ?? index}`"
         class="assessment-card"
-        :class="severityClass[assessment.severity]"
+        :class="severityClass(assessment.severity)"
       >
         <div class="assessment-head">
           <span class="assessment-tag">{{ assessment.domain }}</span>
-          <span class="assessment-severity" :class="severityClass[assessment.severity]">
+          <span class="assessment-severity" :class="severityClass(assessment.severity)">
             {{ assessment.severity }}
           </span>
         </div>
