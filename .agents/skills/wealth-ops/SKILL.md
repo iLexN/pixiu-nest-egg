@@ -30,7 +30,8 @@ This acts on the live database `data/wealth.db` — that is the point; there is 
 
 ## Restore
 
-- `restore` takes an exact file name from `list` — no path, no default. When the user hasn't named one ("restore yesterday's"), run `list`, show the candidates, and ask which; once a name is settled, run it without a further confirmation prompt.
+- `restore` takes an exact file name from `list` — no path, no default. Run `list` immediately before every restore, even when the user already named a file: backups appear between calls and only the newest 7 normal ones are kept, so an older name may already be pruned. When the user hasn't named one ("restore yesterday's"), show the candidates and ask which; once a name is settled, run it without a further confirmation prompt.
+- If the name given isn't in `list` (typo, dropped digit, as with `wealth-20261231-54200` → `wealth-20261231-154200.db`), don't guess silently and don't just refuse: when exactly one backup matches the intended time, restore that exact file and tell the user the name you actually used so they can undo; ask only when two or more candidates fit equally well.
 - Undo a restore by restoring the `wealth-pre-restore-…` file it reported.
 
 ## Reporting
