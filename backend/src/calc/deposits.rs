@@ -300,7 +300,7 @@ pub fn bank_rollup(deposits: &[DepositFacts<'_>]) -> Vec<BankRollup> {
     }
     let total: f64 = groups.iter().map(|group| group.principal).sum();
     for group in &mut groups {
-        group.share = (total != 0.0).then(|| group.principal / total);
+        group.share = (total != 0.0).then_some(group.principal / total);
     }
     groups.sort_by(|a, b| {
         b.principal

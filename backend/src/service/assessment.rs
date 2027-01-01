@@ -317,7 +317,7 @@ mod tests {
     use crate::calc::{Assessment, AssessmentRefKind, Domain, Severity};
     use crate::db::connect_memory;
     use crate::test_support::*;
-    use chrono::NaiveDate;
+    use chrono::{Datelike, NaiveDate};
     use sqlx::SqlitePool;
     use std::collections::BTreeMap;
 
@@ -364,34 +364,47 @@ mod tests {
     }
 
     /// The stocks, cash, bonds, deposit, AIA and month rows the rule reads
-    /// share; AIA pays in 5 days; the silver bond + SC-9999 past due.
+    /// share, placed relative to today so every rule keeps its seed on any
+    /// date: AIA pays in 5 days; the silver bond + SC-9999 stay past due; the
+    /// marine bond stays active with a 待定 coupon; last year's heavy buy
+    /// targets this year's 投資目標; the month rows end on the current month.
     async fn seed_base(pool: &SqlitePool) {
+        let today = crate::store::today();
+        let this_year = today.year();
+        let last_year = this_year - 1;
+        let current_month = this_month();
+        let completed_month = current_month
+            .checked_sub_months(chrono::Months::new(1))
+            .expect("a month before the current one");
         seed_settings(pool, 900.0).await;
         seed_bank(pool, "HS", 10_000.0, IsDefault::Yes).await;
         seed_card(pool, "信用卡", -3_250.5).await;
         seed_matured_deposit(pool).await;
         seed_matured_bond(pool).await;
 
-        // An active bond with a 待定 coupon (no rate fixed, no amount).
+        // An active bond with a 待定 coupon (no rate fixed, no amount) —
+        // maturing three years out, the coupon three months out.
         let marine = sqlx::query_scalar::<_, i64>(
             "INSERT INTO bonds (label, principal, maturity_date, sort_order, created_at, \
-             updated_at) VALUES ('marine bond', 10000, '2030-01-01', 2, 'x', 'x') \
+             updated_at) VALUES ('marine bond', 10000, ?, 2, 'x', 'x') \
              RETURNING id",
         )
+        .bind((today + chrono::Duration::days(1_095)).to_string())
         .fetch_one(pool)
         .await
         .unwrap();
         sqlx::query(
             "INSERT INTO bond_coupons (bond_id, pay_date, created_at, updated_at) \
-             VALUES (?, '2027-01-01', 'x', 'x')",
+             VALUES (?, ?, 'x', 'x')",
         )
         .bind(marine)
+        .bind((today + chrono::Duration::days(90)).to_string())
         .execute(pool)
         .await
         .unwrap();
 
         // AIA policy paying in five days, counted in and in account.
-        let due = (crate::store::today() + chrono::Duration::days(5)).to_string();
+        let due = (today + chrono::Duration::days(5)).to_string();
         sqlx::query(
             "INSERT INTO aia_policies (label, next_pay_date, premium_usd, value_usd, \
              excluded, in_account, sort_order, created_at, updated_at) \
@@ -402,26 +415,35 @@ mod tests {
         .await
         .unwrap();
 
-        // HK: a heavy 2025 buy (targets 2026), a 2026 buy, a loser priced,
-        // an active winner, and an unpriced stock.
+        // The calendar dates the seeds share: last year's June (the heavy buy
+        // and the month row) and this year's January and February.
+        let last_june = format!("{last_year}-06-01");
+        let this_jan = format!("{this_year}-01-01");
+        let this_feb = format!("{this_year}-02-01");
+
+        // HK: last year's heavy buy (which targets this year's 投資目標), a
+        // buy this year, a loser priced, an active winner, and an unpriced
+        // stock.
         let heavy = seed_priced_stock(pool, "HK", "03988", 13.0).await;
-        add_hk_buy(pool, heavy, "2025-06-01", 40_000.0, 200_000.0).await;
-        add_hk_buy(pool, heavy, "2026-01-01", 1_000.0, 10_030.0).await;
+        add_hk_buy(pool, heavy, &last_june, 40_000.0, 200_000.0).await;
+        add_hk_buy(pool, heavy, &this_jan, 1_000.0, 10_030.0).await;
         let loser = seed_priced_stock(pool, "HK", "00005", 10.0).await;
-        add_hk_buy(pool, loser, "2026-02-01", 1_000.0, 77_000.0).await;
+        add_hk_buy(pool, loser, &this_feb, 1_000.0, 77_000.0).await;
         let unpriced = seed_stock(pool, "HK", "99999").await;
-        add_hk_buy(pool, unpriced, "2026-01-01", 100.0, 1_000.0).await;
+        add_hk_buy(pool, unpriced, &this_jan, 100.0, 1_000.0).await;
 
         // US: a holding without a price (the fx rule's 美股 exposure).
         let goog = seed_stock(pool, "US", "GOOG").await;
-        add_hk_buy(pool, goog, "2026-01-01", 10.0, 5_000.0).await;
+        add_hk_buy(pool, goog, &this_jan, 10.0, 5_000.0).await;
 
-        // One completed month (the next month closes its end-cash chain) so
-        // the trailing averages carry figures; the 2025 row exists so the
-        // 2026 target can chain off the 2025 invested.
-        seed_living_month(pool, "2025-06-01", 900.0).await;
-        seed_living_month(pool, "2026-11-01", 10_000.0).await;
-        seed_living_month(pool, "2026-12-01", 900.0).await;
+        // Month rows ending on the current month: the completed one before it
+        // carries the trailing averages (the current month closes its
+        // end-cash chain), and last year's row is what gives last year a
+        // year-review row, so this year's target chains off last year's
+        // invested.
+        seed_living_month(pool, &last_june, 900.0).await;
+        seed_living_month(pool, &completed_month.to_string(), 10_000.0).await;
+        seed_living_month(pool, &current_month.to_string(), 900.0).await;
     }
 
     /// HK stock value creates a real semi-liquid shortfall without any USD input.
@@ -644,7 +666,10 @@ mod tests {
             "goals.invest_target_pace" => {
                 assert_eq!(
                     assessment.text,
-                    "2026 年投資目標 HK$200,000.00，已投入 HK$88,030.00，尚差 HK$111,970.00。"
+                    format!(
+                        "{} 年投資目標 HK$200,000.00，已投入 HK$88,030.00，尚差 HK$111,970.00。",
+                        crate::store::today().year()
+                    )
                 );
                 assert_eq!(
                     assessment.figures,

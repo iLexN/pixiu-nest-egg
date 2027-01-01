@@ -74,7 +74,7 @@ pub fn validate_mpf_account(input: &MpfAccountInput<'_>) -> Result<(), Vec<Field
 /// rate = (balance − contributions) ÷ contributions; empty at contributions 0.
 pub fn mpf_figures(contributions: f64, balance: f64) -> MpfFigures {
     MpfFigures {
-        rate: (contributions > 0.0).then(|| (balance - contributions) / contributions),
+        rate: (contributions > 0.0).then_some((balance - contributions) / contributions),
         gain: balance - contributions,
     }
 }

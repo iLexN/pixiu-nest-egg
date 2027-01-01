@@ -285,14 +285,14 @@ pub fn money_master(input: &MoneyMasterInput) -> MoneyMaster {
         (Some(target), Some(now)) => Some((target - now + 1.0).max(1.0)),
         _ => None,
     };
-    let coming_save = input.coming_save_override.or_else(|| {
+    let coming_save = input.coming_save_override.or(
         match (input.salary, input.target_amount, input.saved, months_left) {
             (Some(salary), Some(target), Some(saved), Some(left)) => {
                 Some(salary + (target - saved) / left)
             }
             _ => None,
-        }
-    });
+        },
+    );
     let avg_per_month = match (input.saved, month_now) {
         (Some(saved), Some(now)) if now != 0.0 => Some(saved / now),
         _ => None,

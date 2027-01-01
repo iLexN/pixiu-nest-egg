@@ -364,28 +364,34 @@ mod tests {
     #[tokio::test]
     async fn overview_lists_history_years_plus_today() {
         let pool = crate::db::connect_memory().await.expect("memory db");
+        let today = today();
 
         let empty = overview(&pool).await.expect("empty overview");
-        assert_eq!(empty.history_years, vec![today().year()]);
+        assert_eq!(empty.history_years, vec![today.year()]);
 
         let id = mpf::insert_account(&pool, &account_fields(), 0)
             .await
             .expect("account");
-        for date in ["2025-12-31", "2026-01-31"] {
+        // Month-end rows in the two years before today's: none of the data
+        // years is today's, so only `history_years` brings today's year in.
+        let data_years = [today.year() - 2, today.year() - 1];
+        for year in data_years {
             sqlx::query(
                 "INSERT INTO mpf_history \
                  (account_id, recorded_on, contributions, balance, synthetic) \
                  VALUES (?, ?, 0, 0, 0)",
             )
             .bind(id)
-            .bind(date)
+            .bind(format!("{year}-12-31"))
             .execute(&pool)
             .await
             .expect("history row");
         }
 
         let response = overview(&pool).await.expect("overview");
-        assert_eq!(response.history_years, vec![2025, 2026]);
+        let mut expected = data_years.to_vec();
+        expected.push(today.year());
+        assert_eq!(response.history_years, expected);
     }
 
     /// An unknown account id is `Err(NotFound)`; a year with no rows is

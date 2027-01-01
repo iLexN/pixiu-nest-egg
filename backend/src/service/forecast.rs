@@ -249,6 +249,7 @@ mod tests {
     use crate::calc::{ForecastCell, ForecastIbkrTransfer, ForecastMonth};
     use crate::db::connect_memory;
     use crate::models::ForecastItemKind;
+    use chrono::Datelike;
 
     fn stock_cell(month: &ForecastMonth) -> &ForecastCell {
         month
@@ -258,14 +259,26 @@ mod tests {
             .expect("stock cell")
     }
 
+    /// No cash accounts still anchors the grid: the first column's 月初(出糧後)
+    /// stands in at zero, so every 活期 figure stays present and each column
+    /// chains on the one before. An empty database holds no 繳費 row, so the
+    /// only flow is the recurring 差餉 default — on the first column whenever
+    /// the window opens on a quarter month.
     #[tokio::test]
     async fn no_cash_accounts_still_anchor_the_forecast_at_zero() {
         let pool = connect_memory().await.expect("memory db");
+        let first = super::super::months::live_from();
+        let first_cash = if calc::BILL_QUARTER_MONTHS.contains(&first.month()) {
+            -crate::store::months::DEFAULT_BILL_AMOUNT
+        } else {
+            0.0
+        };
 
         let response = build(&pool).await.expect("forecast");
 
+        assert_eq!(response.months[0].month, first.to_string());
         assert_eq!(response.months[0].start, Some(0.0));
-        assert_eq!(response.months[0].cash, Some(0.0));
+        assert_eq!(response.months[0].cash, Some(first_cash));
         assert_eq!(response.months[1].start, response.months[0].cash);
         assert!(response.months[1].cash.is_some());
     }

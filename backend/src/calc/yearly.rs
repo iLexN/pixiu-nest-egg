@@ -117,14 +117,14 @@ pub fn yearly_rows<S: BuildHasher>(
         });
         let dividends = dividends_by_year.get(&year).copied().unwrap_or(0.0);
 
-        let yield_on_cost = (cost > 0.0).then(|| dividends / cost);
+        let yield_on_cost = (cost > 0.0).then_some(dividends / cost);
         let yield_on_value = market_value
             .filter(|value| *value > 0.0)
             .map(|value| dividends / value);
         let (dividend_yoy, invested_yoy) = match previous {
             Some((prev_cost, prev_dividends)) => (
-                (prev_dividends > 0.0).then(|| (dividends - prev_dividends) / prev_dividends),
-                (prev_cost > 0.0).then(|| (cost - prev_cost) / prev_cost),
+                (prev_dividends > 0.0).then_some((dividends - prev_dividends) / prev_dividends),
+                (prev_cost > 0.0).then_some((cost - prev_cost) / prev_cost),
             ),
             None => (None, None),
         };

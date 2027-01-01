@@ -110,7 +110,7 @@ pub fn validate_aia_policy(
 /// The sheet's `balance %%` column: withdrawals count toward the return.
 /// Absent when nothing was ever paid in.
 pub fn aia_balance_pct(value_usd: f64, withdrew_usd: f64, premium_usd: f64) -> Option<f64> {
-    (premium_usd > 0.0).then(|| (value_usd + withdrew_usd - premium_usd) / premium_usd)
+    (premium_usd > 0.0).then_some((value_usd + withdrew_usd - premium_usd) / premium_usd)
 }
 
 /// The policy fields a totals row needs.
