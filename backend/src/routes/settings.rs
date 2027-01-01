@@ -273,4 +273,129 @@ mod tests {
             assert!(matches!(err, ApiError::Validation(_)));
         }
     }
+
+    /// A fixed earlier save time, stored directly: "unchanged" compares
+    /// against this exact string rather than against the clock.
+    const EARLIER_SAVE: &str = "2026-12-23T14:05:12+08:00";
+
+    /// Overwrite the 目標最後更新 stamp with `EARLIER_SAVE`, bypassing the patch.
+    async fn seed_earlier_goals_last_saved(pool: &sqlx::SqlitePool) {
+        sqlx::query(
+            "INSERT INTO app_meta (key, value) VALUES ('goals.updated_at', ?) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(EARLIER_SAVE)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// The 目標最後更新 stamp, as the overview echoes it.
+    async fn goals_last_saved(pool: &sqlx::SqlitePool) -> Option<String> {
+        crate::service::overview::build(pool)
+            .await
+            .expect("overview")
+            .goals_last_saved
+    }
+
+    /// Send a settings patch through the handler; the response's settings.
+    async fn save(state: &AppState, patch: AppSettingsPatch) -> AppSettings {
+        update(State(state.clone()), Json(patch))
+            .await
+            .expect("patched")
+            .0
+    }
+
+    /// A 目標 save records the stamp as the request's save time; an identical
+    /// save renews it, and a `null` clear is a save too.
+    #[tokio::test]
+    async fn update_settings_records_the_goals_last_saved_stamp() {
+        let pool = connect_memory().await.expect("memory db");
+        let state = AppState { pool: pool.clone() };
+
+        // No stamp before the first 目標 save.
+        assert_eq!(goals_last_saved(&pool).await, None);
+
+        // The stamp is the request's save time: a local RFC 3339 timestamp
+        // with its numeric offset.
+        let before = crate::store::now_timestamp();
+        let saved = save(
+            &state,
+            AppSettingsPatch {
+                goal1_amount: Some(Some(1_550_000.0)),
+                ..Default::default()
+            },
+        )
+        .await;
+        let after = crate::store::now_timestamp();
+        assert_eq!(saved.goal1_amount, Some(1_550_000.0));
+        let stamp = goals_last_saved(&pool).await.expect("stamp recorded");
+        let parse = |raw: &str| chrono::DateTime::parse_from_rfc3339(raw).expect("RFC 3339 stamp");
+        assert!(
+            parse(&before) <= parse(&stamp) && parse(&stamp) <= parse(&after),
+            "stamp {stamp} should fall between {before} and {after}"
+        );
+
+        // An identical save — no value changes — still renews the stamp.
+        seed_earlier_goals_last_saved(&pool).await;
+        let again = save(
+            &state,
+            AppSettingsPatch {
+                goal1_amount: Some(Some(1_550_000.0)),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(again.goal1_amount, Some(1_550_000.0));
+        let renewed = goals_last_saved(&pool).await.expect("stamp renewed");
+        assert_ne!(renewed, EARLIER_SAVE);
+
+        // Clearing a value with `null` is a save too.
+        seed_earlier_goals_last_saved(&pool).await;
+        let cleared = save(
+            &state,
+            AppSettingsPatch {
+                goal1_amount: Some(None),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(cleared.goal1_amount, None);
+        let renewed = goals_last_saved(&pool).await.expect("stamp renewed");
+        assert_ne!(renewed, EARLIER_SAVE);
+    }
+
+    /// A save carrying no 目標 field, and a rejected 目標 save, leave an
+    /// existing stamp exactly as it was.
+    #[tokio::test]
+    async fn update_settings_leaves_the_goals_last_saved_stamp_untouched() {
+        let pool = connect_memory().await.expect("memory db");
+        let state = AppState { pool: pool.clone() };
+        seed_earlier_goals_last_saved(&pool).await;
+
+        // 薪金 alone is not a 目標 save.
+        let paid = save(
+            &state,
+            AppSettingsPatch {
+                salary: Some(Some(60_000.0)),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(paid.salary, Some(60_000.0));
+        assert_eq!(goals_last_saved(&pool).await.as_deref(), Some(EARLIER_SAVE));
+
+        // A rejected 目標 save records nothing: neither the value nor a stamp.
+        let err = update(
+            State(state),
+            Json(AppSettingsPatch {
+                goal3_years: Some(Some(0.0)),
+                ..Default::default()
+            }),
+        )
+        .await
+        .expect_err("rejected");
+        assert!(matches!(err, ApiError::Validation(_)));
+        assert_eq!(goals_last_saved(&pool).await.as_deref(), Some(EARLIER_SAVE));
+    }
 }

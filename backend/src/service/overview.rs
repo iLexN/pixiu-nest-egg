@@ -127,6 +127,9 @@ pub struct OverviewResponse {
     pub money_master: crate::calc::MoneyMaster,
     /// J10:M20 + N13:P16.
     pub goals: crate::calc::OverviewGoals,
+    /// 目標最後更新 — the `goals.updated_at` stamp of the last 目標 save; absent
+    /// until the first one.
+    pub goals_last_saved: Option<String>,
 }
 
 /// The IBKR block: stored inputs plus the derived 美股!B7/C1/C2 figures.
@@ -457,6 +460,7 @@ pub async fn build_with_ctx(
         liquidity_tiers,
         money_master,
         goals,
+        goals_last_saved: stored.goals_updated_at.clone(),
     })
 }
 
@@ -547,5 +551,51 @@ mod tests {
                 "{raw} should conflict, got {err}"
             );
         }
+    }
+
+    /// The stored 目標最後更新 stamp is echoed as stored and moves no figure
+    /// in the `goals` block; with no stamp stored the field is absent.
+    #[tokio::test]
+    async fn goals_last_saved_echoes_the_stamp_and_leaves_the_goals_alone() {
+        let pool = connect_memory().await.expect("memory db");
+        let mut conn = pool.acquire().await.unwrap();
+        settings::SettingsPatch {
+            goal1_amount: Some(Some(1_550_000.0)),
+            goal3_inflation: Some(Some(1.05)),
+            goal1_target_date: Some(Some("2027-06-30".to_string())),
+            final_target_date: Some(Some("2045-12-31".to_string())),
+            ..Default::default()
+        }
+        .apply(&mut conn)
+        .await
+        .unwrap();
+        drop(conn);
+
+        let bare = build(&pool).await.expect("overview without a stamp");
+        assert_eq!(bare.goals_last_saved, None);
+        // The block under comparison carries stored figures, not defaults.
+        assert_eq!(bare.goals.milestones[0].target, Some(1_550_000.0));
+        assert_eq!(bare.goals.goal3_inflation, 1.05);
+        assert_eq!(
+            bare.goals.milestones[0].target_date.as_deref(),
+            Some("2027-06-30")
+        );
+
+        sqlx::query(
+            "INSERT INTO app_meta (key, value) VALUES ('goals.updated_at', '2026-12-23T14:05:12+08:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let stamped = build(&pool).await.expect("overview with a stamp");
+        assert_eq!(
+            stamped.goals_last_saved.as_deref(),
+            Some("2026-12-23T14:05:12+08:00")
+        );
+        assert_eq!(
+            serde_json::to_value(&stamped.goals).unwrap(),
+            serde_json::to_value(&bare.goals).unwrap()
+        );
     }
 }

@@ -3782,6 +3782,11 @@ export interface components {
             averages: components["schemas"]["TwelveMonthAverages"];
             /** @description J10:M20 + N13:P16. */
             goals: components["schemas"]["OverviewGoals"];
+            /**
+             * @description 目標最後更新 — the `goals.updated_at` stamp of the last 目標 save; absent
+             *     until the first one.
+             */
+            goals_last_saved: string | null;
             ibkr: components["schemas"]["IbkrBlock"];
             /** @description J22:N27. */
             invest_targets: components["schemas"]["InvestTargets"];

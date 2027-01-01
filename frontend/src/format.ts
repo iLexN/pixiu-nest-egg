@@ -97,6 +97,16 @@ export function fmtDateTime(value: string | null | undefined): string {
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
 }
 
+/** A timestamp as `YYYY-MM-DD HH:mm` in local time, e.g. 目標 最後更新; empty when absent or unparseable. */
+export function fmtDateTimeMinute(value: string | null | undefined): string {
+  if (!value) return ''
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return ''
+  const hour = `${parsed.getHours()}`.padStart(2, '0')
+  const minute = `${parsed.getMinutes()}`.padStart(2, '0')
+  return `${toIso(parsed)} ${hour}:${minute}`
+}
+
 export function signClass(value: number | null | undefined): string {
   if (value === null || value === undefined || value === 0) return ''
   return value > 0 ? 'positive' : 'negative'

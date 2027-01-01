@@ -6,7 +6,14 @@ import ForecastGrid from '../components/ForecastGrid.vue'
 import GoalEtaCell from '../components/GoalEtaCell.vue'
 import IbkrCard from '../components/IbkrCard.vue'
 import InlineForm from '../components/InlineForm.vue'
-import { fmtMoney, fmtPercent, fmtPercentShort, fmtPrice, signClass } from '../format'
+import {
+  fmtDateTimeMinute,
+  fmtMoney,
+  fmtPercent,
+  fmtPercentShort,
+  fmtPrice,
+  signClass,
+} from '../format'
 import { numOrNull } from '../parse'
 import { usePage } from '../page'
 
@@ -461,7 +468,12 @@ onMounted(reload)
     </div>
 
     <div class="card goals-card">
-      <h3>目標</h3>
+      <h3>
+        目標
+        <small v-if="data.goals_last_saved" class="muted"
+          >最後更新 {{ fmtDateTimeMinute(data.goals_last_saved) }}</small
+        >
+      </h3>
       <table>
         <caption class="visually-hidden">目標</caption>
         <thead>

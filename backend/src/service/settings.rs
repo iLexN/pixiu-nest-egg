@@ -50,7 +50,8 @@ pub async fn get(pool: &SqlitePool) -> Result<AppSettings, StoreError> {
 }
 
 /// Apply a settings patch after validating every supplied field; `null`
-/// clears a key (the effective value falls back to its default).
+/// clears a key (the effective value falls back to its default). A patch
+/// carrying a 目標 field also renews the 目標最後更新 stamp.
 #[expect(
     clippy::too_many_lines,
     reason = "one validated field block per setting keeps the patch in field order"
@@ -199,6 +200,11 @@ pub async fn update(
     // must not leave half a section stored.
     let mut tx = pool.begin().await.map_err(StoreError::from)?;
     settings_patch.apply(&mut tx).await?;
+    // Every save carrying a 目標 field renews the 目標最後更新 stamp — with or
+    // without a change — in the same transaction as the values it dates.
+    if settings_patch.touches_goals() {
+        settings::set_goals_updated_at(&mut tx, &now_timestamp()).await?;
+    }
     if let Some(rate) = patch.pool_rate {
         let year = patch.pool_rate_year.unwrap_or_else(|| today().year());
         months::set_pool_rate(&mut *tx, year, rate).await?;

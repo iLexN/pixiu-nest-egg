@@ -270,6 +270,11 @@ today + round(365 × years) days; distinct from the separate 預測 cash-flow gr
 **目標日期 (target date)**: a goal row's user-entered fixed deadline
 (`target_date`), stored in settings and echoed independently of derived figures.
 
+**目標最後更新 (goals last saved)**: the moment the 目標 settings were last saved —
+every save of the 目標 settings renews it, whether or not a value changed;
+the stamp is absent until the first save.
+_Avoid_: last modified, last changed, 目標日期 (that is a goal row's deadline)
+
 **策略 (liquidity tiers)**: the 短期可取回 / 長期可取回 breakdown — manual
 assets placed by their `liquidity` field.
 _Avoid_: strategy
