@@ -31,13 +31,14 @@ This acts on the live database `data/wealth.db` — that is the point; there is 
 ## Restore
 
 - `restore` takes an exact file name from `list` — no path, no default. Run `list` immediately before every restore, even when the user already named a file: backups appear between calls and only the newest 7 normal ones are kept, so an older name may already be pruned. When the user hasn't named one ("restore yesterday's"), show the candidates and ask which; once a name is settled, run it without a further confirmation prompt.
-- If the name given isn't in `list` (typo, dropped digit, as with `wealth-20261231-54200` → `wealth-20261231-154200.db`), don't guess silently and don't just refuse: when exactly one backup matches the intended time, restore that exact file and tell the user the name you actually used so they can undo; ask only when two or more candidates fit equally well.
+- If the name given isn't in `list` (dropped or transposed digit in the timestamp, e.g. `…-54200` for `…-154200.db`), don't guess silently and don't just refuse: when exactly one backup matches the intended time, restore that exact file and tell the user the name you actually used so they can undo; ask only when two or more candidates fit equally well.
 - Undo a restore by restoring the `wealth-pre-restore-…` file it reported.
 
 ## Reporting
 
 - Each command ends with one `OK …` or `FAIL …` line. Relay it verbatim, plus any backup or safety-backup name it prints — the user needs that name to undo.
-- `still running` means the job continues in the background (builds can outlast your command timeout). Run `status` until it shows the final `OK`/`FAIL` before telling the user it worked.
+- `still running` means the job continues in the background (builds can outlast your command timeout). Run `status` until it shows the final `OK`/`FAIL` before telling the user it worked. If the tool promotes a long `app-update` to a background process, wait on that session for its final line — never re-run the update.
+- Both skills live inside the checkout (`.agents/skills/`). Editing either `SKILL.md` leaves the tree dirty, which makes the next `app-update` refuse — commit and push the edit (or revert it) in the same session, and keep HEAD equal to `origin/main` so the `--ff-only` pull still applies.
 - On `FAIL`, quote the log tail the script printed; never retry `restore` on your own.
 - An `app-update` that fails after pulling leaves the app stopped on purpose — report the commit range and backup name, and leave fixing the code to the user. If new migrations broke the data, `restore` the reported backup.
 - Once started, the app is at `http://127.0.0.1:8787` on this Mac and on the home network at the LAN URL `start` prints. For money questions against the running app, use the `wealth-api` skill.

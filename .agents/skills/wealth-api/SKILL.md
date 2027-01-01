@@ -35,7 +35,7 @@ Append `| python3 -m json.tool` only when you want pretty output — compact JSO
 | Holdings / unrealized P·L | `GET /api/summary?market=HK` and `?market=US` (per-stock rows, sector rollup, totals, `excluded_codes`); `GET /api/stocks?market=` raw list; `GET /api/summary/yearly` yearly sheet; `GET /api/trades` trade history |
 | Cash | `GET /api/cash-accounts` (`bank`/`card` = 活期; `broker` = IBKR); `GET /api/ibkr` IBKR block; `GET /api/ibkr/transfers` transfer log |
 | Upcoming & pending money | `GET /api/deposits?status=active` + `/api/deposits/summary`; `GET /api/bonds?status=active` + `/api/bonds/summary`; `GET /api/coupons`; `GET /api/dividends?status=pending` + `/api/dividends/summary`; `GET /api/aia/summary` |
-| Spending / a month / savings | `GET /api/months?year=YYYY`, `GET /api/months/{ym}` (e.g. `2025-11`), `GET /api/months/summary` |
+| Spending / a month / savings | `GET /api/months?year=YYYY`, `GET /api/months/{ym}` (e.g. `2025-11`), `GET /api/months/summary`. Month detail `items` carry `category` (`adjustment`/`extra_spend`/`entertainment`/`income`); a full-year category total means looping the 12 `/api/months/{ym}` calls and summing. `month_spend` is null for the in-progress month, so its share-of-spend can't be quoted. |
 | HappyPool / 開心Pool / Irene 追數 ("irene 要比多少錢入pool") | `GET /api/months/summary` — `pool_totals.irene_payable` is what Irene still owes (`ilex_input ÷ 2 − irene_input`; negative means she's ahead); `pool_balance` is the current pool balance; `pool_totals.ilex_input`/`irene_input` are the all-years contributions per person |
 | Cash forecast | `GET /api/forecast` |
 | Annual review | `GET /api/year-review` |
@@ -57,9 +57,12 @@ Reads plus this one write are the whole surface. A request to record a trade, ma
 - Money 2dp; prices/averages up to 4dp; percentages 3dp; dates `YYYY-MM-DD`. HKD unless stated; USD figures blend at the stored fx rate and are absent while unset.
 - HTTP `Date` headers are GMT; convert to HKT (GMT+8) before reporting a Hong Kong local time, and never label the raw header time as HKT.
 - 待定/pending figures are estimates — label them; never present them as received money.
+- A month row's `interest` is one aggregate: 存款利息 + 已收股息 + 債券票息. To split it, sum the RECEIVED dividends whose `pay_date` falls in the month (USD at the stored fx rate) plus received coupons, and subtract — the remainder is deposit interest. Verify the split on a month whose components you already know before quoting a yearly total.
+- Month rows lag their dividend rows (`updated_at` can predate a later receipt). For "how much did I receive this month/year", build the figure from `/api/dividends?year=YYYY` + `/api/coupons` filtered on `pay_date` and `status`, not from the month row alone; a negative derived deposit-interest figure is the tell.
+- `/api/stocks?market=` is the code → `stock_id` map. Confirm a code is actually held before reporting its records; a near-miss ticker must be named as a guess to confirm, never silently swapped for the nearest holding.
 - In a month row, `total_assets_live`/`liquid_assets_live` = `true` means 即時 (derived from current data); `false` means the value was frozen/recaptured into the row. Say "live" or "as of last recapture" accordingly.
 - 現價, 收訖, 已到期未收, 活期, 加權平均買入單價 carry precise meanings — the repo's `GLOSSARY.md` is canonical when a checkout is in reach; otherwise read `references/glossary.md` (the portable excerpt).
-- Replies usually arrive over Signal: lead with the figure, keep it phone-sized.
+- Replies usually arrive over Signal: lead with the figure, keep it phone-sized. Reply in the language the user wrote in — Traditional Chinese, Cantonese phrasing fine — and quote amounts to 2dp HKD.
 
 ## Future: MCP
 
